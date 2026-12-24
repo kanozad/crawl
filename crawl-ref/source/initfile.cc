@@ -4885,6 +4885,7 @@ static set<commandline_option_type> clo_headless_ok = {
     CLO_PLAYABLE_JSON, // JSON metadata for species, jobs, combos.
     CLO_BRANCHES_JSON, // JSON metadata for branches.
     CLO_EDIT_BONES,
+    CLO_EDIT_CHARACTER,
     CLO_MAPSTAT,
     CLO_MAPSTAT_DUMP_DISCONNECT,
     CLO_MAPSTAT_VETO_CLOSETS,
@@ -4902,7 +4903,6 @@ static set<commandline_option_type> clo_headless_ok = {
     CLO_PRINT_WEBTILES_OPTIONS,
     CLO_SAVE_JSON,
     CLO_GAMETYPES_JSON,
-    CLO_EDIT_CHARACTER,
 #endif
 };
 

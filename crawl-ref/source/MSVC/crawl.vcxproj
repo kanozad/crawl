@@ -707,6 +707,7 @@ perl.exe "util/gen-cflg.pl" compflag.h "&lt;UNKNOWN&gt;" "&lt;UNKNOWN&gt;"
     <ClCompile Include="..\rltiles\tiledef-player.cc" />
     <ClCompile Include="..\rltiles\tiledef-wall.cc" />
     <ClCompile Include="..\rot.cc" />
+    <ClCompile Include="..\save-edit.cc" />
     <ClCompile Include="..\scroller.cc" />
     <ClCompile Include="..\shopping.cc" />
     <ClCompile Include="..\shout.cc" />
@@ -1131,6 +1132,7 @@ perl.exe "util/gen-cflg.pl" compflag.h "&lt;UNKNOWN&gt;" "&lt;UNKNOWN&gt;"
     <ClInclude Include="..\sacrifice-data.h" />
     <ClInclude Include="..\score-format-type.h" />
     <ClInclude Include="..\screen-mode.h" />
+    <ClInclude Include="..\save-edit.h" />
     <ClInclude Include="..\scroller.h" />
     <ClInclude Include="..\SDLMain.h" />
     <ClInclude Include="..\seen-context-type.h" />

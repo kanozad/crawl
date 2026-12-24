@@ -59,6 +59,7 @@
 #include "player.h"
 #include "prompt.h"
 #include "slot-select-mode.h"
+#include "save-edit.h"
 #include "species.h"
 #include "spl-util.h"
 #include "stash.h"
@@ -4585,6 +4586,7 @@ enum commandline_option_type
     CLO_SAVE_JSON,
     CLO_GAMETYPES_JSON,
     CLO_EDIT_BONES,
+    CLO_EDIT_CHARACTER,
     CLO_DESCENT,
 #if defined(UNIX) || defined(USE_TILE_LOCAL)
     CLO_HEADLESS,
@@ -4626,6 +4628,7 @@ static set<commandline_option_type> clo_headless_ok = {
     CLO_PRINT_WEBTILES_OPTIONS,
     CLO_SAVE_JSON,
     CLO_GAMETYPES_JSON,
+    CLO_EDIT_CHARACTER,
 #endif
 };
 
@@ -4639,7 +4642,7 @@ static const char *cmd_ops[] =
     "print-charset", "tutorial", "wizard", "explore", "no-save",
     "no-player-bones", "gdb", "no-gdb", "nogdb", "throttle", "no-throttle",
     "lua-max-memory", "playable-json", "branches-json", "save-json",
-    "gametypes-json", "bones", "descent",
+    "gametypes-json", "bones", "edit-character", "descent",
 #if defined(UNIX) || defined(USE_TILE_LOCAL)
     "headless",
 #endif
@@ -5857,6 +5860,26 @@ bool parse_args(int argc, char **argv, bool rc_only)
         case CLO_EDIT_BONES:
             _edit_bones(argc - current - 1, argv + current + 1);
             end(0);
+
+        case CLO_EDIT_CHARACTER:
+        {
+#if defined(DGAMELAUNCH) || !defined(WIZARD)
+            end(1, false, "Character editing is disabled in this build.");
+#else
+            // <name> export|import <file>, always the last arguments.
+            const char *command = current + 2 < argc ? argv[current + 2] : "";
+            if (current + 4 != argc
+                || strcmp(command, "export") && strcmp(command, "import"))
+            {
+                end(1, false, "Usage: crawl [options] --edit-character "
+                              "<name> export|import <file.json>");
+            }
+            set_character_edit(argv[current + 1], command, argv[current + 3]);
+            enter_headless_mode();
+            current = argc - 1;
+#endif
+            break;
+        }
 
         case CLO_SEED:
             if (!next_is_param)

@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crawl save editor</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 15px/1.4 system-ui, sans-serif; max-width: 60em; margin: 0 auto;
+         padding: 1em 1em 5em; }
+  fieldset { margin: 0 0 1em; border: 1px solid #8886; border-radius: 6px; }
+  legend { font-weight: 600; }
+  .grid { display: grid; gap: .4em 1.5em;
+          grid-template-columns: repeat(auto-fill, minmax(15em, 1fr)); }
+  .grid label { display: flex; justify-content: space-between; gap: .5em;
+                align-items: center; }
+  input[type=number] { width: 6em; }
+  table { border-collapse: collapse; width: 100%; }
+  td, th { text-align: left; padding: .2em .4em; }
+  textarea { width: 100%; box-sizing: border-box; font-family: monospace; }
+  button, input, select, textarea { font-size: inherit; }
+  #bar { position: fixed; bottom: 0; left: 0; right: 0; padding: .7em 1em;
+         background: Canvas; border-top: 1px solid #8886; }
+  #status { margin-left: 1em; white-space: pre-wrap; }
+  .error { color: #d33; }
+</style>
+</head>
+<body>
+<h1>Crawl save editor</h1>
+<p>Quit the game (save and exit) before editing that character. Every save
+writes a backup next to the save file first.</p>
+<p>
+  <label>Character <input id="name" list="names" autocomplete="off"></label>
+  <datalist id="names"></datalist>
+  <button id="load">Load</button>
+</p>
+<form id="editor" hidden></form>
+<div id="bar"><button id="save" disabled>Save changes</button><span id="status"></span></div>
+
+<script>
+"use strict";
+const token = new URLSearchParams(location.search).get("token");
+const $ = id => document.getElementById(id);
+let loaded = null;      // the character as last read from the save
+let collect = null;     // returns the changes made in the form
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+function status(text, error = false) {
+  $("status").textContent = text;
+  $("status").className = error ? "error" : "";
+}
+
+async function api(path, body = {}) {
+  const response = await fetch(path, {
+    method: "POST",
+    headers: {"X-Token": token, "Content-Type": "application/json"},
+    body: JSON.stringify(body),
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error);
+  return data;
+}
+
+function section(title, ...children) {
+  $("editor").append(el("fieldset", {}, el("legend", {textContent: title}),
+                        ...children));
+}
+
+function number(value, step = 1) {
+  return el("input", {type: "number", value, step, required: true});
+}
+
+// A list the player can add names to from a fixed set.
+function adder(id, names, add) {
+  const input = el("input", {placeholder: "name", autocomplete: "off"});
+  input.setAttribute("list", id);
+  const list = el("datalist", {id}, ...names.map(n => el("option", {value: n})));
+  const button = el("button", {type: "button", textContent: "Add"});
+  const run = () => {
+    if (!names.includes(input.value)) {
+      status(`Unknown name: ${input.value}`, true);
+      return;
+    }
+    add(input.value);
+    input.value = "";
+  };
+  button.onclick = run;
+  input.onkeydown = e => {
+    if (e.key === "Enter") { e.preventDefault(); run(); }
+  };
+  return el("p", {}, input, list, button);
+}
+
+function render(c) {
+  loaded = c;
+  $("editor").replaceChildren();
+  const changes = [];   // each adds its differences to the result
+
+  const numbers = [["xl", "Experience level"], ["hp", "HP"],
+    ["hp_max_bonus", `Bonus max HP (max now ${c.hp_max})`], ["mp", "MP"],
+    ["mp_max_bonus", `Bonus max MP (max now ${c.mp_max})`], ["str", "Str"],
+    ["int", "Int"], ["dex", "Dex"], ["gold", "Gold"], ["piety", "Piety"]];
+  const god = el("select", {}, ...c.options.gods.map(
+    g => el("option", {value: g, textContent: g})));
+  god.value = c.god;
+  const fields = numbers.map(([key, label]) => {
+    const input = number(c[key]);
+    changes.push(out => {
+      if (input.valueAsNumber !== c[key]) out[key] = input.valueAsNumber;
+    });
+    return el("label", {}, label, input);
+  });
+  changes.push(out => { if (god.value !== c.god) out.god = god.value; });
+  section(`${c.name}, ${c.species} ${c.background}`,
+          el("div", {className: "grid"}, ...fields,
+             el("label", {}, "God", god)));
+
+  // Name/number pairs: skills and mutations.
+  function levels(key, title, step, extra) {
+    const grid = el("div", {className: "grid"});
+    const inputs = new Map();
+    const add = (name, value) => {
+      if (inputs.has(name)) return;
+      const input = number(value, step);
+      inputs.set(name, input);
+      grid.append(el("label", {}, name, input));
+    };
+    Object.entries(c[key]).forEach(([name, value]) => add(name, value));
+    changes.push(out => {
+      for (const [name, input] of inputs) {
+        if (input.valueAsNumber !== (c[key][name] ?? 0)) {
+          (out[key] ??= {})[name] = input.valueAsNumber;
+        }
+      }
+    });
+    section(title, grid, ...(extra ? [extra(add)] : []));
+  }
+  levels("skills", "Skills (0 to 27)", 0.1);
+  levels("mutations", "Mutations (set to 0 to remove)", 1,
+         add => adder("mutation-names", c.options.mutations,
+                      name => add(name, 1)));
+
+  const spells = new Set(c.spells);
+  const spellList = el("ul");
+  const drawSpells = () => spellList.replaceChildren(...[...spells].map(name => {
+    const remove = el("button", {type: "button", textContent: "Forget"});
+    remove.onclick = () => { spells.delete(name); drawSpells(); };
+    return el("li", {}, name + " ", remove);
+  }));
+  drawSpells();
+  changes.push(out => {
+    if (spells.size !== c.spells.length || c.spells.some(s => !spells.has(s))) {
+      out.spells = [...spells];
+    }
+  });
+  section("Memorised spells", spellList,
+          adder("spell-names", c.options.spells,
+                name => { spells.add(name); drawSpells(); }));
+
+  const runes = c.options.runes.map(name => [name,
+    el("input", {type: "checkbox", checked: c.runes.includes(name)})]);
+  changes.push(out => {
+    const wanted = runes.filter(([, box]) => box.checked).map(([name]) => name);
+    if (wanted.length !== c.runes.length
+        || wanted.some(r => !c.runes.includes(r))) {
+      out.runes = wanted;
+    }
+  });
+  section("Runes", el("div", {className: "grid"},
+    ...runes.map(([name, box]) => el("label", {}, name, box))));
+
+  const table = el("table", {}, el("tr", {}, ...["", "Item", "Quantity", "Plus",
+    "Inscription", "Delete"].map(t => el("th", {textContent: t}))));
+  for (const item of c.inventory) {
+    const quantity = number(item.quantity);
+    const plus = number(item.plus);
+    const inscription = el("input", {value: item.inscription});
+    const remove = el("input", {type: "checkbox"});
+    table.append(el("tr", {}, ...[item.slot,
+      item.name + (item.equipped ? " (equipped)" : ""),
+      quantity, plus, inscription, remove].map(x => el("td", {}, x))));
+    changes.push(out => {
+      const change = {slot: item.slot};
+      if (remove.checked) change.remove = true;
+      if (quantity.valueAsNumber !== item.quantity) {
+        change.quantity = quantity.valueAsNumber;
+      }
+      if (plus.valueAsNumber !== item.plus) change.plus = plus.valueAsNumber;
+      if (inscription.value !== item.inscription) {
+        change.inscription = inscription.value;
+      }
+      if (Object.keys(change).length > 1) {
+        (out.inventory_changes ??= []).push(change);
+      }
+    });
+  }
+  const added = el("textarea", {rows: 4,
+    placeholder: "war axe plus:5 ego:flaming\npotion of curing q:10\nring of slaying"});
+  changes.push(out => {
+    const specs = added.value.split("\n").map(s => s.trim()).filter(Boolean);
+    if (specs.length) out.add_items = specs;
+  });
+  section("Inventory", table,
+          el("p", {textContent: "Add items, one per line:"}), added);
+
+  collect = () => {
+    const out = {};
+    changes.forEach(change => change(out));
+    return out;
+  };
+  $("editor").hidden = false;
+  $("save").disabled = false;
+}
+
+async function busy(message, work) {
+  status(message);
+  $("load").disabled = $("save").disabled = true;
+  try {
+    await work();
+  } catch (e) {
+    status(e.message, true);
+  }
+  $("load").disabled = false;
+  $("save").disabled = !loaded;
+}
+
+let loadedName = "";
+$("load").onclick = () => busy("Loading…", async () => {
+  const name = $("name").value.trim();
+  if (!name) throw new Error("Enter a character name.");
+  const character = await api("/load", {name});
+  loadedName = name;
+  render(character);
+  status(`Loaded ${character.name}.`);
+});
+$("name").onkeydown = e => { if (e.key === "Enter") $("load").click(); };
+
+$("save").onclick = () => {
+  if (!$("editor").reportValidity()) return;
+  const changes = collect();
+  if (!Object.keys(changes).length) {
+    status("Nothing has changed.");
+    return;
+  }
+  busy("Saving…", async () => {
+    render(await api("/save", {name: loadedName, changes}));
+    status("Saved.");
+  });
+};
+$("editor").onsubmit = e => e.preventDefault();
+
+api("/list").then(data => {
+  $("names").replaceChildren(
+    ...data.names.map(n => el("option", {value: n})));
+  if (data.names.length === 1) $("name").value = data.names[0];
+}).catch(e => status(e.message, true));
+</script>
+</body>
+</html>

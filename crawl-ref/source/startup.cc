@@ -43,6 +43,7 @@
 #include "notes.h"
 #include "output.h"
 #include "player-save-info.h"
+#include "save-edit.h"
 #include "shopping.h"
 #include "skills.h"
 #include "spl-book.h"
@@ -1015,6 +1016,20 @@ static bool _exit_type_allows_menu_bypass(game_exit exit)
 bool startup_step()
 {
     _initialize();
+
+    if (character_edit_requested())
+    {
+        check_character_edit_save();
+        // Don't ask whether to load a game of another type.
+        crawl_state.bypassed_startup_menu = true;
+        if (!restore_game(character_edit_filename()))
+        {
+            fprintf(stderr, "Error: Couldn't load that save.\n");
+            end(1);
+        }
+        _post_init(false);
+        run_character_edit();
+    }
 
     newgame_def choice   = Options.game;
 

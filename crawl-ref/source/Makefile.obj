@@ -203,6 +203,7 @@ random-var.o \
 ranged-attack.o \
 ray.o \
 religion.o \
+save-edit.o \
 scroller.o \
 shopping.o \
 shout.o \

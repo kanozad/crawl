@@ -35,6 +35,7 @@
 #include "state.h"
 #include "teleport.h"
 #include "terrain.h"
+#include "tiles-build-specific.h"
 #include "transform.h"
 #include "traps.h"
 #include "viewgeom.h"
@@ -58,51 +59,19 @@ bool player::alive() const
 {
     // Simplistic, but if the player dies the game is over anyway, so
     // nobody can ask further questions.
+    return !crawl_state.game_is_arena() && !pending_revival;
+}
+
+bool player::alive_or_reviving() const
+{
     return !crawl_state.game_is_arena();
 }
 
-bool player::is_summoned(int* _duration, int* summon_type) const
+player_vanishes::player_vanishes()
+    : source(you.pos())
 {
-    if (_duration != nullptr)
-        *_duration = -1;
-    if (summon_type != nullptr)
-        *summon_type = 0;
-
-    return false;
-}
-
-// n.b. it might be better to use this as player::moveto's function signature
-// itself (or something more flexible), but that involves annoying refactoring
-// because of the actor/monster signature.
-static void _player_moveto(const coord_def &c, bool real_movement, bool clear_net)
-{
-    if (c != you.pos())
-    {
-        if (clear_net)
-            clear_trapping_net();
-
-        // we need to do this even for fake movement -- otherwise nothing ends
-        // the dur for temporal distortion. (I'm not actually sure why?)
-        end_wait_spells();
-        if (real_movement)
-        {
-            // Remove spells that break upon movement
-            remove_ice_movement();
-        }
-    }
-
-    crawl_view.set_player_at(c);
-    you.set_position(c);
-
-    // clear invalid constrictions even with fake movement
-    you.clear_invalid_constrictions();
-    you.clear_far_engulf();
-}
-
-player_vanishes::player_vanishes(bool _movement)
-    : source(you.pos()), movement(_movement)
-{
-    _player_moveto(coord_def(0,0), movement, true);
+    stop_channelling_spells();
+    you.move_to(coord_def(), MV_INTERNAL);
 }
 
 player_vanishes::~player_vanishes()
@@ -110,62 +79,31 @@ player_vanishes::~player_vanishes()
     if (monster *mon = monster_at(source))
     {
         mon->props[FAKE_BLINK_KEY].get_bool() = true;
-        mon->blink();
+        mon->blink(true);
         mon->props.erase(FAKE_BLINK_KEY);
         if (monster *stubborn = monster_at(source))
             monster_teleport(stubborn, true, true);
     }
 
-    _player_moveto(source, movement, true);
-}
-
-void player::moveto(const coord_def &c, bool clear_net)
-{
-    _player_moveto(c, true, clear_net);
-}
-
-bool player::move_to_pos(const coord_def &c, bool clear_net, bool /*force*/)
-{
-    if (actor_at(c))
-        return false;
-    moveto(c, clear_net);
-    return true;
-}
-
-void player::apply_location_effects(const coord_def &oldpos,
-                                    killer_type /*killer*/,
-                                    int /*killernum*/)
-{
-    moveto_location_effects(env.grid(oldpos));
-}
-
-void player::did_deliberate_movement()
-{
-    player_did_deliberate_movement();
+    you.move_to(source, MV_INTERNAL);
 }
 
 void player::set_position(const coord_def &c)
 {
     ASSERT(!crawl_state.game_is_arena());
 
-    const bool real_move = (c != pos());
+    const coord_def old_pos = pos();
+    const bool real_move = (c != old_pos);
     actor::set_position(c);
 
     if (real_move)
-    {
-        prev_grd_targ.reset();
-        if (duration[DUR_QUAD_DAMAGE])
-            invalidate_agrid(true);
-
-        if (player_has_orb() || player_equip_unrand(UNRAND_CHARLATANS_ORB))
-        {
-            if (player_has_orb())
-                env.orb_pos = c;
-            invalidate_agrid(true);
-        }
-
         dungeon_events.fire_position_event(DET_PLAYER_MOVED, c);
-    }
+
+#ifdef USE_TILE
+    // Remove the old player marker from the minimap
+    if (in_bounds(old_pos))
+        tiles.update_minimap(old_pos);
+#endif
 }
 
 bool player::swimming() const
@@ -231,12 +169,10 @@ size_type player::body_size(size_part_type psize, bool base) const
     }
 }
 
-vorpal_damage_type player::damage_type(int)
+vorpal_damage_type player::damage_type(const item_def* wp) const
 {
-    if (const item_def* wp = weapon())
+    if (wp)
         return get_vorpal_type(*wp);
-    if (form == transformation::blade_hands)
-        return DAMV_PIERCING;
     if (has_usable_claws())
         return DVORP_CLAWING;
     if (has_usable_tentacles())
@@ -247,77 +183,78 @@ vorpal_damage_type player::damage_type(int)
 /**
  * What weapon brand does the player attack with in melee?
  */
-brand_type player::damage_brand(int)
+brand_type player::damage_brand(const item_def* wpn) const
 {
     // confusing touch always overrides
     if (duration[DUR_CONFUSING_TOUCH])
-        return SPWPN_CONFUSE;
+        return SPWPN_CONFUSING_TOUCH;
 
-    const int wpn = equip[EQ_WEAPON];
-    if (wpn != -1 && !melded[EQ_WEAPON])
+    if (wpn)
     {
-        if (is_range_weapon(inv[wpn]))
-            return SPWPN_NORMAL; // XXX: check !is_melee_weapon instead?
-        return get_weapon_brand(inv[wpn]);
+        if (is_range_weapon(*wpn))
+            return SPWPN_NORMAL;
+        return get_weapon_brand(*wpn);
     }
 
     // unarmed
-
     return get_form()->get_uc_brand();
 }
 
+static random_var _player_attack_delay(bool melee_only, bool include_temp = true)
+{
+    const item_def *primary = you.weapon();
+    const random_var primary_delay = you.attack_delay_with(
+        primary, melee_only, include_temp);
+
+    const item_def *offhand = you.offhand_weapon();
+    if (!offhand || is_melee_weapon(*offhand) != is_melee_weapon(*primary))
+        return primary_delay;
+
+    const random_var offhand_delay = you.attack_delay_with(
+        offhand, melee_only, include_temp);
+    return div_rand_round(primary_delay + offhand_delay, 2);
+}
 
 /**
  * Return the delay caused by attacking with your weapon or this projectile.
  *
  * @param projectile  The projectile to be thrown, if any.
- * @param rescale         Whether to re-scale the time to account for the fact that
- *                   finesse doesn't stack with haste.
  * @return           A random_var representing the range of possible values of
  *                   attack delay. It can be casted to an int, in which case
  *                   its value is determined by the appropriate rolls.
  */
-random_var player::attack_delay(const item_def *projectile, bool rescale) const
+random_var player::attack_delay(const item_def *projectile,
+                                bool include_temp) const
 {
-    const item_def *primary = weapon();
-    const random_var primary_delay = attack_delay_with(projectile, rescale, primary);
-    if (projectile && !is_launcher_ammo(*projectile))
-        return primary_delay; // throwing doesn't use the offhand
+    if (projectile && projectile->base_type == OBJ_MISSILES)
+        return attack_delay_with(projectile, false, include_temp);
 
-    const item_def *offhand = you.offhand_weapon();
-    if (!offhand
-        || is_melee_weapon(*offhand) && projectile
-        || is_range_weapon(*offhand) && !projectile)
-    {
-        return primary_delay;
-    }
-
-    // re-use of projectile is very dubious here
-    const random_var offhand_delay = attack_delay_with(projectile, rescale, offhand);
-    return div_rand_round(primary_delay + offhand_delay, 2);
+    return _player_attack_delay(false, include_temp);
 }
 
-random_var player::attack_delay_with(const item_def *projectile, bool rescale,
-                                     const item_def *weap) const
+// Return the delay caused by using the player's equipped weapon in melee, even
+// if they are ranged weapons!
+random_var player::melee_attack_delay() const
 {
-    // The delay for swinging non-weapons and tossing non-missiles.
+    return _player_attack_delay(true);
+}
+
+random_var player::attack_delay_with(const item_def *weap, bool melee_only,
+                                     bool include_temp) const
+{
     random_var attk_delay(15);
     // a semi-arbitrary multiplier, to minimize loss of precision from integer
     // math.
     const int DELAY_SCALE = 20;
 
-    const bool throwing = projectile && is_throwable(this, *projectile);
-    const bool unarmed_attack = !weap && !projectile;
-    const bool melee_weapon_attack = !projectile
-                                     && weap
-                                     && is_melee_weapon(*weap);
-    const bool ranged_weapon_attack = projectile
-                                      && is_launcher_ammo(*projectile);
-    if (throwing)
+    // Ranged weapons can only clumsily bash in melee.
+    const bool ranged_weapon_attack = !melee_only && weap && is_range_weapon(*weap);
+
+    if (weap && is_throwable(this, *weap))
     {
         // Thrown weapons use 10 + projectile damage to determine base delay.
         const skill_type wpn_skill = SK_THROWING;
-        const int projectile_delay = 10 + property(*projectile, PWPN_DAMAGE) / 2;
+        const int projectile_delay = 10 + property(*weap, PWPN_DAMAGE) / 2;
         attk_delay = random_var(projectile_delay);
         attk_delay -= div_rand_round(random_var(you.skill(wpn_skill, 10)),
                                      DELAY_SCALE);
@@ -326,13 +263,13 @@ random_var player::attack_delay_with(const item_def *projectile, bool rescale,
         attk_delay = rv::max(attk_delay,
                 random_var(FASTEST_PLAYER_THROWING_SPEED));
     }
-    else if (unarmed_attack)
+    else if (!weap)
     {
         int sk = form_uses_xl() ? experience_level * 10 :
                                   skill(SK_UNARMED_COMBAT, 10);
         attk_delay = random_var(10) - div_rand_round(random_var(sk), 27*2);
     }
-    else if (melee_weapon_attack || ranged_weapon_attack)
+    else if (is_melee_weapon(*weap) || ranged_weapon_attack)
     {
         const skill_type wpn_skill = item_attack_skill(*weap);
         // Cap skill contribution to mindelay skill, so that rounding
@@ -362,20 +299,18 @@ random_var player::attack_delay_with(const item_def *projectile, bool rescale,
                        DELAY_SCALE);
 
     // Slow attacks with ranged weapons, but not clumsy bashes.
-    // Don't slow throwing attacks while holding a ranged weapon.
-    // Don't slow tossing.
-    if (ranged_weapon_attack && is_slowed_by_armour(weap))
+    if (ranged_weapon_attack)
     {
-        const int aevp = you.adjusted_body_armour_penalty(DELAY_SCALE);
+        const int aevp = you.adjusted_body_armour_penalty(DELAY_SCALE, true);
         attk_delay += div_rand_round(random_var(aevp), DELAY_SCALE);
     }
 
-    if (you.duration[DUR_FINESSE])
+    if (you.duration[DUR_FINESSE] && include_temp)
     {
         ASSERT(!you.duration[DUR_BERSERK]);
         // Finesse shouldn't stack with Haste, so we make this attack take
         // longer so when Haste speeds it up, only Finesse will apply.
-        if (you.duration[DUR_HASTE] && rescale)
+        if (you.duration[DUR_HASTE])
             attk_delay = haste_mul(attk_delay);
         attk_delay = div_rand_round(attk_delay, 2);
     }
@@ -384,145 +319,54 @@ random_var player::attack_delay_with(const item_def *projectile, bool rescale,
                    random_var(1));
 }
 
-// Returns the item in the given equipment slot, nullptr if the slot is empty.
-// eq must be in [EQ_WEAPON, EQ_RING_AMULET], or bad things will happen.
-item_def *player::slot_item(equipment_type eq, bool include_melded) const
-{
-    ASSERT_RANGE(eq, EQ_FIRST_EQUIP, NUM_EQUIP);
-
-    const int item = equip[eq];
-    if (item == -1 || !include_melded && melded[eq])
-        return nullptr;
-    return const_cast<item_def *>(&inv[item]);
-}
-
-// Returns the item in the player's weapon slot.
+// Returns the first item in the player's weapon slot.
 item_def *player::weapon(int /* which_attack */) const
 {
-    if (melded[EQ_WEAPON])
-        return nullptr;
-
-    return slot_item(EQ_WEAPON, false);
+    return equipment.get_first_slot_item(SLOT_WEAPON);
 }
 
 // Give hands required to wield weapon.
 hands_reqd_type player::hands_reqd(const item_def &item, bool base) const
 {
     if (you.has_mutation(MUT_QUADRUMANOUS)
-        && (!is_weapon(item) || is_weapon_wieldable(item, SIZE_MEDIUM)))
+        && !is_weapon_too_large(item, SIZE_MEDIUM))
     {
         return HANDS_ONE;
     }
     return actor::hands_reqd(item, base);
 }
 
-bool player::can_wield(const item_def& item, bool ignore_curse,
-                       bool ignore_brand, bool ignore_shield,
-                       bool ignore_transform) const
-{
-    if (equip[EQ_WEAPON] != -1 && !ignore_curse)
-    {
-        if (inv[equip[EQ_WEAPON]].cursed())
-            return false;
-    }
-
-    // Unassigned means unarmed combat.
-    const bool two_handed = item.base_type == OBJ_UNASSIGNED
-                            || hands_reqd(item) == HANDS_TWO;
-
-    if (two_handed && (
-        (!ignore_shield && shield())
-        || get_mutation_level(MUT_MISSING_HAND)))
-    {
-        return false;
-    }
-
-    return could_wield(item, ignore_brand, ignore_transform);
-}
-
-/**
- * Checks whether the player could ever wield the given weapon, regardless of
- * what they're currently wielding, transformed into, or any other state.
- *
- * @param item              The item to wield.
- * @return                  Whether the player could potentially wield the
- *                          item.
- */
-bool player::could_wield(const item_def &item, bool /*ignore_brand*/,
-                         bool ignore_transform, bool quiet) const
-{
-    // Some lingering flavor from the days where sandblast ammo was wielded.
-    // harmless.
-    if (!can_throw_large_rocks()
-        && item.is_type(OBJ_MISSILES, MI_LARGE_ROCK))
-    {
-        if (!quiet)
-            mpr("That's too large and heavy for you to wield.");
-        return false;
-    }
-
-    // Most non-weapon objects can be wielded, though there's rarely a point
-    if (!is_weapon(item))
-    {
-        if (item.base_type == OBJ_ARMOUR || item.base_type == OBJ_JEWELLERY)
-        {
-            if (!quiet)
-                mprf("You can't wield %s.", base_type_string(item));
-            return false;
-        }
-
-        return true;
-    }
-    else if (you.has_mutation(MUT_NO_GRASPING))
-    {
-        if (!quiet)
-            mpr("You can't use weapons.");
-        return false;
-    }
-    else if (!ignore_transform && !form_can_wield())
-    {
-        if (!quiet)
-            mpr("You can't use weapons in this form.");
-        return false;
-    }
-
-    const size_type bsize = body_size(PSIZE_TORSO, ignore_transform);
-    // Small species wielding large weapons...
-    if (!is_weapon_wieldable(item, bsize)
-        && !you.has_mutation(MUT_QUADRUMANOUS))
-    {
-        if (!quiet)
-            mpr("That's too large for you to wield.");
-        return false;
-    }
-
-    if (get_mutation_level(MUT_MISSING_HAND)
-        && you.hands_reqd(item) == HANDS_TWO)
-    {
-        return false;
-    }
-
-    return true;
-}
-
 // Returns the shield the player is wearing, or nullptr if none.
 item_def *player::shield() const
 {
-    item_def *offhand_item = slot_item(EQ_OFFHAND, false);
-    if (!offhand_item || offhand_item->base_type != OBJ_ARMOUR)
+    item_def *offhand_item = you.equipment.get_first_slot_item(SLOT_OFFHAND, false);
+    if (!offhand_item || !is_shield(*offhand_item))
         return nullptr;
     return offhand_item;
 }
 
+// Returns any non-weapon item the player has in their offhand (ie: a shield or an orb)
+item_def *player::offhand_item() const
+{
+    return you.equipment.get_first_slot_item(SLOT_OFFHAND, false);
+}
+
+item_def* player::body_armour() const
+{
+    return you.equipment.get_first_slot_item(SLOT_BODY_ARMOUR);
+}
+
+// Returns the second weapon in the player's weapon slot (if one exists).
 item_def *player::offhand_weapon() const
 {
     if (!you.has_mutation(MUT_WIELD_OFFHAND))
         return nullptr;
-    item_def *offhand_item = slot_item(EQ_OFFHAND, false);
-    if (!offhand_item || !is_weapon(*offhand_item))
+
+    vector<item_def*> wpn = you.equipment.get_slot_items(SLOT_WEAPON);
+    if (wpn.size() < 2)
         return nullptr;
-    // XXX: sanity check for 2hs..?
-    return offhand_item;
+    else
+        return wpn[1];
 }
 
 string player::name(description_level_type dt, bool, bool) const
@@ -611,11 +455,11 @@ string player::base_hand_name(bool plural, bool temp, bool *can_plural) const
     *can_plural = you.arm_count() > 1;
 
     string singular;
-    // For flavor reasons we use "blade X" in a bunch of places, not just the
+    // For flavor reasons we use "eel X" in a bunch of places, not just the
     // UC weapon display, where X is the custom hand name. For that reason, we
     // need to do the calculation here.
-    if (temp && form == transformation::blade_hands)
-        singular += "blade ";
+    if (temp && form == transformation::eel_hands)
+        singular += "eel ";
     singular += _hand_name_singular(temp);
     if (plural && *can_plural)
         return pluralise(singular);
@@ -658,12 +502,20 @@ static string _foot_name_singular(bool *can_plural)
         return "tentacles";
     }
 
-    if (you.species == SP_NAGA
-        || you.species == SP_DJINNI)
+    if (you.species == SP_NAGA)
     {
         *can_plural = false;
         return "underbelly";
     }
+
+    if (you.species == SP_DJINNI)
+    {
+        *can_plural = false;
+        return "smoke trail";
+    }
+
+    if (you.species == SP_POLTERGEIST)
+        return "tendril";
 
     if (you.has_mutation(MUT_PAWS))
         return "paw";
@@ -700,7 +552,7 @@ string player::foot_name(bool plural, bool *can_plural) const
 
 string player::arm_name(bool plural, bool *can_plural) const
 {
-    if (form_changed_physiology())
+    if (form_changes_anatomy())
         return hand_name(plural, can_plural);
 
     if (can_plural != nullptr)
@@ -710,9 +562,7 @@ string player::arm_name(bool plural, bool *can_plural) const
 
     string adj;
     if (form == transformation::death)
-        adj = "bony";
-    else if (form == transformation::shadow)
-        adj = "shadowy";
+        adj = "fossilised";
     else
         adj = species::skin_name(species, true);
 
@@ -827,12 +677,22 @@ bool player::go_berserk(bool intentional, bool potion)
         mpr("Your finesse ends abruptly.");
     }
 
+    if (you.duration[DUR_AFRAID] > 0)
+    {
+        you.clear_fearmongers();
+        you.duration[DUR_AFRAID] = 0; // Too angry to be scared.
+        mpr("Your anger overwhelms your terror!");
+    }
+
     if (!_god_prevents_berserk_haste(intentional))
         mpr("You feel yourself moving faster!");
 
     mpr("You feel mighty!");
 
     int dur = (20 + random2avg(19,2)) / 2;
+    if (potion && you.has_mutation(MUT_EFFICIENT_METABOLISM))
+        dur *= 2;
+
     you.increase_duration(DUR_BERSERK, dur);
 
     // Apply Berserk's +50% Current/Max HP.
@@ -842,7 +702,7 @@ bool player::go_berserk(bool intentional, bool potion)
 
     quiver::set_needs_redraw();
 
-    if (player_equip_unrand(UNRAND_ZEALOT_SWORD))
+    if (you.unrand_equipped(UNRAND_ZEALOT_SWORD))
         for (monster_near_iterator mi(you.pos(), LOS_NO_TRANS); mi; ++mi)
             if (mi->friendly())
                 mi->go_berserk(false);
@@ -866,12 +726,8 @@ bool player::can_go_berserk(bool intentional, bool potion, bool quiet,
         msg = "You're already berserk!";
     else if (duration[DUR_BERSERK_COOLDOWN] && temp)
         msg = "You're still recovering from your berserk rage.";
-    else if (duration[DUR_DEATHS_DOOR] && temp)
-        msg = "You can't enter a blood rage from death's door.";
-    else if (beheld() && !player_equip_unrand(UNRAND_DEMON_AXE) && temp)
+    else if (beheld() && !you.unrand_equipped(UNRAND_DEMON_AXE) && temp)
         msg = "You are too mesmerised to rage.";
-    else if (afraid() && temp)
-        msg = "You are too terrified to rage.";
     else if (!intentional && !potion && clarity() && temp)
         msg = "You're too calm and focused to rage.";
     else if (is_lifeless_undead(temp))
@@ -905,27 +761,21 @@ bool player::antimagic_susceptible() const
 bool player::is_web_immune() const
 {
     return is_insubstantial()
-        || player_equip_unrand(UNRAND_SLICK_SLIPPERS);
+        || is_amorphous()
+        || you.form == transformation::spider
+        || you.unrand_equipped(UNRAND_SLICK_SLIPPERS);
 }
 
 bool player::is_binding_sigil_immune() const
 {
-    return player_equip_unrand(UNRAND_SLICK_SLIPPERS);
+    return you.unrand_equipped(UNRAND_SLICK_SLIPPERS);
 }
 
-bool player::shove(const char* feat_name)
+void player::clear_constricted()
 {
-    for (distance_iterator di(pos()); di; ++di)
-        if (in_bounds(*di) && !actor_at(*di) && !is_feat_dangerous(env.grid(*di))
-            && can_pass_through_feat(env.grid(*di)))
-        {
-            moveto(*di);
-            if (*feat_name)
-                mprf("You are pushed out of the %s.", feat_name);
-            dprf("Moved to (%d, %d).", pos().x, pos().y);
-            return true;
-        }
-    return false;
+    duration[DUR_CONSTRICTED] = 0;
+    redraw_evasion = true;
+    actor::clear_constricted();
 }
 
 /*
@@ -947,6 +797,8 @@ int player::constriction_damage(constrict_type typ) const
         // Min power 2d5, max power ~2d19
         return roll_dice(2, div_rand_round(25 +
                     you.props[FASTROOT_POWER_KEY].get_int(), 7));
+    case CONSTRICT_ENTANGLE:
+        return roll_dice(2, 2);
     default:
         return roll_dice(2, div_rand_round(5 * (22 + 5 * you.experience_level), 81));
     }

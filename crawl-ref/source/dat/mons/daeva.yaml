@@ -2,7 +2,7 @@ name: "daeva"
 glyph: {char: "A", colour: yellow}
 flags: [flies, fighter, speaks]
 resists: {poison: 1}
-xp_mult: 12
+exp: 1321
 genus: angel
 holiness: [holy]
 will: 140
@@ -19,3 +19,4 @@ intelligence: human
 uses: weapons_armour
 size: medium
 shape: humanoid_winged
+god: Shining One

@@ -6,8 +6,7 @@
 # This file contains a list of names for miscellaneous things.
 ######################################################
 %%%%
-# Used by Summon Horrible Things.
-SHT_int_loss
+summon_horrible_things
 
 Your mind reels, touched by the horrors through the portal.
 
@@ -49,7 +48,7 @@ For but a moment your mind is laid bare before the towering infinitude of the un
 
 Your skull pulses and throbs as words spoken in an unspeakable tongue drift across your psyche.
 
-A thin, monotonous whinny from outside of time grows ever louder in your ears.
+A thin, monotonous whinny from outside of time grows ever louder.
 
 Shapeless horrors persist on the edge of your vision, drawing ever closer.
 
@@ -66,6 +65,16 @@ Nightmarish fiends assault your waking thoughts!
 Seething terrors besiege your sanity!
 
 Lucidity slithers from your feeble grasp.
+%%%%
+harlequin_trap_lines
+
+Strange impish giggling echoes through your mind as
+
+The roar of a mocking crowd runs through your mind as
+
+A round of applause drowns out your thoughts as
+
+A cruel sense of mischief rushes through your surroundings as
 %%%%
 # How great is the Orb of Zot?
 _great_adj_
@@ -96,6 +105,8 @@ majestic
 marvelous
 
 splendid
+
+stupendous
 
 sublime
 
@@ -132,6 +143,34 @@ A smirking vizier told you that the Orb of Zot is just within this dungeon.
 If you return without finding the Orb of Zot, so far below, it's all over!
 
 It's a long way down to the Orb of Zot, but that shouldn't be any trouble.
+
+They told you never to seek the Orb of Zot. Yet here you are.
+
+"Hmm... If I were the Orb of Zot, I'd be down here."
+
+The dungeon that contains the Orb of Zot... this must be the place.
+
+Get in, grab the Orb of Zot, get out. Easy job.
+
+A surly barkeep said this cave is the deepest in the world. At the bottom, the Orb of Zot.
+
+The tattered map led you here, but where is the Orb of Zot? It must be deeper inside...
+
+It's much bigger on the inside, isn't it? You hope the Orb of Zot isn't too hard to find.
+
+It was inevitable you'd end up here, seeking the Orb of Zot.
+
+The exit is right here. You can turn back anytime. But if you leave without the Orb of Zot, you'll be a failure.
+
+As you cross the threshold, the sounds of the outside world fade away. The Orb of Zot must be in here.
+
+A legendary dungeon that contains the Orb of Zot. Let's see if what they say about this place is true...
+
+No one who enters this dungeon returns the same. But you must have the Orb of Zot, hidden deep inside...
+
+It looks like the Orb of Zot is deeper inside. Sigh... it's all downstairs from here.
+
+They say this dungeon is filled with gold! And the greatest treasure of all is the Orb of Zot!
 %%%%
 welcome_spam dungeon descent
 
@@ -165,6 +204,8 @@ phantasmagorical visions
 # things you don't want a witch to turn you into
 _lowly_
 
+frog
+
 newt
 
 slug
@@ -191,8 +232,7 @@ You hope this place has the Orb of Zot, because it sure as hell doesn't have any
 
 Countless adventurers have entered the dungeon seeking the Orb of Zot, but there's always room for one more...
 
-You sense the Orb of Zot calling to you... with horror, you realize the call is coming from inside the dungeon!
-
+You sense the Orb of Zot calling to you... with horror, you realise the call is coming from inside the dungeon!
 %%%%
 hell_effect_quiet
 
@@ -282,8 +322,7 @@ You shudder with dread.
 
 You suddenly feel all small and vulnerable.
 
-You taste blood in your mouth. It's definitely not yours.
-
+Blood fills your mouth. It's definitely not yours.
 %%%%
 hell_effect_noisy
 
@@ -331,4 +370,34 @@ You hear your own voice laughing maniacally!
 
 You hear your own voice screaming in agony!
 
+You hear your own voice wailing miserably!
 %%%%
+xom_arena_name
+
+Xom's Arena of Wonders
+
+Xom's Astounding Funhouse
+
+Xom's Carnival of Surprises
+
+Xom's Dusty Attic
+
+The Wonderful World of Xom
+
+The Crucible of Toys
+
+Xom's Toybox
+%%%%
+sage_go_berserk
+
+You have run entirely out of patience!
+
+Your sagacity is wasted on this audience!
+
+These dolts require a more hands-on lesson!
+
+No one ever listens!
+
+Reach enlightenment through violence!
+
+Time to give them a lesson they'll never forget!

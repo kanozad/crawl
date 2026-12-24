@@ -33,7 +33,6 @@
 
 #define MAX_GHOST_DAMAGE     50
 #define MAX_GHOST_HP        400
-#define MAX_GHOST_EVASION    50
 
 // Pan lord AOE conjuration spell list.
 static spell_type search_order_aoe_conj[] =
@@ -97,7 +96,6 @@ static spell_type search_order_misc[] =
     SPELL_VITRIFY,
     SPELL_SLEEP,
     SPELL_MASS_CONFUSION,
-    SPELL_DRAIN_MAGIC,
     SPELL_PETRIFY,
     SPELL_POLYMORPH,
     SPELL_SLOW,
@@ -135,6 +133,7 @@ void ghost_demon::reset()
     max_hp           = 0;
     ev               = 0;
     ac               = 0;
+    willpower        = -1;
     damage           = 0;
     speed            = 10;
     move_energy      = 10;
@@ -147,6 +146,15 @@ void ghost_demon::reset()
     flies            = false;
     cloud_ring_ench  = ENCH_NONE;
     umbra_rad        = -1;
+    title            = "";
+}
+
+// Set values to the bare minimum required to function, in cases where full
+// setup will be done later.
+void ghost_demon::barebones_init()
+{
+    max_hp = 1;
+    xl = 1;
 }
 
 #define ADD_SPELL(which_spell) \
@@ -181,15 +189,11 @@ static attack_type _pan_lord_random_attack_type()
     attack_type attack = AT_HIT;
     if (one_chance_in(4))
     {
-        do
-        {
-            // An ugly list, but less brittle and without e.g. false trampling.
-            attack = static_cast<attack_type>(random_choose(AT_BITE, AT_STING,
-                                      AT_SPORE, AT_TOUCH, AT_PECK, AT_HEADBUTT,
-                                      AT_PUNCH, AT_KICK, AT_TENTACLE_SLAP,
-                                      AT_TAIL_SLAP, AT_GORE, AT_TRUNK_SLAP));
-        }
-        while (attack == AT_HIT || !is_plain_attack_type(attack));
+        // An ugly list, but less brittle and without e.g. false trampling.
+        attack = static_cast<attack_type>(random_choose(AT_BITE, AT_STING,
+                                    AT_SPORE, AT_TOUCH, AT_PECK, AT_HEADBUTT,
+                                    AT_PUNCH, AT_KICK, AT_TENTACLE_SLAP,
+                                    AT_TAIL_SLAP, AT_GORE, AT_TRUNK_SLAP));
     }
     return attack;
 }
@@ -228,9 +232,6 @@ void ghost_demon::set_pan_lord_special_attack()
         10, _brand_attack(SPWPN_VENOM),
         10, _brand_attack(SPWPN_DRAINING),
         2, _brand_attack(SPWPN_FOUL_FLAME),
-        4, _flavour_attack(AF_DRAIN_STR),
-        4, _flavour_attack(AF_DRAIN_INT),
-        2, _flavour_attack(AF_DRAIN_DEX),
         10, _flavour_attack(AF_DROWN),
         // Normal chance
         20, _brand_attack(SPWPN_FLAMING),
@@ -422,20 +423,104 @@ void ghost_demon::init_pandemonium_lord(bool friendly)
     colour = one_chance_in(10) ? colour_t{ETC_RANDOM} : random_monster_colour();
 }
 
-static const set<brand_type> ghost_banned_brands =
-                { SPWPN_HOLY_WRATH, SPWPN_CHAOS };
+static bool _add_if_not_present(monster_spells& spells, spell_type spell)
+{
+    for (mon_spell_slot slot : spells)
+        if (slot.spell == spell)
+            return false;
+
+    spells.push_back({spell, 25, MON_SPELL_MAGICAL});
+
+    return true;
+}
+
+static void _add_dramatic_spell(monster_spells& spells)
+{
+    spell_type spell;
+    do
+    {
+        spell = random_choose_weighted
+        (
+            10, SPELL_FIRE_STORM,
+            10, SPELL_GLACIATE,
+            10, SPELL_POLAR_VORTEX,
+            10, SPELL_CONJURE_BALL_LIGHTNING,
+            10, SPELL_ORB_OF_ELECTRICITY,
+            5, SPELL_PARALYSE,
+            10, SPELL_PLASMA_BEAM,
+            10, SPELL_CORROSIVE_BOLT,
+            5, SPELL_HELLFIRE_MORTAR
+        );
+    }
+    while (!_add_if_not_present(spells, spell));
+}
+
+static void _add_embarassing_spell(monster_spells& spells)
+{
+    spell_type spell;
+    do
+    {
+        spell = random_choose_weighted
+        (
+            10, SPELL_WARNING_CRY,
+            10, SPELL_SEARING_RAY,
+            10, SPELL_SCORCH,
+            10, SPELL_SUMMON_MINOR_DEMON,
+            10, SPELL_SUMMON_SCORPIONS,
+            5, SPELL_UFETUBI_SWARM,
+            10, SPELL_SUMMON_DEMON,
+            10, SPELL_FOXFIRE,
+            10, SPELL_FREEZE,
+            15, SPELL_VENOM_BOLT,
+            15, SPELL_BOLT_OF_MAGMA,
+            15, SPELL_THROW_ICICLE,
+            20, SPELL_BLINK_AWAY
+        );
+    }
+    while (!_add_if_not_present(spells, spell));
+}
+
+void ghost_demon::init_xom_pandemonium_lord(int pow)
+{
+    // Initialise resists and a few other things, though most stats will be overridden.
+    init_pandemonium_lord(false);
+    cloud_ring_ench = ENCH_NONE;
+
+    max_hp = random_range(pow * 4, pow * 5);
+    ac = ac * 2 / 3;
+    ev = ev * 2 / 3;
+    damage = 15 + roll_dice(2, pow / 5);
+    spells.clear();
+
+    // Two modes: 'Scary spells but extremely low HD' and 'Reasonable stats, but low-level spells'
+    if (one_chance_in(3))
+    {
+        xl = random_range(5, max(5, pow / 3));
+        _add_dramatic_spell(spells);
+        _add_dramatic_spell(spells);
+    }
+    else
+    {
+        _add_embarassing_spell(spells);
+        _add_embarassing_spell(spells);
+        _add_embarassing_spell(spells);
+        xl = random_range(pow / 2, pow * 2 / 3);
+        damage += 10;
+        max_hp = max_hp * 12 / 10;
+    }
+}
 
 void ghost_demon::init_player_ghost()
 {
     // don't preserve transformations for ghosty purposes
     unwind_var<transformation> form(you.form, transformation::none);
-    unwind_var<FixedBitVector<NUM_EQUIP>> melded(you.melded,
-                                                 FixedBitVector<NUM_EQUIP>());
+    unwind_var<player_equip_set> eq(you.equipment);
     unwind_var<bool> fishtail(you.fishtail, false);
+    you.equipment.unmeld_all_equipment(true);
 
     name   = you.your_name;
     max_hp = min(get_real_hp(false, false), MAX_GHOST_HP);
-    ev     = min(you.evasion(true), MAX_GHOST_EVASION);
+    ev     = min(you.evasion(false), MAX_GHOST_EVASION);
     ac     = you.armour_class();
     dprf("ghost ac: %d, ev: %d", ac, ev);
 
@@ -447,23 +532,32 @@ void ghost_demon::init_player_ghost()
     // clones might lack innate rPois, copy it. pghosts don't care.
     set_resist(resists, MR_RES_POISON, player_res_poison());
     set_resist(resists, MR_RES_NEG, you.res_negative_energy());
-    set_resist(resists, MR_RES_ACID, player_res_acid());
+    set_resist(resists, MR_RES_CORR, player_res_corrosion());
     // multi-level for players, boolean as an innate monster resistance
     set_resist(resists, MR_RES_STEAM, player_res_steam() ? 1 : 0);
     set_resist(resists, MR_RES_MIASMA, you.res_miasma());
     set_resist(resists, MR_RES_PETRIFY, you.res_petrify());
 
-    move_energy = 10;
+    move_energy = player_movement_speed(false, false);
     speed       = 10;
 
     damage = 4;
     brand = SPWPN_NORMAL;
 
-    if (you.weapon())
+    item_def *wielded_weapon = you.weapon();
+
+    // Dual-wielders can also get their offhand weapon, if they have one.
+    if (you.has_innate_mutation(MUT_WIELD_OFFHAND) && coinflip()
+        && you.offhand_weapon())
+    {
+        wielded_weapon = you.offhand_weapon();
+    }
+
+    if (wielded_weapon)
     {
         // This includes ranged weapons, but they're treated as melee.
 
-        const item_def& weapon = *you.weapon();
+        const item_def& weapon = *wielded_weapon;
         if (is_weapon(weapon))
         {
             damage = property(weapon, PWPN_DAMAGE);
@@ -478,8 +572,8 @@ void ghost_demon::init_player_ghost()
             {
                 brand = static_cast<brand_type>(get_weapon_brand(weapon));
 
-                // normalize banned weapon brands
-                if (ghost_banned_brands.count(brand) > 0)
+                // No holy weapons for ghosts.
+                if (brand == SPWPN_HOLY_WRATH)
                     brand = SPWPN_NORMAL;
 
                 // Don't copy ranged- or artefact-only brands (reaping etc.).
@@ -494,7 +588,7 @@ void ghost_demon::init_player_ghost()
                 case STAFF_FIRE: brand = SPWPN_FLAMING; break;
                 case STAFF_COLD: brand = SPWPN_FREEZING; break;
                 case STAFF_ALCHEMY: brand = SPWPN_VENOM; break;
-                case STAFF_DEATH: brand = SPWPN_PAIN; break;
+                case STAFF_NECROMANCY: brand = SPWPN_PAIN; break;
                 case STAFF_AIR: brand = SPWPN_ELECTROCUTION; break;
                 case STAFF_EARTH: brand = SPWPN_HEAVY; break;
                 default: ;
@@ -527,6 +621,7 @@ void ghost_demon::init_player_ghost()
     best_skill = ::best_skill(SK_FIRST_SKILL, SK_LAST_SKILL);
     best_skill_level = you.skills[best_skill];
     xl = you.experience_level;
+    title = player_title();
 
     flies = true;
 
@@ -545,11 +640,13 @@ static const vector<random_pick_entry<spell_type>> wizard_primary_spells =
 {
   { -10,   5, 175, PEAK, SPELL_THROW_FLAME },
   { -10,   5, 175, PEAK, SPELL_THROW_FROST },
+  { -10,   25, 100, SEMI, SPELL_SOUL_SPLINTER },
   { -10,   35, 135, SEMI, SPELL_SHOCK },
   { -10,   35, 175, SEMI, SPELL_STING },
   { 0,  40, 200, FALL, SPELL_FOXFIRE },
   { 0,  45, 175, SEMI, SPELL_SANDBLAST },
-  { 15,  85, 160, SEMI, SPELL_SCORCH},
+  { 15,  85, 160, SEMI, SPELL_SCORCH },
+  { 15,  65,  95, SEMI, SPELL_GRAVE_CLAW },
   { 25,  80, 150, SEMI, SPELL_STONE_ARROW },
   { 25,  85, 105, SEMI, SPELL_SEARING_RAY },
   { 45, 120, 150, SEMI, SPELL_LRD },
@@ -567,7 +664,9 @@ static const vector<random_pick_entry<spell_type>> wizard_primary_spells =
   { 35, 90, 155, RISE, SPELL_BOLT_OF_COLD },
   { 35, 90, 280, RISE, SPELL_BOLT_OF_FIRE },
   { 50, 100, 180, RISE, SPELL_BOMBARD },
+  { 60, 100,  50, RISE, SPELL_PERMAFROST_ERUPTION },
   { 65, 100,  80, RISE, SPELL_PLASMA_BEAM },
+  { 70, 100,  70, RISE, SPELL_HELLFIRE_MORTAR },
   { 70, 100,  90, RISE, SPELL_LEHUDIBS_CRYSTAL_SPEAR },
 };
 
@@ -603,7 +702,8 @@ static const vector<random_pick_entry<spell_type>> priest_spells =
   { 10, 130, 100, PEAK, SPELL_MIGHT_OTHER },
   { 10, 130, 100, PEAK, SPELL_HASTE_OTHER },
   { 0, 100, 100, FLAT, SPELL_REGENERATE_OTHER },
-  { 0, 100, 100, RISE, SPELL_REGENERATE_OTHER },
+  { 0, 100,  50, SEMI, SPELL_REGENERATE_OTHER },
+  { 65, 100, 70, RISE, SPELL_MASS_REGENERATION },
   { 40, 80, 200, SEMI, SPELL_AGONY},
   { 40, 100, 60, SEMI, SPELL_STUNNING_BURST},
   { 45, 100, 65,  FLAT, SPELL_PRAYER_OF_BRILLIANCE },
@@ -710,7 +810,7 @@ void ghost_demon::pick_apostle_spells(apostle_type type, int pow)
                 picker.pick(wizard_primary_spells, pow, SPELL_NO_SPELL);
 
             spell_type primary2 = SPELL_NO_SPELL;
-            int pow2 = pow - random_range(0, 20);
+            int pow2 = max(-10, pow - random_range(0, 20));
             for (int tries = 0; tries < 3; ++tries)
             {
                 // Keep rerolling until we find something other than our starting
@@ -734,8 +834,9 @@ void ghost_demon::pick_apostle_spells(apostle_type type, int pow)
 
             if (spells.size() == 3 && one_chance_in(4))
             {
-                const spell_type secondary2 =
-                    picker.pick(wizard_secondary_spells, pow, SPELL_NO_SPELL);
+                spell_type secondary2 = SPELL_NO_SPELL;
+                while (secondary2 == secondary || secondary2 == SPELL_NO_SPELL)
+                    secondary2 = picker.pick(wizard_secondary_spells, pow, SPELL_NO_SPELL);
                 _add_apostle_spell(spells, secondary2, 30, MON_SPELL_WIZARD);
             }
         }
@@ -790,6 +891,7 @@ void ghost_demon::init_orc_apostle(apostle_type type, int pow)
     {
         default:
         case APOSTLE_WARRIOR:
+            colour = YELLOW;
             max_hp = max_hp * 6 / 5;
             damage = 5 + div_rand_round(pow, 4);
             if (pow > 50)
@@ -797,6 +899,7 @@ void ghost_demon::init_orc_apostle(apostle_type type, int pow)
             break;
 
         case APOSTLE_WIZARD:
+            colour = LIGHTMAGENTA;
             max_hp = max_hp * 5 / 6;
             damage = 2 + div_rand_round(pow, 8);
             ev += div_rand_round(pow, 12);
@@ -808,6 +911,7 @@ void ghost_demon::init_orc_apostle(apostle_type type, int pow)
             break;
 
         case APOSTLE_PRIEST:
+            colour = LIGHTCYAN;
             damage = 3 + div_rand_round(pow, 6);
             break;
     }
@@ -879,6 +983,10 @@ static attack_flavour _ugly_thing_colour_to_flavour(colour_t u_colour)
         u_att_flav = AF_COLD;
         break;
 
+    case MAGENTA:
+        u_att_flav = AF_ANTIMAGIC;
+        break;
+
     default:
         break;
     }
@@ -935,11 +1043,15 @@ void ghost_demon::init_ugly_thing(bool very_ugly, bool only_mutate,
 
     // Pick a compatible attack flavour for this colour.
     att_flav = _ugly_thing_colour_to_flavour(colour);
-    if (colour == MAGENTA)
-        damage = damage * 4 / 3; // +5 for uglies, +9 for v uglies
 
     // Pick a compatible resistance for this attack flavour.
     ugly_thing_add_resistance(false, att_flav);
+
+    // Not really a normal resistance, so handle it separately.
+    if (colour == MAGENTA)
+        willpower = ((very_ugly) ? 120 : 80);
+    else
+        willpower = -1;
 
     // If this is a very ugly thing, upgrade it properly.
     if (very_ugly)
@@ -966,14 +1078,14 @@ static resists_t _ugly_thing_resists(bool very_ugly, attack_flavour u_att_flav)
         return MR_RES_FIRE * (very_ugly ? 2 : 1);
 
     case AF_ACID:
-        return MR_RES_ACID;
+        return MR_RES_CORR;
 
     case AF_POISON:
     case AF_POISON_STRONG:
-        return MR_RES_POISON * (very_ugly ? 2 : 1);
+        return MR_RES_POISON;
 
     case AF_ELEC:
-        return MR_RES_ELEC * (very_ugly ? 2 : 1);
+        return MR_RES_ELEC;
 
     case AF_COLD:
         return MR_RES_COLD * (very_ugly ? 2 : 1);
@@ -1053,6 +1165,21 @@ void ghost_demon::init_inugami_from_player(int power)
     see_invis = true;
 }
 
+void ghost_demon::init_platinum_paragon(int power)
+{
+    const monster_type type = MONS_PLATINUM_PARAGON;
+    const monsterentry* stats = get_monster_data(type);
+
+    speed = stats->speed;
+    ev = stats->ev;
+    ac = stats->AC + div_rand_round(power, 10);
+    max_hp = 50 + div_rand_round(power, 2);
+    xl = 10 + div_rand_round(power, 10);
+    move_energy = stats->energy_usage.move;
+    see_invis = true;
+    damage = 10 + div_rand_round(power, 5);
+}
+
 // Used when creating ghosts: goes through and finds spells for the
 // ghost to cast. Death is a traumatic experience, so ghosts only
 // remember a few spells.
@@ -1090,11 +1217,11 @@ spell_type ghost_demon::translate_spell(spell_type spell) const
 #if TAG_MAJOR_VERSION == 34
     case SPELL_CONTROLLED_BLINK:
         return SPELL_BLINK;
+    case SPELL_SIMULACRUM:
+        return SPELL_NO_SPELL;
 #endif
-    case SPELL_NECROTISE:
-        return SPELL_PAIN;
     case SPELL_SWIFTNESS:
-        return SPELL_SPRINT;
+        return SPELL_FLEETFOOT;
     case SPELL_CONFUSING_TOUCH:
         return SPELL_CONFUSE;
     case SPELL_CURSE_OF_AGONY:
@@ -1105,6 +1232,12 @@ spell_type ghost_demon::translate_spell(spell_type spell) const
         return SPELL_SUMMON_DRAGON;
     case SPELL_ELECTRIC_CHARGE:
         return SPELL_ELECTROLUNGE;
+    case SPELL_PERCUSSIVE_TEMPERING:
+        return SPELL_ALL_PURPOSE_TEMPERING;
+    case SPELL_FREEZING_CLOUD:
+        return SPELL_FREEZING_GUST;
+    case SPELL_NOXIOUS_BOG:
+        return SPELL_HURL_SLUDGE;
     default:
         break;
     }
@@ -1197,64 +1330,124 @@ bool ghost_demon::ghost_eligible()
         && ghosts_nosave.count(you.where_are_you) == 0;
 }
 
-bool debug_check_ghost(const ghost_demon &ghost)
+bool debug_check_ghost(const ghost_demon &ghost, string &err)
 {
     // Values greater than the allowed maximum or less then the
     // allowed minimum signalise bugginess.
     if (ghost.damage < 0 || ghost.damage > MAX_GHOST_DAMAGE)
+    {
+        err = make_stringf("Bad damage: %d", ghost.damage);
         return false;
+    }
+
     if (ghost.max_hp < 1 || ghost.max_hp > MAX_GHOST_HP)
+    {
+        err = make_stringf("Bad max HP: %d", ghost.max_hp);
         return false;
+    }
+
     if (ghost.xl < 1 || ghost.xl > 27)
+    {
+        err = make_stringf("Bad XL: %d", ghost.xl);
         return false;
+    }
+
     if (ghost.ev > MAX_GHOST_EVASION)
+    {
+        err = make_stringf("Bad EV: %d", ghost.ev);
         return false;
-    if (get_resist(ghost.resists, MR_RES_ELEC) < 0)
-        return false;
+    }
+
     if (ghost.brand < SPWPN_NORMAL || ghost.brand > MAX_GHOST_BRAND)
+    {
+        err = make_stringf("Bad brand: %d", ghost.brand);
         return false;
+    }
+
     if (!species::is_valid(ghost.species))
+    {
+        err = make_stringf("Bad species: %d", ghost.species);
         return false;
+    }
+
     if (!job_type_valid(ghost.job))
+    {
+        err = make_stringf("Bad job: %d", ghost.job);
         return false;
+    }
+
     if (ghost.best_skill < SK_FIGHTING || ghost.best_skill >= NUM_SKILLS)
+    {
+        err = make_stringf("Bad best skill: %d", ghost.best_skill);
         return false;
+    }
+
     if (ghost.best_skill_level < 0 || ghost.best_skill_level > 27)
+    {
+        err = make_stringf("Bad best skill level: %d", ghost.best_skill_level);
         return false;
+    }
+
     if (ghost.religion < GOD_NO_GOD || ghost.religion >= NUM_GODS)
+    {
+        err = make_stringf("Bad god: %d", ghost.religion);
         return false;
+    }
 
     if (ghost.brand == SPWPN_HOLY_WRATH)
+    {
+        err = "Has holy wrath";
         return false;
+    }
 
     // Ghosts don't get non-plain attack types and flavours.
     if (ghost.att_type != AT_HIT || ghost.att_flav != AF_PLAIN)
+    {
+        err = make_stringf("Bad attack type/flavour: %d/%d", ghost.att_type, ghost.att_flav);
         return false;
+    }
 
-    // Name validation.
-    if (!validate_player_name(ghost.name))
-        return false;
     // Many combining characters can come per every letter, but if there's
     // that much, it's probably a maliciously forged ghost of some kind.
-    if (ghost.name.length() > MAX_NAME_LENGTH * 10 || ghost.name.empty())
+    if (!validate_player_name(ghost.name)
+        || ghost.name.length() > MAX_NAME_LENGTH * 10
+        || ghost.name.empty())
+    {
+        err = "Invalid name";
         return false;
+    }
+
     if (ghost.name != trimmed_string(ghost.name))
+    {
+        err = "Mismatched name";
         return false;
+    }
 
     // Check for non-existing spells.
     for (const mon_spell_slot &slot : ghost.spells)
+    {
         if (slot.spell < 0 || slot.spell >= NUM_SPELLS)
+        {
+            err = make_stringf("Bad spell: %d", slot.spell);
             return false;
+        }
+    }
 
     return true;
 }
 
 // Sanity checks for some ghost values.
-bool debug_check_ghosts(vector<ghost_demon> &ghosts)
+bool debug_check_ghosts(vector<ghost_demon> &ghosts, string &err)
 {
     for (const ghost_demon &ghost : ghosts)
-        if (!debug_check_ghost(ghost))
+    {
+        if (!debug_check_ghost(ghost, err))
+        {
+            err = make_stringf("Buggy ghost %s: %s", ghost.name.c_str(), err.c_str());
             return false;
+        }
+    }
+
     return true;
 }
 

@@ -204,6 +204,10 @@ public:
             name = "manuals";
         else if (item->is_type(OBJ_BOOKS, 0))
             name = "spellbooks";
+        else if (item->is_type(OBJ_JEWELLERY, NUM_RINGS))
+            name = "unknown rings";
+        else if (item->is_type(OBJ_JEWELLERY, NUM_JEWELLERY))
+            name = "unknown amulets";
         else if (item->base_type == OBJ_GOLD)
         {
             name = lowercase_string(item_class_name(item->base_type));
@@ -227,12 +231,11 @@ public:
                  || item->base_type == OBJ_POTIONS)
         {
             name = pluralise(item->name(DESC_DBNAME))
-                   + " (" + describe_item_rarity(*item) + ")";
+                   + " (" + describe_item_rarity(*item, true) + ")";
         }
         else
         {
-            name = item->name(DESC_PLAIN, false, true, false, false,
-                              ISFLAG_KNOW_PLUSES);
+            name = item->name(DESC_PLAIN, false, true, false, false);
             name = pluralise(name);
         }
 
@@ -297,14 +300,13 @@ public:
         if (item->base_type == OBJ_SCROLLS || item->base_type == OBJ_POTIONS)
         {
             return " " + item->name(DESC_PLAIN, false, true, false)
-                   + " (" + describe_item_rarity(*item) + ")";
+                   + " (" + describe_item_rarity(*item, true) + ")";
         }
 
         description_level_type desctype =
             item->base_type == OBJ_WANDS ? DESC_DBNAME : DESC_PLAIN;
 
-        return " " + item->name(desctype, false, true, false, false,
-                                ISFLAG_KNOW_PLUSES);
+        return " " + item->name(desctype, false, true, false, false);
     }
 };
 
@@ -328,8 +330,8 @@ static bool _identified_item_names(const item_def *it1,
     description_level_type desc =
         it1->base_type == OBJ_JEWELLERY ? DESC_DBNAME : DESC_PLAIN;
 
-    return it1->name(desc, false, true, false, false, ISFLAG_KNOW_PLUSES)
-         < it2->name(desc, false, true, false, false, ISFLAG_KNOW_PLUSES);
+    return it1->name(desc, false, true, false, false)
+         < it2->name(desc, false, true, false, false);
 }
 
 // Allocate (with new) a new item_def with the given base and sub types,
@@ -353,7 +355,7 @@ static void _add_fake_item(object_class_type base, int sub,
         ptmp->quantity = 18;
 
     if (force_known_type)
-        ptmp->flags |= ISFLAG_KNOW_TYPE;
+        ptmp->flags |= ISFLAG_IDENTIFIED;
 
     items.push_back(ptmp);
 
@@ -374,6 +376,7 @@ void check_item_knowledge(bool unknown_items)
 #endif
     vector<const item_def*> items_misc;
     vector<const item_def*> items_talismans;
+    vector<const item_def*> items_baubles;
     vector<const item_def*> items_other;   //List of other items should go after everything
     vector<SelItem> selected_items;
 
@@ -392,7 +395,7 @@ void check_item_knowledge(bool unknown_items)
 
             // Don't show items the player knows can't generate.
             // (unless they *have* generated, ha...)
-            if (!known && item_known_excluded_from_set((object_class_type)i, j))
+            if (!known && item_known_not_to_generate((object_class_type)i, j))
                 continue;
 
             if (known != unknown_items) // logical xor
@@ -412,7 +415,14 @@ void check_item_knowledge(bool unknown_items)
             object_class_type i = (object_class_type)ii;
             if (i == OBJ_BOOKS || !item_type_has_ids(i))
                 continue;
-            _add_fake_item(i, get_max_subtype(i), selected_items, items);
+
+            if (i == OBJ_JEWELLERY)
+            {
+                _add_fake_item(i, NUM_RINGS, selected_items, items);
+                _add_fake_item(i, NUM_JEWELLERY, selected_items, items);
+            }
+            else
+                _add_fake_item(i, get_max_subtype(i), selected_items, items);
         }
         // Missiles
         for (int i = 0; i < NUM_MISSILES; i++)
@@ -435,6 +445,7 @@ void check_item_knowledge(bool unknown_items)
         {
             if (i == MISC_HORN_OF_GERYON
                 || i == MISC_ZIGGURAT
+                || i == MISC_SHOP_VOUCHER
 #if TAG_MAJOR_VERSION == 34
                 || is_deck_type(i)
                 || i == MISC_BUGGY_EBONY_CASKET
@@ -457,6 +468,9 @@ void check_item_knowledge(bool unknown_items)
         for (int i = 0; i < NUM_TALISMANS; i++)
             _add_fake_item(OBJ_TALISMANS, i, selected_items, items_talismans);
 
+        for (int i = 0; i < NUM_BAUBLES; i++)
+            _add_fake_item(OBJ_BAUBLES, i, selected_items, items_baubles);
+
         // N.b. NUM_BOOKS drastically exceeds MAX_SUBTYPES, but it doesn't
         // matter for force_autopickup purposes because we only use 0 and
         // BOOK_MANUAL
@@ -469,7 +483,7 @@ void check_item_knowledge(bool unknown_items)
             { OBJ_GOLD, 1 },
             { OBJ_BOOKS, 0 },
             { OBJ_RUNES, NUM_RUNE_TYPES },
-            { OBJ_GEMS, NUM_GEM_TYPES },
+            { OBJ_GEMS, GEM_DUNGEON },
         };
         for (auto e : misc_list)
             _add_fake_item(e.first, e.second, selected_items, items_other);
@@ -481,8 +495,8 @@ void check_item_knowledge(bool unknown_items)
     sort(items_food.begin(), items_food.end(), _identified_item_names);
 #endif
     sort(items_misc.begin(), items_misc.end(), _identified_item_names);
-    // Intentionally don't sort talismans so that they're ordered by tier instead.
-    // (This is dubious!)
+    // Intentionally don't sort talismans or baubles so that they're ordered by
+    // tier instead. (This is dubious!)
 
     KnownMenu menu(unknown_items, all_items_known);
     string stitle;
@@ -510,6 +524,7 @@ void check_item_knowledge(bool unknown_items)
 #endif
     ml = menu.load_items(items_misc, known_item_mangle, ml, false);
     ml = menu.load_items(items_talismans, known_item_mangle, ml, false);
+    ml = menu.load_items(items_baubles, known_item_mangle, ml, false);
     if (!items_other.empty())
     {
         menu.add_entry(new MenuEntry("Other Items", MEL_SUBTITLE));
@@ -528,6 +543,7 @@ void check_item_knowledge(bool unknown_items)
 #endif
     deleteAll(items_misc);
     deleteAll(items_talismans);
+    deleteAll(items_baubles);
     deleteAll(items_other);
 
     if (!all_items_known && (last_char == '\\' || last_char == '-'))

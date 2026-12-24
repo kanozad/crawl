@@ -18,6 +18,7 @@
 #include "branch.h" // gem_time_limit
 #include "describe.h"
 #include "english.h" // number_in_words
+#include "equipment-slot.h"
 #include "evoke.h"
 #include "god-passive.h"
 #include "invent.h"
@@ -36,10 +37,9 @@
 #include "stringutil.h"
 #include "tag-version.h"
 #include "terrain.h"
+#include "transform.h"
 #include "xom.h"
 #include "xp-evoker-data.h"
-
-static iflags_t _full_ident_mask(const item_def& item);
 
 typedef pair<special_armour_type, int> ego_weight_tuple;
 
@@ -57,8 +57,8 @@ struct armour_def
     /// The base price of the item in shops.
     int                 price;
 
-    /// The slot the armour is equipped into; e.g. EQ_BOOTS.
-    equipment_type      slot;
+    /// The slot the armour is equipped into; e.g. SLOT_BOOTS.
+    equipment_slot      slot;
     /// The smallest size creature the armour will fit.
     size_type           fit_min;
     /// The largest size creature the armour will fit.
@@ -84,22 +84,15 @@ static const vector<ego_weight_tuple> BASIC_BODY_EGOS = {
 
 // Total weight 100.
 static const vector<ego_weight_tuple> HEAVY_BODY_EGOS = {
-    { SPARM_FIRE_RESISTANCE,    26 },
-    { SPARM_COLD_RESISTANCE,    26 },
-    { SPARM_POISON_RESISTANCE,  19 },
+    { SPARM_FIRE_RESISTANCE,    21 },
+    { SPARM_COLD_RESISTANCE,    21 },
+    { SPARM_POISON_RESISTANCE,  16 },
     { SPARM_WILLPOWER,          15 },
-    { SPARM_POSITIVE_ENERGY,    7 },
     { SPARM_PONDEROUSNESS,      7 },
-};
-
-static const vector<ego_weight_tuple> SHIELD_EGOS = {
-    { SPARM_RESISTANCE,        1 },
-    { SPARM_FIRE_RESISTANCE,   3 },
-    { SPARM_COLD_RESISTANCE,   3 },
-    { SPARM_POISON_RESISTANCE, 3 },
-    { SPARM_POSITIVE_ENERGY,   3 },
-    { SPARM_REFLECTION,        6 },
-    { SPARM_PROTECTION,       12 },
+    { SPARM_ARCHERY,            5 },
+    { SPARM_COMMAND,            5 },
+    { SPARM_DEATH,              5 },
+    { SPARM_RESONANCE,          5 },
 };
 
 // would be nice to lookup the name from monster_for_armour, but that
@@ -107,13 +100,13 @@ static const vector<ego_weight_tuple> SHIELD_EGOS = {
 #if TAG_MAJOR_VERSION == 34
 #define DRAGON_ARMOUR(id, name, ac, evp, prc, res)                          \
     { ARM_ ## id ## _DRAGON_HIDE, "removed " name " dragon hide", 0, 0, 0,  \
-      EQ_BODY_ARMOUR, SIZE_LITTLE, SIZE_GIANT, false, 0, {}, res },             \
+      SLOT_BODY_ARMOUR, SIZE_LITTLE, SIZE_GIANT, false, 0, {}, res },             \
     { ARM_ ## id ## _DRAGON_ARMOUR, name " dragon scales",  ac, evp, prc,   \
-      EQ_BODY_ARMOUR, SIZE_LITTLE, SIZE_GIANT, false, 25, {}, res }
+      SLOT_BODY_ARMOUR, SIZE_LITTLE, SIZE_GIANT, false, 37, {}, res }
 #else
 #define DRAGON_ARMOUR(id, name, ac, evp, prc, res)                          \
     { ARM_ ## id ## _DRAGON_ARMOUR, name " dragon scales",  ac, evp, prc,   \
-      EQ_BODY_ARMOUR, SIZE_LITTLE, SIZE_GIANT, false, 25, {}, res }
+      SLOT_BODY_ARMOUR, SIZE_LITTLE, SIZE_GIANT, false, 37, {}, res }
 #endif
 
 // Note: the Little-Giant range is used to make armours which are very
@@ -123,47 +116,58 @@ static int Armour_index[NUM_ARMOURS];
 static const armour_def Armour_prop[] =
 {
     { ARM_ANIMAL_SKIN,          "animal skin",            2,   0,     3,
-        EQ_BODY_ARMOUR, SIZE_LITTLE, SIZE_GIANT, true, 333 },
-    { ARM_ROBE,                 "robe",                   2,   0,     7,
-        EQ_BODY_ARMOUR, SIZE_LITTLE, SIZE_LARGE, true, 1000, {
+        SLOT_BODY_ARMOUR, SIZE_LITTLE, SIZE_GIANT, true, 1 },
+    { ARM_ROBE,                 "robe",                   2,   0,     9,
+        SLOT_BODY_ARMOUR, SIZE_LITTLE, SIZE_LARGE, true, 100, {
             { SPARM_RESISTANCE,      1 },
             { SPARM_COLD_RESISTANCE, 2 },
             { SPARM_FIRE_RESISTANCE, 2 },
             { SPARM_POSITIVE_ENERGY, 2 },
-            { SPARM_NORMAL,          3 },
+            { SPARM_NORMAL,          4 },
             { SPARM_WILLPOWER,       4 },
     }},
     { ARM_LEATHER_ARMOUR,       "leather armour",         3,  -40,   20,
-        EQ_BODY_ARMOUR, SIZE_SMALL, SIZE_MEDIUM, true, 0, BASIC_BODY_EGOS },
+        SLOT_BODY_ARMOUR, SIZE_SMALL, SIZE_MEDIUM, true, 10, BASIC_BODY_EGOS },
     { ARM_RING_MAIL,            "ring mail",              5,  -70,   40,
-        EQ_BODY_ARMOUR, SIZE_SMALL,  SIZE_MEDIUM, true, 1000, BASIC_BODY_EGOS },
+        SLOT_BODY_ARMOUR, SIZE_SMALL,  SIZE_MEDIUM, true, 80, BASIC_BODY_EGOS },
     { ARM_SCALE_MAIL,           "scale mail",             6, -100,   40,
-        EQ_BODY_ARMOUR, SIZE_SMALL,  SIZE_MEDIUM, true, 1000, BASIC_BODY_EGOS },
-    { ARM_CHAIN_MAIL,           "chain mail",             8, -140,   45,
-        EQ_BODY_ARMOUR, SIZE_SMALL,  SIZE_MEDIUM, true, 1000, HEAVY_BODY_EGOS },
-    { ARM_PLATE_ARMOUR,         "plate armour",          10, -180,   230,
-        EQ_BODY_ARMOUR, SIZE_SMALL, SIZE_MEDIUM, true, 1000, HEAVY_BODY_EGOS },
-    { ARM_CRYSTAL_PLATE_ARMOUR, "crystal plate armour",  14, -230,   800,
-        EQ_BODY_ARMOUR, SIZE_SMALL, SIZE_MEDIUM, false, 500 },
+        SLOT_BODY_ARMOUR, SIZE_SMALL,  SIZE_MEDIUM, true, 60, {
+            { SPARM_FIRE_RESISTANCE,   20 },
+            { SPARM_COLD_RESISTANCE,   20 },
+            { SPARM_POISON_RESISTANCE, 10 },
+            { SPARM_WILLPOWER,         15 },
+            { SPARM_POSITIVE_ENERGY,    7 },
+            { SPARM_ARCHERY,            7 },
+            { SPARM_COMMAND,            7 },
+            { SPARM_DEATH,              7 },
+            { SPARM_RESONANCE,          7 },
+    }},
+    { ARM_CHAIN_MAIL,           "chain mail",             8, -140,   60,
+        SLOT_BODY_ARMOUR, SIZE_SMALL,  SIZE_MEDIUM, true, 60, HEAVY_BODY_EGOS },
+    { ARM_PLATE_ARMOUR,         "plate armour",          10, -180,   180,
+        SLOT_BODY_ARMOUR, SIZE_SMALL, SIZE_MEDIUM, true, 100, HEAVY_BODY_EGOS },
+    { ARM_CRYSTAL_PLATE_ARMOUR, "crystal plate armour",  14, -230,   600,
+        SLOT_BODY_ARMOUR, SIZE_SMALL, SIZE_MEDIUM, false, 100 },
 
 #if TAG_MAJOR_VERSION == 34
     { ARM_TROLL_HIDE, "removed troll hide",              0,    0,      0,
-       EQ_BODY_ARMOUR, SIZE_LITTLE, SIZE_GIANT, false, 0, {},
+       SLOT_BODY_ARMOUR, SIZE_LITTLE, SIZE_GIANT, false, 0, {},
        ARMF_REGENERATION, },
 #endif
     { ARM_TROLL_LEATHER_ARMOUR, "troll leather armour",  3,  -40,    150,
-       EQ_BODY_ARMOUR, SIZE_LITTLE, SIZE_GIANT, false, 50, {},
+       SLOT_BODY_ARMOUR, SIZE_LITTLE, SIZE_GIANT, false, 100, {},
        ARMF_REGENERATION },
 
     { ARM_CLOAK,                "cloak",                  1,   0,   45,
-        EQ_CLOAK,       SIZE_LITTLE, SIZE_LARGE, true, 0, {
-            { SPARM_POISON_RESISTANCE, 1 },
-            { SPARM_WILLPOWER,         1 },
-            { SPARM_STEALTH,           1 },
-            { SPARM_PRESERVATION,      1 },
+        SLOT_CLOAK,       SIZE_LITTLE, SIZE_LARGE, true, 0, {
+            { SPARM_POISON_RESISTANCE,    2 },
+            { SPARM_WILLPOWER,            2 },
+            { SPARM_STEALTH,              2 },
+            { SPARM_CORROSION_RESISTANCE, 2 },
+            { SPARM_AIR,                  1 },
     }},
     { ARM_SCARF,                "scarf",                  0,   0,   50,
-        EQ_CLOAK,       SIZE_LITTLE, SIZE_LARGE, true, 0, {
+        SLOT_CLOAK,       SIZE_LITTLE, SIZE_LARGE, true, 0, {
             { SPARM_RESISTANCE,   1 },
             { SPARM_REPULSION,    1 },
             { SPARM_INVISIBILITY, 1 },
@@ -172,94 +176,131 @@ static const armour_def Armour_prop[] =
     }},
 
     { ARM_GLOVES,               "gloves",                 1,   0,   45,
-        EQ_GLOVES,      SIZE_SMALL,  SIZE_MEDIUM, true, 0, {
+        SLOT_GLOVES,      SIZE_SMALL,  SIZE_MEDIUM, true, 0, {
             { SPARM_DEXTERITY, 1 },
             { SPARM_STRENGTH,  1 },
+            { SPARM_PARRYING,  1 },
             { SPARM_HURLING,   1 },
             { SPARM_STEALTH,   1 },
             { SPARM_INFUSION,  1 },
+            { SPARM_FIRE,      1 },
     }},
 
     { ARM_HELMET,               "helmet",                 1,   0,   45,
-        EQ_HELMET,      SIZE_SMALL,  SIZE_MEDIUM, true, 0, {
-            { SPARM_SEE_INVISIBLE, 1 },
-            { SPARM_INTELLIGENCE,  1 },
+        SLOT_HELMET,      SIZE_SMALL,  SIZE_MEDIUM, true, 0, {
+            { SPARM_LIGHT,         2 },
+            { SPARM_INTELLIGENCE,  2 },
+            { SPARM_SNIPING,       2 },
+            { SPARM_ICE,           1 },
     }},
 
 #if TAG_MAJOR_VERSION == 34
     { ARM_CAP,                  "cap",                    0,   0,   45,
-        EQ_HELMET,      SIZE_LITTLE, SIZE_LARGE, true },
+        SLOT_HELMET,      SIZE_LITTLE, SIZE_LARGE, true },
 #endif
 
     { ARM_HAT,                  "hat",                    0,   0,   40,
-        EQ_HELMET,      SIZE_TINY, SIZE_LARGE, true, 0, {
-            { SPARM_NORMAL,        10 },
-            { SPARM_STEALTH,       3 },
+        SLOT_HELMET,      SIZE_TINY, SIZE_LARGE, true, 0, {
             { SPARM_WILLPOWER,     3 },
+            { SPARM_STEALTH,       2 },
             { SPARM_INTELLIGENCE,  2 },
             { SPARM_SEE_INVISIBLE, 2 },
+            { SPARM_ICE,           2 },
+            { SPARM_SNIPING,       1 },
     }},
 
     // Note that barding size is compared against torso so it currently
     // needs to fit medium, but that doesn't matter as much as race
     // and shapeshift status.
     { ARM_BOOTS,                "boots",                  1,   0,   45,
-        EQ_BOOTS,       SIZE_SMALL,  SIZE_MEDIUM, true, 0, {
-            { SPARM_FLYING,    1 },
-            { SPARM_STEALTH,   1 },
-            { SPARM_RAMPAGING, 1 },
+        SLOT_BOOTS,       SIZE_SMALL,  SIZE_MEDIUM, true, 0, {
+            { SPARM_FLYING,    2 },
+            { SPARM_STEALTH,   2 },
+            { SPARM_RAMPAGING, 2 },
+            { SPARM_EARTH,     1 },
     }},
     // Changed max. barding size to large to allow for the appropriate
     // monster types (monsters don't differentiate between torso and general).
 #if TAG_MAJOR_VERSION == 34
     { ARM_CENTAUR_BARDING,      "centaur barding",        4,  -60,  230,
-        EQ_BOOTS,       SIZE_MEDIUM, SIZE_LARGE, true },
+        SLOT_BARDING,     SIZE_MEDIUM, SIZE_LARGE, true },
 #endif
     { ARM_BARDING,         "barding",           4,  -60,  230,
-        EQ_BOOTS,       SIZE_MEDIUM, SIZE_LARGE, true, 0, {
-            { SPARM_FLYING,          1 },
-            { SPARM_COLD_RESISTANCE, 1 },
-            { SPARM_FIRE_RESISTANCE, 1 },
-            { SPARM_STEALTH,         1 },
+        SLOT_BARDING,     SIZE_MEDIUM, SIZE_LARGE, true, 0, {
+            { SPARM_FLYING,          2 },
+            { SPARM_COLD_RESISTANCE, 2 },
+            { SPARM_FIRE_RESISTANCE, 2 },
+            { SPARM_STEALTH,         2 },
+            { SPARM_EARTH,           1 },
     }},
 
     // Note: shields use ac-value as sh-value, EV pen is used as the basis
     // to calculate adjusted shield penalty.
-    { ARM_ORB,                 "orb",                     0,   0,   90,
-        EQ_OFFHAND,      SIZE_LITTLE, SIZE_GIANT, true, 0, {
-            { SPARM_LIGHT,  1 },
-            { SPARM_RAGE,   1 },
-            { SPARM_MAYHEM, 1 },
-            { SPARM_GUILE,  1 },
-            { SPARM_ENERGY, 1 },
+    { ARM_ORB,                 "orb",                     0,   0,   40,
+        SLOT_OFFHAND,      SIZE_LITTLE, SIZE_GIANT, true, 0, {
+            { SPARM_GLASS,      1 },
+            { SPARM_MAYHEM,     1 },
+            { SPARM_GUILE,      1 },
+            { SPARM_ENERGY,     1 },
+            { SPARM_PYROMANIA,  1 },
+            { SPARM_STARDUST,   1 },
+            { SPARM_MESMERISM,  1 },
+            { SPARM_ATTUNEMENT, 1 },
     }},
     { ARM_BUCKLER,             "buckler",                 3,  -50,  45,
-        EQ_OFFHAND,      SIZE_LITTLE, SIZE_MEDIUM, true, 0, SHIELD_EGOS },
-    { ARM_KITE_SHIELD,         "kite shield",             8, -100,  45,
-        EQ_OFFHAND,      SIZE_SMALL,  SIZE_LARGE, true, 0, SHIELD_EGOS },
-    { ARM_TOWER_SHIELD,        "tower shield",           13, -150,  45,
-        EQ_OFFHAND,      SIZE_MEDIUM, SIZE_GIANT, true, 0, SHIELD_EGOS },
+        SLOT_OFFHAND,      SIZE_LITTLE, SIZE_MEDIUM, true, 0, {
+            { SPARM_RESISTANCE,        2 },
+            { SPARM_FIRE_RESISTANCE,   5 },
+            { SPARM_COLD_RESISTANCE,   5 },
+            { SPARM_POISON_RESISTANCE, 5 },
+            { SPARM_POSITIVE_ENERGY,   5 },
+            { SPARM_NORMAL,            5 },
+            { SPARM_REFLECTION,        9 },
+            { SPARM_PROTECTION,       14 },
+    }},
+    { ARM_KITE_SHIELD,         "kite shield",             8, -100,  70,
+        SLOT_OFFHAND,      SIZE_SMALL,  SIZE_LARGE, true, 0,{
+            { SPARM_FIRE_RESISTANCE,      4 },
+            { SPARM_COLD_RESISTANCE,      4 },
+            { SPARM_POISON_RESISTANCE,    4 },
+            { SPARM_POSITIVE_ENERGY,      4 },
+            { SPARM_NORMAL,               4 },
+            { SPARM_CORROSION_RESISTANCE, 4 },
+            { SPARM_REFLECTION,           13 },
+            { SPARM_PROTECTION,           10 },
+    }},
+    { ARM_TOWER_SHIELD,        "tower shield",           13, -150,  80,
+        SLOT_OFFHAND,      SIZE_MEDIUM, SIZE_GIANT, true, 0, {
+            { SPARM_FIRE_RESISTANCE,      3 },
+            { SPARM_COLD_RESISTANCE,      3 },
+            { SPARM_POISON_RESISTANCE,    3 },
+            { SPARM_POSITIVE_ENERGY,      3 },
+            { SPARM_PONDEROUSNESS,        5 },
+            { SPARM_CORROSION_RESISTANCE, 5 },
+            { SPARM_REFLECTION,           9 },
+            { SPARM_PROTECTION,           15 },
+    }},
 
     // Following all ARM_ entries for the benefit of util/gather_items
-    DRAGON_ARMOUR(STEAM,       "steam",                   5,   0,   400,
+    DRAGON_ARMOUR(STEAM,       "steam",                   5,   0,   375,
         ARMF_RES_STEAM),
     DRAGON_ARMOUR(ACID,        "acid",                    6,  -50,  400,
         ARMF_RES_CORR),
-    DRAGON_ARMOUR(QUICKSILVER, "quicksilver",             9,  -70,  600,
+    DRAGON_ARMOUR(QUICKSILVER, "quicksilver",             9,  -70,  500,
         ARMF_WILLPOWER),
-    DRAGON_ARMOUR(SWAMP,       "swamp",                   7,  -70,  500,
+    DRAGON_ARMOUR(SWAMP,       "swamp",                   7,  -70,  450,
         ARMF_RES_POISON),
-    DRAGON_ARMOUR(FIRE,        "fire",                    8, -110,  600,
+    DRAGON_ARMOUR(FIRE,        "fire",                    8,  -90,  500,
         ard(ARMF_RES_FIRE, 2) | ARMF_VUL_COLD),
-    DRAGON_ARMOUR(ICE,         "ice",                     9, -110,  600,
+    DRAGON_ARMOUR(ICE,         "ice",                     9, -110,  500,
         ard(ARMF_RES_COLD, 2) | ARMF_VUL_FIRE),
     DRAGON_ARMOUR(PEARL,       "pearl",                  10, -110, 1000,
         ARMF_RES_NEG),
-    DRAGON_ARMOUR(STORM,       "storm",                  10, -150,  800,
+    DRAGON_ARMOUR(STORM,       "storm",                  10, -150,  650,
         ARMF_RES_ELEC),
-    DRAGON_ARMOUR(SHADOW,      "shadow",                 11, -150,  800,
-        ard(ARMF_STEALTH, 4)),
-    DRAGON_ARMOUR(GOLD,        "gold",                   12, -230,  800,
+    DRAGON_ARMOUR(SHADOW,      "shadow",                 11, -150,  575,
+        ARMF_STEALTH),
+    DRAGON_ARMOUR(GOLDEN,      "golden",                 12, -230,  800,
         ARMF_RES_FIRE | ARMF_RES_COLD | ARMF_RES_POISON),
 
 #undef DRAGON_ARMOUR
@@ -287,8 +328,6 @@ struct weapon_def
     size_type           min_2h_size;
     /// The smallest creature that can wield the weapon one-handed.
     size_type           min_1h_size;
-    /// The ammo fired by the weapon; MI_NONE for non-launchers.
-    missile_type        ammo;
 
     /// A union of vorpal_damage_type flags (slash, crush, etc)
     int                 dam_type;
@@ -348,6 +387,7 @@ static const vector<brand_weight_tuple> SBL_BRANDS = {
     { SPWPN_PROTECTION,      6 },
     { SPWPN_ELECTROCUTION,   6 },
     { SPWPN_HOLY_WRATH,      5 },
+    { SPWPN_DEVIOUS,         5 },
     { SPWPN_VAMPIRISM,       4 },
     { SPWPN_FLAMING,         4 },
     { SPWPN_FREEZING,        4 },
@@ -362,6 +402,7 @@ static const vector<brand_weight_tuple> M_AND_F_BRANDS = {
     { SPWPN_HOLY_WRATH,     15 },
     { SPWPN_HEAVY,          14 },
     { SPWPN_DRAINING,       10 },
+    { SPWPN_CONCUSSION,      5 },
     { SPWPN_VENOM,           5 },
     { SPWPN_DISTORTION,      1 },
     { SPWPN_ANTIMAGIC,       1 },
@@ -389,7 +430,7 @@ static const vector<brand_weight_tuple> DEMON_BRANDS = {
 
 /// brand weights for long blades.
 static const vector<brand_weight_tuple> LBL_BRANDS = {
-    { SPWPN_HOLY_WRATH,     23 },
+    { SPWPN_HOLY_WRATH,     19 },
     { SPWPN_NORMAL,         19 },
     { SPWPN_ELECTROCUTION,  12 },
     { SPWPN_PROTECTION,     10 },
@@ -397,6 +438,7 @@ static const vector<brand_weight_tuple> LBL_BRANDS = {
     { SPWPN_FLAMING,         8 },
     { SPWPN_HEAVY,           5 },
     { SPWPN_DRAINING,        5 },
+    { SPWPN_VALOUR,          5 },
     { SPWPN_VAMPIRISM,       4 },
     { SPWPN_VENOM,           2 },
     { SPWPN_DISTORTION,      2 },
@@ -413,6 +455,7 @@ static const vector<brand_weight_tuple> AXE_BRANDS = {
     { SPWPN_FREEZING,       10 },
     { SPWPN_VENOM,           8 },
     { SPWPN_VAMPIRISM,       5 },
+    { SPWPN_SUNDERING,       5 },
     { SPWPN_DRAINING,        3 },
     { SPWPN_DISTORTION,      2 },
     { SPWPN_ANTIMAGIC,       2 },
@@ -429,6 +472,7 @@ static const vector<brand_weight_tuple> POLEARM_BRANDS = {
     { SPWPN_FLAMING,     7 },
     { SPWPN_FREEZING,    7 },
     { SPWPN_VAMPIRISM,   5 },
+    { SPWPN_ENTANGLING,  5 },
     { SPWPN_DISTORTION,  2 },
     { SPWPN_PAIN,        2 },
     { SPWPN_ANTIMAGIC,   2 },
@@ -457,15 +501,15 @@ static const weapon_def Weapon_prop[] =
 {
     // Maces & Flails
     { WPN_CLUB,              "club",                5,  3, 13,
-        SK_MACES_FLAILS, SIZE_LITTLE, SIZE_LITTLE, MI_NONE,
-        DAMV_CRUSHING, 10, 0, 10, CLUB_BRANDS },
+        SK_MACES_FLAILS, SIZE_LITTLE, SIZE_LITTLE,
+        DAMV_CRUSHING, 10, 0, 5, CLUB_BRANDS },
 #if TAG_MAJOR_VERSION == 34
-    { WPN_SPIKED_FLAIL,      "spiked flail",        5,  3, 13,
-        SK_MACES_FLAILS, SIZE_LITTLE, SIZE_LITTLE, MI_NONE,
+    { WPN_SPIKED_FLAIL,      "old spiked flail",    5,  3, 13,
+        SK_MACES_FLAILS, SIZE_LITTLE, SIZE_LITTLE,
         DAMV_CRUSHING, 0, 0, 0, {} },
 #endif
     { WPN_WHIP,              "whip",                6,  2, 11,
-        SK_MACES_FLAILS, SIZE_LITTLE, SIZE_LITTLE, MI_NONE,
+        SK_MACES_FLAILS, SIZE_LITTLE, SIZE_LITTLE,
         DAMV_SLASHING, 4, 0, 25, {
             { SPWPN_NORMAL,        34 },
             { SPWPN_VENOM,         16 },
@@ -480,24 +524,25 @@ static const weapon_def Weapon_prop[] =
             { SPWPN_ANTIMAGIC,      1 },
         }},
 #if TAG_MAJOR_VERSION == 34
-    { WPN_HAMMER,            "hammer",              7,  3, 13,
-        SK_MACES_FLAILS, SIZE_LITTLE, SIZE_LITTLE, MI_NONE,
+    { WPN_HAMMER,            "old hammer",          7,  3, 13,
+        SK_MACES_FLAILS, SIZE_LITTLE, SIZE_LITTLE,
         DAMV_CRUSHING, 0, 0, 0, M_AND_F_BRANDS },
 #endif
     { WPN_MACE,              "mace",                8,  3, 14,
-        SK_MACES_FLAILS, SIZE_LITTLE, SIZE_LITTLE, MI_NONE,
-        DAMV_CRUSHING, 9, 10, 30, M_AND_F_BRANDS },
+        SK_MACES_FLAILS, SIZE_LITTLE, SIZE_LITTLE,
+        DAMV_CRUSHING, 9, 0, 30, M_AND_F_BRANDS },
     { WPN_FLAIL,             "flail",              10,  0, 14,
-        SK_MACES_FLAILS, SIZE_LITTLE, SIZE_LITTLE, MI_NONE,
+        SK_MACES_FLAILS, SIZE_LITTLE, SIZE_LITTLE,
         DAMV_CRUSHING, 8, 10, 35, M_AND_F_BRANDS },
     { WPN_MORNINGSTAR,       "morningstar",        13, -2, 15,
-        SK_MACES_FLAILS, SIZE_LITTLE, SIZE_LITTLE, MI_NONE,
-        DAMV_CRUSHING | DAM_PIERCE, 7, 10, 40, {
+        SK_MACES_FLAILS, SIZE_LITTLE, SIZE_LITTLE,
+        DAMV_CRUSHING | DAM_PIERCE, 7, 20, 60, {
             { SPWPN_PROTECTION,     30 },
             { SPWPN_NORMAL,         15 },
             { SPWPN_HOLY_WRATH,     15 },
             { SPWPN_DRAINING,       10 },
             { SPWPN_HEAVY,           9 },
+            { SPWPN_CONCUSSION,      8 },
             { SPWPN_VENOM,           5 },
             { SPWPN_FLAMING,         4 },
             { SPWPN_FREEZING,        4 },
@@ -507,21 +552,22 @@ static const weapon_def Weapon_prop[] =
             { SPWPN_VAMPIRISM,       2 },
         }},
     { WPN_DEMON_WHIP,        "demon whip",         11,  1, 11,
-        SK_MACES_FLAILS, SIZE_LITTLE, SIZE_LITTLE, MI_NONE,
-        DAMV_SLASHING, 0, 2, 150, DEMON_BRANDS },
+        SK_MACES_FLAILS, SIZE_LITTLE, SIZE_LITTLE,
+        DAMV_SLASHING, 0, 13, 250, DEMON_BRANDS },
     { WPN_SACRED_SCOURGE,    "sacred scourge",     12,  0, 11,
-        SK_MACES_FLAILS, SIZE_LITTLE, SIZE_LITTLE, MI_NONE,
-        DAMV_SLASHING, 0, 0, 200, HOLY_BRANDS },
+        SK_MACES_FLAILS, SIZE_LITTLE, SIZE_LITTLE,
+        DAMV_SLASHING, 0, 0, 300, HOLY_BRANDS },
     { WPN_DIRE_FLAIL,        "dire flail",         13, -3, 13,
-        SK_MACES_FLAILS, SIZE_MEDIUM, NUM_SIZE_LEVELS, MI_NONE,
-        DAMV_CRUSHING | DAM_PIERCE, 2, 10, 40, M_AND_F_BRANDS },
+        SK_MACES_FLAILS, SIZE_MEDIUM, NUM_SIZE_LEVELS,
+        DAMV_CRUSHING | DAM_PIERCE, 2, 20, 50, M_AND_F_BRANDS },
     { WPN_EVENINGSTAR,       "eveningstar",        15, -1, 15,
-        SK_MACES_FLAILS, SIZE_LITTLE, SIZE_LITTLE, MI_NONE,
-        DAMV_CRUSHING | DAM_PIERCE, 0, 2, 150, {
+        SK_MACES_FLAILS, SIZE_LITTLE, SIZE_LITTLE,
+        DAMV_CRUSHING | DAM_PIERCE, 0, 13, 270, {
             { SPWPN_PROTECTION,     30 },
             { SPWPN_DRAINING,       19 },
             { SPWPN_HOLY_WRATH,     15 },
             { SPWPN_NORMAL,          8 },
+            { SPWPN_CONCUSSION,      8 },
             { SPWPN_HEAVY,           6 },
             { SPWPN_VENOM,           6 },
             { SPWPN_FLAMING,         6 },
@@ -531,24 +577,25 @@ static const weapon_def Weapon_prop[] =
             { SPWPN_PAIN,            2 },
             { SPWPN_VAMPIRISM,       2 },
         }},
-    { WPN_GREAT_MACE,        "great mace",         17, -4, 17,
-        SK_MACES_FLAILS, SIZE_MEDIUM, NUM_SIZE_LEVELS, MI_NONE,
-        DAMV_CRUSHING, 3, 10, 65, M_AND_F_BRANDS },
-    { WPN_GIANT_CLUB,        "giant club",         20, -6, 16,
-        SK_MACES_FLAILS, SIZE_LARGE, NUM_SIZE_LEVELS, MI_NONE,
-        DAMV_CRUSHING, 1, 10, 17, CLUB_BRANDS },
-    { WPN_GIANT_SPIKED_CLUB, "giant spiked club",  22, -7, 18,
-        SK_MACES_FLAILS, SIZE_LARGE, NUM_SIZE_LEVELS, MI_NONE,
-        DAMV_CRUSHING | DAM_PIERCE, 1, 10, 19, CLUB_BRANDS },
+    { WPN_GREAT_MACE,        "great mace",         18, -4, 17,
+        SK_MACES_FLAILS, SIZE_MEDIUM, NUM_SIZE_LEVELS,
+        DAMV_CRUSHING, 3, 24, 100, M_AND_F_BRANDS },
+    { WPN_GIANT_CLUB,        "giant club",         21, -6, 16,
+        SK_MACES_FLAILS, SIZE_LARGE, NUM_SIZE_LEVELS,
+        DAMV_CRUSHING, 1, 25, 21, CLUB_BRANDS },
+    { WPN_GIANT_SPIKED_CLUB, "giant spiked club",  24, -7, 18,
+        SK_MACES_FLAILS, SIZE_LARGE, NUM_SIZE_LEVELS,
+        DAMV_CRUSHING | DAM_PIERCE, 1, 25, 26, CLUB_BRANDS },
 
     // Short Blades
     { WPN_DAGGER,            "dagger",              4,  6, 10,
-        SK_SHORT_BLADES, SIZE_LITTLE, SIZE_LITTLE, MI_NONE,
-        DAMV_PIERCING, 10, 10, 20, {
+        SK_SHORT_BLADES, SIZE_LITTLE, SIZE_LITTLE,
+        DAMV_PIERCING, 10, 40, 20, {
             { SPWPN_VENOM,          28 },
             { SPWPN_NORMAL,         20 },
             { SPWPN_SPEED,          10 },
             { SPWPN_DRAINING,        9 },
+            { SPWPN_DEVIOUS,         7 },
             { SPWPN_PROTECTION,      6 },
             { SPWPN_ELECTROCUTION,   6 },
             { SPWPN_HOLY_WRATH,      5 },
@@ -559,15 +606,16 @@ static const weapon_def Weapon_prop[] =
             { SPWPN_DISTORTION,      1 },
             { SPWPN_ANTIMAGIC,       1 },
         }},
-    { WPN_QUICK_BLADE,       "quick blade",         4,  6, 12,
-        SK_SHORT_BLADES, SIZE_LITTLE, SIZE_LITTLE, MI_NONE,
-        DAMV_PIERCING, 0, 2, 150, {
+    { WPN_QUICK_BLADE,       "quick blade",         4,  6, 15,
+        SK_SHORT_BLADES, SIZE_LITTLE, SIZE_LITTLE,
+        DAMV_PIERCING, 0, 25, 250, {
             { SPWPN_NORMAL,         43 },
             { SPWPN_VENOM,          17 },
             { SPWPN_DRAINING,        9 },
             { SPWPN_PROTECTION,      6 },
             { SPWPN_ELECTROCUTION,   6 },
             { SPWPN_HOLY_WRATH,      5 },
+            { SPWPN_DEVIOUS,         5 },
             { SPWPN_VAMPIRISM,       4 },
             { SPWPN_FLAMING,         4 },
             { SPWPN_FREEZING,        4 },
@@ -575,164 +623,190 @@ static const weapon_def Weapon_prop[] =
             { SPWPN_ANTIMAGIC,       1 },
         }},
     { WPN_SHORT_SWORD,       "short sword",         5,  4, 10,
-        SK_SHORT_BLADES, SIZE_LITTLE, SIZE_LITTLE, MI_NONE,
-        DAMV_PIERCING, 8, 10, 30, SBL_BRANDS },
+        SK_SHORT_BLADES, SIZE_LITTLE, SIZE_LITTLE,
+        DAMV_PIERCING, 8, 0, 30, SBL_BRANDS },
     { WPN_RAPIER,           "rapier",               7,  4, 12,
-        SK_SHORT_BLADES, SIZE_LITTLE, SIZE_LITTLE, MI_NONE,
-        DAMV_PIERCING, 8, 10, 40, SBL_BRANDS },
+        SK_SHORT_BLADES, SIZE_LITTLE, SIZE_LITTLE,
+        DAMV_PIERCING, 8, 20, 55, SBL_BRANDS },
+    { WPN_ATHAME,       "athame",         7, 5, 13,
+        SK_SHORT_BLADES, SIZE_LITTLE, SIZE_LITTLE,
+        DAMV_PIERCING, 2, 15, 100, {
+            { SPWPN_NORMAL,          28 },
+            { SPWPN_FLAMING,         10 },
+            { SPWPN_FREEZING,        10 },
+            { SPWPN_PROTECTION,      10 },
+            { SPWPN_ELECTROCUTION,   8 },
+            { SPWPN_DEVIOUS,         8 },
+            { SPWPN_VAMPIRISM,       8 },
+            { SPWPN_DRAINING,        6 },
+            { SPWPN_SPEED,           4 },
+            { SPWPN_PAIN,            4 },
+            { SPWPN_HOLY_WRATH,      2 },
+            { SPWPN_DISTORTION,      1 },
+            { SPWPN_ANTIMAGIC,       1 },
+        }},
 #if TAG_MAJOR_VERSION == 34
-    { WPN_CUTLASS,          "cutlass",              8,  4, 12,
-        SK_SHORT_BLADES, SIZE_LITTLE, SIZE_LITTLE, MI_NONE,
+    { WPN_CUTLASS,          "old cutlass",          8,  4, 12,
+        SK_SHORT_BLADES, SIZE_LITTLE, SIZE_LITTLE,
         DAMV_SLICING | DAM_PIERCE, 0, 0, 0, {}},
 #endif
-
+    // Temporary weapon
+    { WPN_CENTIPEDE,          "assassin centipede",          7,  4, 10,
+        SK_SHORT_BLADES, SIZE_LITTLE, SIZE_LITTLE,
+        DAM_PIERCE, 0, 0, 0, {}},
 
     // Long Blades
     { WPN_FALCHION,              "falchion",               8,  2, 13,
-        SK_LONG_BLADES,  SIZE_LITTLE, SIZE_LITTLE, MI_NONE,
-        DAMV_SLICING, 7, 10, 30, LBL_BRANDS }, // DAMV_CHOPPING...?
+        SK_LONG_BLADES,  SIZE_LITTLE, SIZE_LITTLE,
+        DAMV_SLICING, 7, 0, 30, LBL_BRANDS }, // DAMV_CHOPPING...?
     { WPN_LONG_SWORD,            "long sword",            10,  1, 14,
-        SK_LONG_BLADES,  SIZE_LITTLE, SIZE_LITTLE, MI_NONE,
+        SK_LONG_BLADES,  SIZE_LITTLE, SIZE_LITTLE,
         DAMV_SLICING, 7, 10, 35, LBL_BRANDS },
     { WPN_SCIMITAR,              "scimitar",              12, 0, 14,
-        SK_LONG_BLADES,  SIZE_LITTLE, SIZE_LITTLE, MI_NONE,
-        DAMV_SLICING, 6, 10, 40, LBL_BRANDS },
+        SK_LONG_BLADES,  SIZE_LITTLE, SIZE_LITTLE,
+        DAMV_SLICING, 6, 20, 60, LBL_BRANDS },
     { WPN_DEMON_BLADE,           "demon blade",           13, -1, 13,
-        SK_LONG_BLADES,  SIZE_LITTLE, SIZE_LITTLE, MI_NONE,
-        DAMV_SLICING, 0, 2, 150, DEMON_BRANDS },
+        SK_LONG_BLADES,  SIZE_LITTLE, SIZE_LITTLE,
+        DAMV_SLICING, 0, 13, 250, DEMON_BRANDS },
     { WPN_EUDEMON_BLADE,         "eudemon blade",         14, -2, 12,
-        SK_LONG_BLADES,  SIZE_LITTLE, SIZE_LITTLE, MI_NONE,
-        DAMV_SLICING, 0, 0, 200, HOLY_BRANDS },
+        SK_LONG_BLADES,  SIZE_LITTLE, SIZE_LITTLE,
+        DAMV_SLICING, 0, 0, 300, HOLY_BRANDS },
     { WPN_DOUBLE_SWORD,          "double sword",          15, -1, 15,
-        SK_LONG_BLADES,  SIZE_LITTLE, SIZE_MEDIUM, MI_NONE,
-        DAMV_SLICING, 0, 2, 150, LBL_BRANDS },
+        SK_LONG_BLADES,  SIZE_LITTLE, SIZE_MEDIUM,
+        DAMV_SLICING, 0, 13, 270, LBL_BRANDS },
     { WPN_GREAT_SWORD,           "great sword",           17, -3, 17,
-        SK_LONG_BLADES,  SIZE_MEDIUM, NUM_SIZE_LEVELS, MI_NONE,
-        DAMV_SLICING, 6, 10, 65, LBL_BRANDS },
-    { WPN_TRIPLE_SWORD,          "triple sword",          19, -4, 18,
-        SK_LONG_BLADES,  SIZE_MEDIUM, NUM_SIZE_LEVELS, MI_NONE,
-        DAMV_SLICING, 0, 2, 100, LBL_BRANDS },
+        SK_LONG_BLADES,  SIZE_MEDIUM, NUM_SIZE_LEVELS,
+        DAMV_SLICING, 6, 20, 100, LBL_BRANDS },
+    { WPN_TRIPLE_SWORD,          "triple sword",          20, -4, 18,
+        SK_LONG_BLADES,  SIZE_MEDIUM, NUM_SIZE_LEVELS,
+        DAMV_SLICING, 0, 24, 150, LBL_BRANDS },
 #if TAG_MAJOR_VERSION == 34
     { WPN_BLESSED_FALCHION,      "old falchion",         8,  2, 13,
-        SK_LONG_BLADES,  SIZE_LITTLE, SIZE_LITTLE, MI_NONE,
+        SK_LONG_BLADES,  SIZE_LITTLE, SIZE_LITTLE,
         DAMV_SLICING, 0, 0, 0, {} },
     { WPN_BLESSED_LONG_SWORD,    "old long sword",      10,  1, 14,
-        SK_LONG_BLADES,  SIZE_LITTLE, SIZE_LITTLE, MI_NONE,
+        SK_LONG_BLADES,  SIZE_LITTLE, SIZE_LITTLE,
         DAMV_SLICING, 0, 0, 0, {} },
     { WPN_BLESSED_SCIMITAR,      "old scimitar",        12, -2, 14,
-        SK_LONG_BLADES,  SIZE_LITTLE, SIZE_LITTLE, MI_NONE,
+        SK_LONG_BLADES,  SIZE_LITTLE, SIZE_LITTLE,
         DAMV_SLICING, 0, 0, 0, {} },
     { WPN_BLESSED_DOUBLE_SWORD, "old double sword",     15, -1, 15,
-        SK_LONG_BLADES,  SIZE_LITTLE, SIZE_MEDIUM, MI_NONE,
+        SK_LONG_BLADES,  SIZE_LITTLE, SIZE_MEDIUM,
         DAMV_SLICING, 0, 0, 0, {} },
     { WPN_BLESSED_GREAT_SWORD,   "old great sword",     17, -3, 16,
-        SK_LONG_BLADES,  SIZE_MEDIUM, NUM_SIZE_LEVELS,  MI_NONE,
+        SK_LONG_BLADES,  SIZE_MEDIUM, NUM_SIZE_LEVELS,
         DAMV_SLICING, 0, 0, 0, {} },
     { WPN_BLESSED_TRIPLE_SWORD,      "old triple sword", 19, -4, 18,
-        SK_LONG_BLADES,  SIZE_MEDIUM, NUM_SIZE_LEVELS,  MI_NONE,
+        SK_LONG_BLADES,  SIZE_MEDIUM, NUM_SIZE_LEVELS,
         DAMV_SLICING, 0, 0, 0, {} },
 #endif
 
     // Axes
     { WPN_HAND_AXE,          "hand axe",            7,  3, 13,
-        SK_AXES,       SIZE_LITTLE, SIZE_LITTLE, MI_NONE,
-        DAMV_CHOPPING, 9, 10, 30, AXE_BRANDS },
+        SK_AXES,       SIZE_LITTLE, SIZE_LITTLE,
+        DAMV_CHOPPING, 9, 0, 30, AXE_BRANDS },
     { WPN_WAR_AXE,           "war axe",            11,  0, 15,
-        SK_AXES,       SIZE_LITTLE, SIZE_LITTLE, MI_NONE,
-        DAMV_CHOPPING, 7, 10, 35, AXE_BRANDS },
+        SK_AXES,       SIZE_LITTLE, SIZE_LITTLE,
+        DAMV_CHOPPING, 7, 25, 35, AXE_BRANDS },
     { WPN_BROAD_AXE,         "broad axe",          13, -2, 16,
-        SK_AXES,       SIZE_LITTLE, SIZE_MEDIUM, MI_NONE,
-        DAMV_CHOPPING, 4, 10, 40, AXE_BRANDS },
+        SK_AXES,       SIZE_LITTLE, SIZE_MEDIUM,
+        DAMV_CHOPPING, 4, 25, 90, AXE_BRANDS },
     { WPN_BATTLEAXE,         "battleaxe",          15, -4, 17,
-        SK_AXES,       SIZE_MEDIUM, NUM_SIZE_LEVELS, MI_NONE,
-        DAMV_CHOPPING, 6, 10, 65, AXE_BRANDS },
-    { WPN_EXECUTIONERS_AXE,  "executioner's axe",  18, -6, 19,
-        SK_AXES,       SIZE_MEDIUM, NUM_SIZE_LEVELS, MI_NONE,
-        DAMV_CHOPPING, 0, 2, 100, AXE_BRANDS },
+        SK_AXES,       SIZE_MEDIUM, NUM_SIZE_LEVELS,
+        DAMV_CHOPPING, 6, 25, 100, AXE_BRANDS },
+    { WPN_EXECUTIONERS_AXE,  "executioner's axe",  20, -6, 19,
+        SK_AXES,       SIZE_MEDIUM, NUM_SIZE_LEVELS,
+        DAMV_CHOPPING, 0, 25, 150, AXE_BRANDS },
 
     // Polearms
     { WPN_SPEAR,             "spear",               6,  4, 11,
-        SK_POLEARMS,     SIZE_LITTLE, SIZE_LITTLE, MI_NONE,
-        DAMV_PIERCING, 8, 10, 30, {
+        SK_POLEARMS,     SIZE_LITTLE, SIZE_LITTLE,
+        DAMV_PIERCING, 8, 0, 30, {
             { SPWPN_NORMAL,     46 },
             { SPWPN_VENOM,      17 },
             { SPWPN_HEAVY,      12 },
             { SPWPN_FLAMING,     7 },
             { SPWPN_FREEZING,    7 },
             { SPWPN_VAMPIRISM,   5 },
+            { SPWPN_ENTANGLING,  4 },
             { SPWPN_DISTORTION,  2 },
             { SPWPN_PAIN,        2 },
             { SPWPN_ANTIMAGIC,   2 },
         }},
     { WPN_TRIDENT,           "trident",             9,  1, 13,
-        SK_POLEARMS,     SIZE_LITTLE, SIZE_MEDIUM, MI_NONE,
-        DAMV_PIERCING, 6, 10, 35, POLEARM_BRANDS },
+        SK_POLEARMS,     SIZE_LITTLE, SIZE_MEDIUM,
+        DAMV_PIERCING, 6, 20, 35, POLEARM_BRANDS },
     { WPN_HALBERD,           "halberd",            13, -3, 15,
-        SK_POLEARMS,     SIZE_MEDIUM, NUM_SIZE_LEVELS,  MI_NONE,
-        DAMV_CHOPPING | DAM_PIERCE, 5, 10, 40, POLEARM_BRANDS },
+        SK_POLEARMS,     SIZE_MEDIUM, NUM_SIZE_LEVELS,
+        DAMV_CHOPPING | DAM_PIERCE, 5, 15, 40, POLEARM_BRANDS },
 #if TAG_MAJOR_VERSION == 34
-    { WPN_SCYTHE,            "scythe",             14, -4, 20,
-        SK_POLEARMS,     SIZE_MEDIUM, NUM_SIZE_LEVELS, MI_NONE,
+    { WPN_SCYTHE,            "old scythe",         14, -4, 20,
+        SK_POLEARMS,     SIZE_MEDIUM, NUM_SIZE_LEVELS,
         DAMV_SLICING, 0, 0, 0, POLEARM_BRANDS },
 #endif
+    { WPN_PARTISAN,           "partisan",          14, 1, 17,
+        SK_POLEARMS,     SIZE_LITTLE, SIZE_MEDIUM,
+        DAMV_PIERCING, 3, 25, 70, POLEARM_BRANDS },
     { WPN_DEMON_TRIDENT,     "demon trident",      12,  1, 13,
-        SK_POLEARMS,     SIZE_LITTLE, SIZE_MEDIUM, MI_NONE,
-        DAMV_PIERCING, 0, 2, 150, DEMON_BRANDS },
+        SK_POLEARMS,     SIZE_LITTLE, SIZE_MEDIUM,
+        DAMV_PIERCING, 0, 25, 250, DEMON_BRANDS },
     { WPN_TRISHULA,          "trishula",           13,  0, 13,
-        SK_POLEARMS,     SIZE_LITTLE, SIZE_MEDIUM, MI_NONE,
-        DAMV_PIERCING, 0, 0, 200, HOLY_BRANDS },
+        SK_POLEARMS,     SIZE_LITTLE, SIZE_MEDIUM,
+        DAMV_PIERCING, 0, 0, 300, HOLY_BRANDS },
     { WPN_GLAIVE,            "glaive",             15, -3, 17,
-        SK_POLEARMS,     SIZE_MEDIUM, NUM_SIZE_LEVELS, MI_NONE,
-        DAMV_CHOPPING, 5, 10, 65, POLEARM_BRANDS },
-    { WPN_BARDICHE,          "bardiche",           18, -6, 19,
-        SK_POLEARMS,     SIZE_MEDIUM, NUM_SIZE_LEVELS, MI_NONE,
-        DAMV_CHOPPING, 1, 2, 90, POLEARM_BRANDS },
+        SK_POLEARMS,     SIZE_MEDIUM, NUM_SIZE_LEVELS,
+        DAMV_CHOPPING, 5, 15, 100, POLEARM_BRANDS },
+    { WPN_BARDICHE,          "bardiche",           20, -6, 19,
+        SK_POLEARMS,     SIZE_MEDIUM, NUM_SIZE_LEVELS,
+        DAMV_CHOPPING, 1, 25, 150, POLEARM_BRANDS },
 
     // Staves
     // WPN_STAFF is for weapon stats for magical staves only.
     { WPN_STAFF,             "staff",               5,  5, 12,
-        SK_STAVES,       SIZE_LITTLE, SIZE_MEDIUM, MI_NONE,
+        SK_STAVES,       SIZE_LITTLE, SIZE_LITTLE,
         DAMV_CRUSHING, 0, 0, 15, {} },
     { WPN_QUARTERSTAFF,      "quarterstaff",        10, 3, 13,
-        SK_STAVES,       SIZE_LITTLE, NUM_SIZE_LEVELS,  MI_NONE,
-        DAMV_CRUSHING, 8, 10, 40, {
-            { SPWPN_NORMAL,     50 },
+        SK_STAVES,       SIZE_LITTLE, NUM_SIZE_LEVELS,
+        DAMV_CRUSHING, 8, 50, 50, {
+            { SPWPN_NORMAL,     44 },
             { SPWPN_SPECTRAL,   18 },
             { SPWPN_DRAINING,    8 },
             { SPWPN_HEAVY,       8 },
             { SPWPN_SPEED,       8 },
+            { SPWPN_REBUKE,      6 },
             { SPWPN_DISTORTION,  2 },
             { SPWPN_PAIN,        2 },
             { SPWPN_HOLY_WRATH,  2 },
             { SPWPN_ANTIMAGIC,   2 },
         }},
     { WPN_LAJATANG,          "lajatang",            16,-3, 14,
-        SK_STAVES,       SIZE_LITTLE, NUM_SIZE_LEVELS, MI_NONE,
-        DAMV_SLICING, 2, 2, 150, {
-            { SPWPN_NORMAL,         34 },
+        SK_STAVES,       SIZE_LITTLE, NUM_SIZE_LEVELS,
+        DAMV_SLICING, 2, 50, 150, {
+            { SPWPN_NORMAL,         28 },
             { SPWPN_SPEED,          12 },
             { SPWPN_ELECTROCUTION,  12 },
             { SPWPN_VAMPIRISM,      12 },
             { SPWPN_SPECTRAL,        9 },
             { SPWPN_VENOM,           7 },
             { SPWPN_PAIN,            7 },
+            { SPWPN_REBUKE,          6 },
             { SPWPN_ANTIMAGIC,       4 },
             { SPWPN_DISTORTION,      3 },
         }},
 
     // Range weapons
 #if TAG_MAJOR_VERSION == 34
-    { WPN_BLOWGUN,           "blowgun",             0,  2, 10,
-        SK_THROWING,     SIZE_LITTLE, SIZE_LITTLE, MI_NEEDLE,
+    { WPN_BLOWGUN,           "old blowgun",         0,  2, 10,
+        SK_THROWING,     SIZE_LITTLE, SIZE_LITTLE,
         DAMV_NON_MELEE, 0, 0, 0, {}, },
 #endif
 
     { WPN_SLING,             "sling",               7,  0, 14,
-        SK_RANGED_WEAPONS,   SIZE_LITTLE, SIZE_LITTLE, MI_SLING_BULLET,
+        SK_RANGED_WEAPONS,   SIZE_LITTLE, SIZE_LITTLE,
         DAMV_NON_MELEE, 8, 10, 15, RANGED_BRANDS },
     { WPN_HAND_CANNON,       "hand cannon",      16,  3, 19,
-        SK_RANGED_WEAPONS,   SIZE_LITTLE, SIZE_LITTLE, MI_SLUG,
-        DAMV_NON_MELEE, 0, 10, 35, {
+        SK_RANGED_WEAPONS,   SIZE_LITTLE, SIZE_LITTLE,
+        DAMV_NON_MELEE, 0, 24, 270, {
             // Hand cannons appear late, so encourage use by reducing
             // SPWPN_NORMAL weight relative to other ranged weapons.
             { SPWPN_NORMAL,        15 },
@@ -744,26 +818,26 @@ static const weapon_def Weapon_prop[] =
             { SPWPN_ANTIMAGIC,     2 },
         } },
 #if TAG_MAJOR_VERSION == 34
-    { WPN_FUSTIBALUS,        "fustibalus",         10, -2, 16,
-        SK_RANGED_WEAPONS,   SIZE_LITTLE, SIZE_SMALL, MI_SLING_BULLET,
+    { WPN_FUSTIBALUS,        "old fustibalus",     10, -2, 16,
+        SK_RANGED_WEAPONS,   SIZE_LITTLE, SIZE_SMALL,
         DAMV_NON_MELEE, 0, 0, 150, RANGED_BRANDS },
 #endif
 
     { WPN_SHORTBOW,          "shortbow",            8,  2, 14,
-        SK_RANGED_WEAPONS,   SIZE_LITTLE, NUM_SIZE_LEVELS, MI_ARROW,
-        DAMV_NON_MELEE, 8, 10, 30, RANGED_BRANDS },
+        SK_RANGED_WEAPONS,   SIZE_LITTLE, NUM_SIZE_LEVELS,
+        DAMV_NON_MELEE, 8, 0, 30, RANGED_BRANDS },
     { WPN_ORCBOW,            "orcbow",             11, -3, 15,
-        SK_RANGED_WEAPONS,   SIZE_LITTLE, NUM_SIZE_LEVELS, MI_ARROW,
-        DAMV_NON_MELEE, 8, 10, 35, RANGED_BRANDS },
+        SK_RANGED_WEAPONS,   SIZE_LITTLE, NUM_SIZE_LEVELS,
+        DAMV_NON_MELEE, 8, 20, 40, RANGED_BRANDS },
     { WPN_ARBALEST,          "arbalest",           16, -2, 19,
-        SK_RANGED_WEAPONS,   SIZE_LITTLE, NUM_SIZE_LEVELS, MI_BOLT,
-        DAMV_NON_MELEE, 5, 10, 45, RANGED_BRANDS },
+        SK_RANGED_WEAPONS,   SIZE_LITTLE, NUM_SIZE_LEVELS,
+        DAMV_NON_MELEE, 5, 20, 75, RANGED_BRANDS },
     { WPN_LONGBOW,           "longbow",            14,  0, 17,
-        SK_RANGED_WEAPONS,   SIZE_MEDIUM, NUM_SIZE_LEVELS, MI_ARROW,
-        DAMV_NON_MELEE, 2, 10, 65, RANGED_BRANDS },
+        SK_RANGED_WEAPONS,   SIZE_MEDIUM, NUM_SIZE_LEVELS,
+        DAMV_NON_MELEE, 2, 13, 110, RANGED_BRANDS },
     { WPN_TRIPLE_CROSSBOW,   "triple crossbow",    23, -2, 23,
-        SK_RANGED_WEAPONS,   SIZE_SMALL, NUM_SIZE_LEVELS, MI_BOLT,
-        DAMV_NON_MELEE, 0, 2, 100, RANGED_BRANDS },
+        SK_RANGED_WEAPONS,   SIZE_SMALL, NUM_SIZE_LEVELS,
+        DAMV_NON_MELEE, 0, 13, 200, RANGED_BRANDS },
 
 };
 
@@ -793,7 +867,7 @@ static const staff_def Staff_prop[] =
 #if TAG_MAJOR_VERSION == 34
     { STAFF_ENERGY,      "energy" },
 #endif
-    { STAFF_DEATH,       "death",       SK_NECROMANCY,
+    { STAFF_NECROMANCY,  "necromancy",       SK_NECROMANCY,
         63, ac_type::normal,   BEAM_NEG },
     { STAFF_CONJURATION, "conjuration", SK_CONJURATIONS,
         50, ac_type::normal, BEAM_MMISSILE },
@@ -806,7 +880,7 @@ static const staff_def Staff_prop[] =
     { STAFF_EARTH,       "earth",       SK_EARTH_MAGIC,
         63, ac_type::normal, BEAM_MMISSILE },
 #if TAG_MAJOR_VERSION == 34
-    { STAFF_CHANNELING,  "channeling" },
+    { STAFF_CHANNELLING,  "channelling" },
 #endif
 };
 
@@ -823,18 +897,19 @@ static int Missile_index[NUM_MISSILES];
 static const missile_def Missile_prop[] =
 {
     { MI_DART,          "dart",          0, 12, 3  },
-#if TAG_MAJOR_VERSION == 34
-    { MI_NEEDLE,        "needle",        0, 12, 2  },
-#endif
     { MI_STONE,         "stone",         2, 8,  1  },
-    { MI_ARROW,         "arrow",         0, 1,  2  },
-    { MI_BOLT,          "bolt",          0, 1,  2  },
-    { MI_SLUG,          "slug",          0, 1,  2  },
     { MI_LARGE_ROCK,    "large rock",   20, 25, 15 },
-    { MI_SLING_BULLET,  "sling bullet",  0, 1,  5  },
     { MI_JAVELIN,       "javelin",      10, 20, 30 },
     { MI_THROWING_NET,  "throwing net",  0, 0,  30 },
     { MI_BOOMERANG,     "boomerang",     6, 20, 20 },
+
+#if TAG_MAJOR_VERSION == 34
+    { MI_NEEDLE,        "needle",        0, 12, 2  },
+    { MI_ARROW,         "arrow",         0, 1,  2  },
+    { MI_BOLT,          "bolt",          0, 1,  2  },
+    { MI_SLUG,          "slug",          0, 1,  2  },
+    { MI_SLING_BULLET,  "sling bullet",  0, 1,  5  },
+#endif
 };
 
 #if TAG_MAJOR_VERSION == 34
@@ -898,7 +973,7 @@ static const gem_def Gem_prop[] =
     { GEM_SNAKE,   "jade",        BRANCH_SNAKE,   6000 },
     { GEM_SPIDER,  "milky-white", BRANCH_SPIDER,  6000 },
 
-    { GEM_SLIME,   "starry",      BRANCH_SLIME,   1200 }, // usually dived fast
+    { GEM_SLIME,   "starry",      BRANCH_SLIME,   1800 }, // usually dived
     { GEM_VAULTS,  "shining",     BRANCH_VAULTS,  7500 }, // big, travel time
     { GEM_CRYPT,   "ivory",       BRANCH_CRYPT,   6000 },
     { GEM_TOMB,    "sanguine",    BRANCH_TOMB,    6000 },
@@ -978,8 +1053,10 @@ const set<pair<object_class_type, int> > removed_items =
     { OBJ_JEWELLERY, RING_TELEPORTATION },
     { OBJ_JEWELLERY, RING_ATTENTION },
     { OBJ_JEWELLERY, RING_STEALTH },
+    { OBJ_JEWELLERY, RING_FIRE },
+    { OBJ_JEWELLERY, RING_ICE },
     { OBJ_STAVES,    STAFF_ENCHANTMENT },
-    { OBJ_STAVES,    STAFF_CHANNELING },
+    { OBJ_STAVES,    STAFF_CHANNELLING },
     { OBJ_STAVES,    STAFF_POWER },
     { OBJ_STAVES,    STAFF_ENERGY },
     { OBJ_STAVES,    STAFF_SUMMONING },
@@ -1012,6 +1089,7 @@ const set<pair<object_class_type, int> > removed_items =
     { OBJ_BOOKS,     BOOK_TRANSFIGURATIONS },
     { OBJ_BOOKS,     BOOK_OZOCUBU },
     { OBJ_BOOKS,     BOOK_NEARBY },
+    { OBJ_BOOKS,     BOOK_RANDART_LEVEL },
     { OBJ_RODS,      ROD_VENOM },
     { OBJ_RODS,      ROD_WARDING },
     { OBJ_RODS,      ROD_DESTRUCTION },
@@ -1093,61 +1171,22 @@ bool item_is_cursable(const item_def &item)
     return true;
 }
 
-void auto_id_inventory()
-{
-    for (int slot = 0; slot < ENDOFPACK; ++slot)
-    {
-        item_def &item = you.inv[slot];
-        if (item.defined() && !fully_identified(item))
-        {
-            god_id_item(item, false);
-            item_def * moved = auto_assign_item_slot(item);
-            // We moved the item to later in the pack, so don't
-            // miss what we swapped with.
-            if (moved != nullptr && moved->link > slot)
-                --slot;
-        }
-    }
-}
-
-/**
- * Make a net stationary (because it currently traps a victim).
- *
- * @param item The net item.
-*/
-void set_net_stationary(item_def &item)
-{
-    if (item.is_type(OBJ_MISSILES, MI_THROWING_NET))
-        item.net_placed = true;
-}
-
 /**
  * Is the item stationary (unmovable)?
  *
- * Currently only carrion and nets with a trapped victim are stationary.
+ * Currently only carrion is stationary.
  * @param item The item.
  * @return  True iff the item is stationary.
 */
 bool item_is_stationary(const item_def &item)
 {
-    return item.base_type == OBJ_CORPSES || item_is_stationary_net(item);
-}
-
-/**
- * Is the item a stationary net?
- *
- * @param item The item.
- * @return  True iff the item is a stationary net.
-*/
-bool item_is_stationary_net(const item_def &item)
-{
-    return item.is_type(OBJ_MISSILES, MI_THROWING_NET) && item.net_placed;
+    return item.base_type == OBJ_CORPSES;
 }
 
 static bool _is_affordable(const item_def &item)
 {
     // Temp items never count.
-    if (item.flags & ISFLAG_SUMMONED)
+    if (item.summoned())
         return false;
 
     // Already in our grubby mitts.
@@ -1164,113 +1203,6 @@ static bool _is_affordable(const item_def &item)
 
     // On the ground or a monster has it. Violence is the answer.
     return true;
-}
-
-//
-// Item identification status:
-//
-bool item_ident(const item_def &item, iflags_t flags)
-{
-    return (item.flags & flags) == flags;
-}
-
-void set_ident_flags(item_def &item, iflags_t flags)
-{
-    if ((item.flags & flags) != flags)
-    {
-        item.flags |= flags;
-        request_autoinscribe();
-
-        if (in_inventory(item))
-        {
-            shopping_list.cull_identical_items(item);
-            item_skills(item, you.skills_to_show);
-        }
-    }
-
-    if (fully_identified(item))
-    {
-        if (notes_are_active() && !(item.flags & ISFLAG_NOTED_ID)
-            && !get_ident_type(item)
-            && is_interesting_item(item))
-        {
-            if (!_maybe_note_found_unrand(item))
-            {
-                // Make a note of this non-unrand item
-                take_note(Note(NOTE_ID_ITEM, 0, 0, item.name(DESC_A),
-                               origin_desc(item)));
-            }
-
-            // Sometimes (e.g. shops) you can ID an item before you get it;
-            // don't note twice in those cases.
-            item.flags |= (ISFLAG_NOTED_ID | ISFLAG_NOTED_GET);
-        }
-    }
-
-    if (item.flags & ISFLAG_KNOW_TYPE && !is_artefact(item)
-        && _is_affordable(item))
-    {
-        if (item.base_type == OBJ_MISCELLANY)
-            you.seen_misc.set(item.sub_type);
-        if (item.base_type == OBJ_TALISMANS)
-            you.seen_talisman.set(item.sub_type);
-    }
-}
-
-void unset_ident_flags(item_def &item, iflags_t flags)
-{
-    item.flags &= (~flags);
-}
-
-// Returns the mask of interesting identify bits for this item
-// (e.g., missiles don't have know-type).
-static iflags_t _full_ident_mask(const item_def& item)
-{
-    // KNOW_PROPERTIES is only relevant for artefacts, handled later.
-    iflags_t flagset = ISFLAG_IDENT_MASK & ~ISFLAG_KNOW_PROPERTIES;
-    switch (item.base_type)
-    {
-    case OBJ_CORPSES:
-    case OBJ_MISSILES:
-    case OBJ_ORBS:
-    case OBJ_RUNES:
-    case OBJ_GEMS:
-    case OBJ_GOLD:
-    case OBJ_BOOKS:
-    case OBJ_MISCELLANY:
-#if TAG_MAJOR_VERSION == 34
-    case OBJ_FOOD:
-    case OBJ_RODS:
-#endif
-        flagset = 0;
-        break;
-    case OBJ_SCROLLS:
-    case OBJ_POTIONS:
-    case OBJ_WANDS:
-    case OBJ_STAVES:
-    case OBJ_JEWELLERY:
-        flagset = ISFLAG_KNOW_TYPE;
-        break;
-    case OBJ_WEAPONS:
-    case OBJ_ARMOUR:
-    case OBJ_TALISMANS:
-        // All flags necessary for full identification.
-    default:
-        break;
-    }
-
-    if (item_type_known(item.base_type, item.sub_type) && !is_artefact(item))
-        flagset &= (~ISFLAG_KNOW_TYPE);
-
-    if (is_artefact(item))
-        flagset |= ISFLAG_KNOW_PROPERTIES;
-
-    return flagset;
-}
-
-bool fully_identified(const item_def& item)
-{
-    return item_ident(item, _full_ident_mask(item));
 }
 
 //
@@ -1373,6 +1305,20 @@ brand_type get_weapon_brand(const item_def &item)
     return static_cast<brand_type>(item.brand);
 }
 
+brand_type get_special_brand_for(weapon_type wpn_type)
+{
+    switch (item_attack_skill(OBJ_WEAPONS, wpn_type))
+    {
+        case SK_SHORT_BLADES:       return SPWPN_DEVIOUS;
+        case SK_LONG_BLADES:        return SPWPN_VALOUR;
+        case SK_MACES_FLAILS:       return SPWPN_CONCUSSION;
+        case SK_AXES:               return SPWPN_SUNDERING;
+        case SK_POLEARMS:           return SPWPN_ENTANGLING;
+        case SK_STAVES:             return SPWPN_REBUKE;
+        default:                    return SPWPN_NORMAL;
+    }
+}
+
 special_missile_type get_ammo_brand(const item_def &item)
 {
     // No artefact arrows yet. -- bwr
@@ -1408,7 +1354,7 @@ static map<monster_type, armour_type> _monster_hides = {
     { MONS_STEAM_DRAGON,        ARM_STEAM_DRAGON_ARMOUR },
     { MONS_ACID_DRAGON,         ARM_ACID_DRAGON_ARMOUR },
     { MONS_STORM_DRAGON,        ARM_STORM_DRAGON_ARMOUR },
-    { MONS_GOLDEN_DRAGON,       ARM_GOLD_DRAGON_ARMOUR },
+    { MONS_GOLDEN_DRAGON,       ARM_GOLDEN_DRAGON_ARMOUR },
     { MONS_SWAMP_DRAGON,        ARM_SWAMP_DRAGON_ARMOUR },
     { MONS_PEARL_DRAGON,        ARM_PEARL_DRAGON_ARMOUR },
     { MONS_SHADOW_DRAGON,       ARM_SHADOW_DRAGON_ARMOUR },
@@ -1458,12 +1404,12 @@ int armour_max_enchant(const item_def &item)
     if (!armour_is_enchantable(item))
         return 0;
 
-    const int eq_slot = get_armour_slot(item);
+    const equipment_slot eq_slot = get_armour_slot(item);
 
     int max_plus = MAX_SEC_ENCHANT;
-    if (eq_slot == EQ_BODY_ARMOUR || item.sub_type == ARM_BARDING)
+    if (eq_slot == SLOT_BODY_ARMOUR || item.sub_type == ARM_BARDING)
         max_plus = property(item, PARM_AC);
-    else if (eq_slot == EQ_OFFHAND)
+    else if (eq_slot == SLOT_OFFHAND)
         // 3 / 5 / 8 for bucklers/shields/lg. shields
         max_plus = (property(item, PARM_AC) - 3)/2 + 3;
 
@@ -1575,19 +1521,22 @@ int armour_acq_weight(const armour_type armour)
     return Armour_prop[ Armour_index[armour] ].acquire_weight;
 }
 
-equipment_type get_armour_slot(const item_def &item)
+equipment_slot get_armour_slot(const item_def &item)
 {
-    if (you.has_mutation(MUT_WIELD_OFFHAND) && item.base_type != OBJ_ARMOUR)
-        return EQ_OFFHAND;
-
     ASSERT(item.base_type == OBJ_ARMOUR);
 
     return Armour_prop[ Armour_index[item.sub_type] ].slot;
 }
 
-equipment_type get_armour_slot(armour_type arm)
+equipment_slot get_armour_slot(armour_type arm)
 {
     return Armour_prop[ Armour_index[arm] ].slot;
+}
+
+bool armour_is_aux(armour_type arm)
+{
+    const equipment_slot slot = Armour_prop[ Armour_index[arm] ].slot;
+    return slot >= SLOT_MIN_AUX_ARMOUR && slot <= SLOT_MAX_AUX_ARMOUR;
 }
 
 bool jewellery_is_amulet(const item_def &item)
@@ -1716,7 +1665,7 @@ bool is_known_empty_wand(const item_def &item)
     if (item.base_type != OBJ_WANDS)
         return false;
 
-    return item_ident(item, ISFLAG_KNOW_TYPE) && item.charges <= 0;
+    return item.is_identified() && item.charges <= 0;
 }
 #endif
 
@@ -1761,29 +1710,52 @@ bool is_enchantable_armour(const item_def &arm, bool unknown)
     if (!armour_is_enchantable(arm))
         return false;
 
-    // If we don't know the plusses, assume enchanting is possible.
-    if (unknown && !is_artefact(arm) && !item_ident(arm, ISFLAG_KNOW_PLUSES))
-        return true;
-
-    // Artefacts or highly enchanted armour cannot be enchanted.
-    if ((is_artefact(arm)
-        && (!you.has_mutation(MUT_ARTEFACT_ENCHANTING) || is_unrandom_artefact(arm))
-        || arm.plus >= armour_max_enchant(arm)))
+    // Artefacts (unless they're random artefacts and you have the relevant
+    // mutation) cannot be enchanted.
+    if (is_artefact(arm)
+           && (is_unrandom_artefact(arm)
+               || !you.has_mutation(MUT_ARTEFACT_ENCHANTING)))
     {
         return false;
+    }
+
+    // Highly enchanted armour cannot be enchanted...
+    if (arm.plus >= armour_max_enchant(arm))
+    {
+        // ...but if we don't know the plusses, assume enchanting is possible.
+        return unknown && !arm.is_identified();
     }
 
     return true;
 }
 
-bool is_enchantable_weapon(const item_def &weapon, bool unknown)
+// Returns whether a weapon can be enchanted further.
+// If unknown is true, unidentified weapons will return true.
+bool is_enchantable_weapon(const item_def &wpn, bool unknown)
 {
-    return weapon.base_type == OBJ_WEAPONS
-       && (!is_artefact(weapon)
-           || (!is_unrandom_artefact(weapon)
-               && you.has_mutation(MUT_ARTEFACT_ENCHANTING)))
-       && (unknown && !item_ident(weapon, ISFLAG_KNOW_PLUSES)
-           || weapon.plus < MAX_WPN_ENCHANT);
+    if (wpn.base_type != OBJ_WEAPONS
+        || wpn.summoned())
+    {
+        return false;
+    }
+
+    // Artefacts (unless they're random artefacts and you have the relevant
+    // mutation) cannot be enchanted.
+    if (is_artefact(wpn)
+           && (is_unrandom_artefact(wpn)
+               || !you.has_mutation(MUT_ARTEFACT_ENCHANTING)))
+    {
+        return false;
+    }
+
+    // Highly enchanted weapons cannot be enchanted...
+    if (wpn.plus >= MAX_WPN_ENCHANT)
+    {
+        // ...but if we don't know the plusses, assume enchanting is possible.
+        return unknown && !wpn.is_identified();
+    }
+
+    return true;
 }
 
 //
@@ -1862,16 +1834,6 @@ hands_reqd_type basic_hands_reqd(const item_def &item, size_type size)
                                                                    : HANDS_TWO;
 }
 
-hands_reqd_type hands_reqd(const actor* ac, object_class_type base_type, int sub_type)
-{
-    item_def item;
-    item.base_type = base_type;
-    item.sub_type  = sub_type;
-    // This function is used for item generation only, so use the actor's
-    // (player's) base size, not its current form.
-    return ac->hands_reqd(item, true);
-}
-
 /**
  * Is the provided type a kind of giant club?
  *
@@ -1892,7 +1854,7 @@ bool is_giant_club_type(int wpn_type)
  */
 bool is_ranged_weapon_type(int wpn_type)
 {
-    return Weapon_prop[Weapon_index[wpn_type]].ammo != MI_NONE;
+    return Weapon_prop[Weapon_index[wpn_type]].skill == SK_RANGED_WEAPONS;
 }
 
 /**
@@ -2000,11 +1962,16 @@ bool convert2bad(item_def &item)
 
 bool is_brandable_weapon(const item_def &wpn, bool allow_ranged, bool divine)
 {
-    if (wpn.base_type != OBJ_WEAPONS)
+    if (wpn.base_type != OBJ_WEAPONS || wpn.summoned())
         return false;
 
-    if (is_artefact(wpn))
+    if (is_artefact(wpn)
+        && (is_unrandom_artefact(wpn)
+            || divine
+            || !you.has_mutation(MUT_ARTEFACT_ENCHANTING)))
+    {
         return false;
+    }
 
     if (!allow_ranged && is_range_weapon(wpn)
 #if TAG_MAJOR_VERSION == 34
@@ -2078,19 +2045,35 @@ skill_type item_attack_skill(object_class_type wclass, int wtype)
     return item_attack_skill(wpn);
 }
 
-// True if item is a staff that deals extra damage based on Evocations skill,
-// or has an evocations-based passive effect (staff of Asmodeus).
-bool staff_uses_evocations(const item_def &item)
+// True if item is a staff that deals extra damage based on Evocations skill.
+static bool _staff_uses_evocations(const item_def &item)
 {
     if (is_unrandom_artefact(item, UNRAND_ELEMENTAL_STAFF)
-        || is_unrandom_artefact(item, UNRAND_OLGREB)
-        || is_unrandom_artefact(item, UNRAND_ASMODEUS)
-        || is_unrandom_artefact(item, UNRAND_DISPATER))
+        || is_unrandom_artefact(item, UNRAND_OLGREB))
     {
         return true;
     }
 
     return item.base_type == OBJ_STAVES;
+}
+
+static bool _orb_uses_evocations(const item_def &item)
+{
+    if (!item.is_type(OBJ_ARMOUR, ARM_ORB))
+        return false;
+
+    if (is_unrandom_artefact(item, UNRAND_WUCAD_MU)
+        || item.brand == SPARM_ENERGY
+        || item.brand == SPARM_GLASS
+        || item.brand == SPARM_GUILE
+        || item.brand == SPARM_MESMERISM
+        || item.brand == SPARM_PYROMANIA
+        || item.brand == SPARM_STARDUST)
+    {
+        return true;
+    }
+
+    return false;
 }
 
 const char* staff_type_name(stave_type s)
@@ -2127,41 +2110,11 @@ ac_type staff_ac_check(stave_type s)
 
 bool item_skills(const item_def &item, set<skill_type> &skills)
 {
+    if (is_useless_item(item))
+        return false;
+
     if (item.is_type(OBJ_BOOKS, BOOK_MANUAL))
-    {
-        const skill_type skill = static_cast<skill_type>(item.plus);
-        if (!skill_default_shown(skill))
-            skills.insert(skill);
-    }
-
-    // Jewellery with evokable abilities, wands and similar unwielded
-    // evokers allow training. (Talismans don't use evo.)
-    // XX why are gives_ability cases broken up like this
-    if (item.base_type == OBJ_TALISMANS)
-        skills.insert(SK_SHAPESHIFTING);
-    else if (item_ever_evokable(item) && !item.is_type(OBJ_MISCELLANY, MISC_ZIGGURAT)
-        || item.base_type == OBJ_JEWELLERY && gives_ability(item)
-        || staff_uses_evocations(item)
-        || item.base_type == OBJ_WEAPONS && gives_ability(item))
-    {
-        skills.insert(SK_EVOCATIONS);
-    }
-
-    // Shields and abilities on armours allow training as long as your species
-    // can wear them.
-    if (item.base_type == OBJ_ARMOUR && can_wear_armour(item, false, true))
-    {
-        if (is_shield(item))
-            skills.insert(SK_SHIELDS);
-
-        if (gives_ability(item))
-            skills.insert(SK_EVOCATIONS);
-    }
-
-
-    // Weapons and staves allow training as long as your species can wield them.
-    if (!you.could_wield(item, true, true))
-        return !skills.empty();
+        skills.insert(static_cast<skill_type>(item.plus));
 
     if (item.base_type == OBJ_STAVES)
     {
@@ -2171,8 +2124,12 @@ bool item_skills(const item_def &item, set<skill_type> &skills)
             skills.insert(staff_sk);
     }
 
-    if (item.base_type == OBJ_WEAPONS && get_weapon_brand(item) == SPWPN_PAIN)
+    if (item.base_type == OBJ_WEAPONS
+        && get_weapon_brand(item) == SPWPN_PAIN
+        && !you_worship(GOD_TROG))
+    {
         skills.insert(SK_NECROMANCY);
+    }
 
     const skill_type sk = item_attack_skill(item);
     if (sk != SK_FIGHTING)
@@ -2184,17 +2141,38 @@ bool item_skills(const item_def &item, set<skill_type> &skills)
         skills.insert(SK_AXES);
     }
 
+    if (is_shield(item))
+        skills.insert(SK_SHIELDS);
+
+    if (item.base_type == OBJ_TALISMANS || item.base_type == OBJ_BAUBLES)
+        skills.insert(SK_SHAPESHIFTING);
+
+    // Artefacts with evokable abilities, wands and similar unwielded
+    // evokers allow training. Talismans usually don't use evo (unless it's
+    // an artefact with, say, +Blink).
+    if (item_ever_evokable(item) && !item.is_type(OBJ_MISCELLANY, MISC_ZIGGURAT)
+                                 && item.base_type != OBJ_TALISMANS
+                                 && item.base_type != OBJ_BAUBLES
+        || gives_ability(item)
+        || _orb_uses_evocations(item)
+        || _staff_uses_evocations(item))
+    {
+        skills.insert(SK_EVOCATIONS);
+    }
+
     return !skills.empty();
 }
 
 /**
- * Checks if the provided weapon is wieldable by a creature of the given size.
+ * Checks if the provided weapon is too large to be wieldable by a creature of
+ * the given size.
  *
  * @param item      The weapon in question.
  * @param size      The size of the creature trying to wield the weapon.
- * @return          Whether a creature of the given size can wield the weapon.
+ * @return          Whether the weapon is too large to be wielded by a creature
+ *                  of the given size.
  */
-bool is_weapon_wieldable(const item_def &item, size_type size)
+bool is_weapon_too_large(const item_def &item, size_type size)
 {
     ASSERT(is_weapon(item));
 
@@ -2202,7 +2180,7 @@ bool is_weapon_wieldable(const item_def &item, size_type size)
                                                      : item.sub_type;
     // Check we aren't about to index with a bogus subtype for weapons
     ASSERT(item.base_type != OBJ_WEAPONS || subtype < get_max_subtype(item.base_type));
-    return Weapon_prop[Weapon_index[subtype]].min_2h_size <= size;
+    return Weapon_prop[Weapon_index[subtype]].min_2h_size > size;
 }
 
 //
@@ -2233,59 +2211,56 @@ bool is_slowed_by_armour(const item_def *item)
     return item && is_range_weapon(*item);
 }
 
-const char *ammo_name(missile_type ammo)
+const char *missile_name(missile_type ammo)
 {
     return ammo < 0 || ammo >= NUM_MISSILES ? "eggplant"
            : Missile_prop[ Missile_index[ammo] ].name;
 }
 
-// TODO: derive this from Weapon_prop (or remove the concept of launcher ammo)
-bool is_launcher_ammo(const item_def &wpn)
+// Returns the name of the projectiles launched by a given item, or the item
+// itself if it's a throwing weapon.
+string launched_projectile_name(const item_def &item)
 {
-    if (wpn.base_type != OBJ_MISSILES)
-        return false;
+    if (item.base_type == OBJ_MISSILES)
+        return missile_name(static_cast<missile_type>(item.sub_type));
 
-    switch (wpn.sub_type)
+    if (is_unrandom_artefact(item, UNRAND_DAMNATION))
+        return "damnation bolt";
+
+    switch (item.sub_type)
     {
-    case MI_ARROW:
-    case MI_BOLT:
-    case MI_SLING_BULLET:
-    case MI_SLUG:
-        return true;
-    default:
-        return false;
+        case WPN_SLING:
+            return "sling bullet";
+
+        case WPN_SHORTBOW:
+        case WPN_ORCBOW:
+        case WPN_LONGBOW:
+            return "arrow";
+
+        case WPN_ARBALEST:
+        case WPN_TRIPLE_CROSSBOW:
+            return "bolt";
+
+        case WPN_HAND_CANNON:
+            return "slug";
+
+        default:
+            return "eggplant";
     }
 }
 
 // Returns true if item can be reasonably thrown without a launcher.
-bool is_throwable(const actor *actor, const item_def &wpn)
+bool is_throwable(const actor *actor, const item_def &wpn, bool base)
 {
-    if (wpn.base_type != OBJ_MISSILES || is_launcher_ammo(wpn))
+    if (wpn.base_type != OBJ_MISSILES)
         return false;
     if (!actor)
         return true;
 
     if (wpn.sub_type == MI_LARGE_ROCK)
         return actor->can_throw_large_rocks();
-    return wpn.sub_type != MI_JAVELIN || actor->body_size() >= SIZE_MEDIUM;
-}
-
-// Decide if something is launched or thrown.
-launch_retval is_launched(const actor *actor, const item_def &missile)
-{
-    return is_throwable(actor, missile) ? launch_retval::THROWN : launch_retval::FUMBLED;
-}
-
-// Sorry about this.
-void populate_fake_projectile(const item_def &wep, item_def &fake_proj)
-{
-    ASSERT(is_weapon(wep) && is_ranged_weapon_type(wep.sub_type));
-    fake_proj.base_type = OBJ_MISSILES;
-    fake_proj.sub_type  = Weapon_prop[Weapon_index[wep.sub_type]].ammo;
-    fake_proj.quantity  = 1;
-    fake_proj.rnd       = 1;
-    if (is_unrandom_artefact(wep, UNRAND_DAMNATION))
-        fake_proj.props[DAMNATION_BOLT_KEY] = true;
+    return wpn.sub_type != MI_JAVELIN
+           || actor->body_size(PSIZE_TORSO, base) >= SIZE_MEDIUM;
 }
 
 /**
@@ -2300,8 +2275,7 @@ bool ammo_always_destroyed(const item_def &missile)
     const int brand = get_ammo_brand(missile);
     return missile.sub_type == MI_STONE
            || brand == SPMSL_CHAOS
-           || brand == SPMSL_DISPERSAL
-           || brand == SPMSL_EXPLODING;
+           || brand == SPMSL_DISPERSAL;
 }
 
 /**
@@ -2316,14 +2290,22 @@ bool ammo_never_destroyed(const item_def &missile)
 }
 
 /**
- * Returns the one_chance_in for a missile type for be destroyed on impact.
+ * Returns the one_chance_in for a missile for be destroyed on impact.
  *
- * @param missile_type      The missile type to get the mulch chance for.
+ * @param missile           The missile in question.
  * @return                  The inverse of the missile type's mulch chance.
  */
-int ammo_type_destroy_chance(int missile_type)
+int ammo_destroy_chance(const item_def &missile)
 {
-    return Missile_prop[ Missile_index[missile_type] ].mulch_rate;
+    int chance = Missile_prop[ Missile_index[missile.sub_type] ].mulch_rate;
+    const int brand = get_ammo_brand(missile);
+
+    if (brand == SPMSL_CURARE || brand == SPMSL_DISJUNCTION)
+        chance /= 2;
+
+    dprf("mulch chance: one in %d", chance);
+
+    return chance;
 }
 
 /**
@@ -2375,16 +2357,17 @@ int gem_time_limit(gem_type gem)
 //
 // Reaching functions:
 //
-reach_type weapon_reach(const item_def &item)
+int weapon_reach(const item_def &item)
 {
     if (is_unrandom_artefact(item, UNRAND_RIFT))
-        return REACH_THREE;
+        return 3;
     if (item_attack_skill(item) == SK_POLEARMS
-        || is_unrandom_artefact(item, UNRAND_LOCHABER_AXE))
+        || is_unrandom_artefact(item, UNRAND_LOCHABER_AXE)
+        || item.is_type(OBJ_WEAPONS, WPN_CENTIPEDE))
     {
-        return REACH_TWO;
+        return 2;
     }
-    return REACH_NONE;
+    return 1;
 }
 
 //
@@ -2440,13 +2423,13 @@ bool jewellery_has_pluses(const item_def &item)
     ASSERT(item.base_type == OBJ_JEWELLERY);
 
     // not known -> no plusses
-    if (!item_type_known(item))
+    if (!item.is_identified())
         return false;
 
-    return jewellery_type_has_plusses(item.sub_type);
+    return jewellery_type_has_pluses(item.sub_type);
 }
 
-bool jewellery_type_has_plusses(int jewel_type)
+bool jewellery_type_has_pluses(int jewel_type)
 {
     switch (jewel_type)
     {
@@ -2472,7 +2455,7 @@ bool ring_has_stackable_effect(const item_def &item)
     ASSERT(item.base_type == OBJ_JEWELLERY);
     ASSERT(!jewellery_is_amulet(item));
 
-    if (!item_type_known(item))
+    if (!item.is_identified())
         return false;
 
     if (jewellery_has_pluses(item))
@@ -2482,11 +2465,9 @@ bool ring_has_stackable_effect(const item_def &item)
     {
     case RING_PROTECTION_FROM_FIRE:
     case RING_PROTECTION_FROM_COLD:
-    case RING_LIFE_PROTECTION:
+    case RING_POSITIVE_ENERGY:
     case RING_STEALTH:
     case RING_WIZARDRY:
-    case RING_FIRE:
-    case RING_ICE:
     case RING_WILLPOWER:
     case RING_MAGICAL_POWER:
         return true;
@@ -2505,7 +2486,7 @@ static map<potion_type, item_rarity_type> _potion_rarity = {
     { POT_HASTE,        RARITY_UNCOMMON },
     { POT_LIGNIFY,      RARITY_UNCOMMON },
     { POT_ATTRACTION,   RARITY_UNCOMMON },
-    { POT_DEGENERATION, RARITY_UNCOMMON },
+    { POT_MOONSHINE,    RARITY_UNCOMMON },
     { POT_MIGHT,        RARITY_UNCOMMON },
     { POT_BRILLIANCE,   RARITY_UNCOMMON },
     { POT_MUTATION,     RARITY_UNCOMMON },
@@ -2691,12 +2672,16 @@ bool get_armour_see_invisible(const item_def &arm, bool check_artp)
     return false;
 }
 
-int get_armour_res_corr(const item_def &arm)
+int get_armour_res_corr(const item_def &arm, bool check_artp)
 {
     ASSERT(arm.base_type == OBJ_ARMOUR);
 
+    if (check_artp && is_artefact(arm))
+        if (artefact_property(arm, ARTP_RCORR))
+            return 1;
+
     // intrinsic armour abilities
-    return get_armour_ego_type(arm) == SPARM_PRESERVATION
+    return get_armour_ego_type(arm) == SPARM_CORROSION_RESISTANCE
            || armour_type_prop(arm.sub_type, ARMF_RES_CORR);
 }
 
@@ -2727,11 +2712,7 @@ int get_jewellery_res_fire(const item_def &ring, bool check_artp)
     switch (ring.sub_type)
     {
     case RING_PROTECTION_FROM_FIRE:
-    case RING_FIRE:
         res += 1;
-        break;
-    case RING_ICE:
-        res -= 1;
         break;
     default:
         break;
@@ -2753,11 +2734,7 @@ int get_jewellery_res_cold(const item_def &ring, bool check_artp)
     switch (ring.sub_type)
     {
     case RING_PROTECTION_FROM_COLD:
-    case RING_ICE:
         res += 1;
-        break;
-    case RING_FIRE:
-        res -= 1;
         break;
     default:
         break;
@@ -2784,6 +2761,21 @@ int get_jewellery_res_poison(const item_def &ring, bool check_artp)
     return res;
 }
 
+int get_jewellery_res_corr(const item_def &ring, bool check_artp)
+{
+    ASSERT(ring.base_type == OBJ_JEWELLERY);
+
+    int res = 0;
+
+    if (ring.sub_type == RING_RESIST_CORROSION)
+        res += 1;
+
+    if (check_artp && is_artefact(ring))
+        res += artefact_property(ring, ARTP_RCORR);
+
+    return res;
+}
+
 int get_jewellery_res_elec(const item_def &ring, bool check_artp)
 {
     ASSERT(ring.base_type == OBJ_JEWELLERY);
@@ -2803,7 +2795,7 @@ int get_jewellery_life_protection(const item_def &ring, bool check_artp)
     int res = 0;
 
     // check for ego resistance
-    if (ring.sub_type == RING_LIFE_PROTECTION)
+    if (ring.sub_type == RING_POSITIVE_ENERGY)
         res += 1;
 
     if (check_artp && is_artefact(ring))
@@ -2851,6 +2843,11 @@ int property(const item_def &item, int prop_type)
             && is_unrandom_artefact(item, UNRAND_SLICK_SLIPPERS))
         {
             return 0;
+        }
+        else if (prop_type == PARM_EVASION && is_unrandom_artefact(item))
+        {
+            return armour_prop(item.sub_type, prop_type)
+                - artefact_property(item, ARTP_BASE_ENCUMBRANCE) * 10;
         }
         return armour_prop(item.sub_type, prop_type);
 
@@ -2928,41 +2925,26 @@ int armour_prop(int armour, int prop_type)
 // Returns true if item is evokable.
 bool gives_ability(const item_def &item)
 {
-    if (!item_type_known(item))
+    if (!item.is_identified())
         return false;
 
-    switch (item.base_type)
+    if (item.base_type == OBJ_ARMOUR
+        && get_armour_ego_type(item) == SPARM_INVISIBILITY)
     {
-    case OBJ_WEAPONS:
-        break;
-    case OBJ_ARMOUR:
-    {
-        const equipment_type eq = get_armour_slot(item);
-        if (eq == EQ_NONE)
-            return false;
-        const special_armour_type ego = get_armour_ego_type(item);
-
-        if (ego == SPARM_INVISIBILITY || ego == SPARM_FLYING)
-            return true;
-        break;
-    }
-    default:
-        return false;
+        return true;
     }
 
     if (!is_artefact(item))
         return false;
 
-    // Check for evokable randart properties.
+    // Check for evokable artefact properties.
     if (artefact_property(item, ARTP_INVISIBLE)
         || artefact_property(item, ARTP_BLINK)
-        || is_unrandom_artefact(item, UNRAND_ASMODEUS)
         || is_unrandom_artefact(item, UNRAND_DISPATER)
         || is_unrandom_artefact(item, UNRAND_OLGREB))
     {
         return true;
     }
-
 
     return false;
 }
@@ -2971,7 +2953,7 @@ bool gives_ability(const item_def &item)
 // for the purposes of giving information in hints mode.
 bool gives_resistance(const item_def &item)
 {
-    if (!item_type_known(item))
+    if (!item.is_identified())
         return false;
 
     switch (item.base_type)
@@ -2985,10 +2967,8 @@ bool gives_resistance(const item_def &item)
                 || item.sub_type == RING_POISON_RESISTANCE
                 || item.sub_type == RING_PROTECTION_FROM_COLD
                 || item.sub_type == RING_RESIST_CORROSION
-                || item.sub_type == RING_LIFE_PROTECTION
+                || item.sub_type == RING_POSITIVE_ENERGY
                 || item.sub_type == RING_WILLPOWER
-                || item.sub_type == RING_FIRE
-                || item.sub_type == RING_ICE
                 || item.sub_type == RING_FLIGHT)
             {
                 return true;
@@ -2997,8 +2977,8 @@ bool gives_resistance(const item_def &item)
         break;
     case OBJ_ARMOUR:
     {
-        const equipment_type eq = get_armour_slot(item);
-        if (eq == EQ_NONE)
+        const equipment_slot eq = get_armour_slot(item);
+        if (eq == SLOT_UNUSED)
             return false;
 
         const int ego = get_armour_ego_type(item);
@@ -3007,7 +2987,7 @@ bool gives_resistance(const item_def &item)
             || ego == SPARM_POISON_RESISTANCE
             || ego == SPARM_WILLPOWER
             || ego == SPARM_RESISTANCE
-            || ego == SPARM_PRESERVATION
+            || ego == SPARM_CORROSION_RESISTANCE
             || ego == SPARM_POSITIVE_ENERGY)
         {
             return true;
@@ -3019,7 +2999,7 @@ bool gives_resistance(const item_def &item)
             || item.sub_type == STAFF_COLD
             || item.sub_type == STAFF_ALCHEMY
             || item.sub_type == STAFF_AIR
-            || item.sub_type == STAFF_DEATH)
+            || item.sub_type == STAFF_NECROMANCY)
         {
             return true;
         }
@@ -3053,9 +3033,6 @@ bool gives_resistance(const item_def &item)
 
 bool item_is_jelly_edible(const item_def &item)
 {
-    if (item_is_stationary_net(item))
-        return false;
-
     // Don't eat artefacts or the horn of Geryon.
     if (is_artefact(item) || item_is_horn_of_geryon(item))
         return false;
@@ -3064,6 +3041,13 @@ bool item_is_jelly_edible(const item_def &item)
     // Jiyvaites shouldn't worry about losing them.)
     if (item.base_type == OBJ_MISCELLANY)
         return false;
+
+    // Don't eat spellbooks. (They're the 'artefacts' of parchments now.)
+    if (item.base_type == OBJ_BOOKS
+        && item.sub_type != BOOK_PARCHMENT && item.sub_type != BOOK_MANUAL)
+    {
+        return false;
+    }
 
     // Don't eat mimics.
     if (item.flags & ISFLAG_MIMIC)
@@ -3076,33 +3060,110 @@ bool item_is_jelly_edible(const item_def &item)
     return true;
 }
 
-equipment_type get_item_slot(const item_def& item)
+equipment_slot get_item_slot(const item_def& item)
 {
     return get_item_slot(item.base_type, item.sub_type);
 }
 
-equipment_type get_item_slot(object_class_type type, int sub_type)
+equipment_slot get_item_slot(object_class_type type, int sub_type)
 {
     switch (type)
     {
     case OBJ_WEAPONS:
     case OBJ_STAVES:
-        return EQ_WEAPON;
+        return SLOT_WEAPON;
 
     case OBJ_ARMOUR:
         return get_armour_slot(static_cast<armour_type>(sub_type));
 
     case OBJ_JEWELLERY:
-        return jewellery_is_amulet(sub_type) ? EQ_AMULET : EQ_RINGS;
+        return jewellery_is_amulet(sub_type) ? SLOT_AMULET : SLOT_RING;
 
     case OBJ_GIZMOS:
-        return EQ_GIZMO;
+        return SLOT_GIZMO;
 
     default:
         break;
     }
 
-    return EQ_NONE;
+    return SLOT_UNUSED;
+}
+
+/**
+ * Returns *all* equipment slots a given item occupies while equipped. In most
+ * cases, this is the same as is returned by get_item_slot(), but some things
+ * such as two-handed weapons or Lear's Hauberk must occupy multiple at once,
+ * and this accounts for that.
+ */
+vector<equipment_slot> get_all_item_slots(const item_def& item)
+{
+    switch (item.base_type)
+    {
+    case OBJ_WEAPONS:
+    case OBJ_STAVES:
+        if (you.hands_reqd(item) == HANDS_TWO)
+            return {SLOT_WEAPON_STRICT, SLOT_TWOHANDER_OFFHAND};
+        else
+            return {SLOT_WEAPON};
+
+    case OBJ_ARMOUR:
+        switch (get_armour_slot(static_cast<armour_type>(item.sub_type)))
+        {
+            case SLOT_OFFHAND:
+                return {SLOT_OFFHAND};
+
+            case SLOT_BODY_ARMOUR:
+                if (is_unrandom_artefact(item, UNRAND_LEAR))
+                    return {SLOT_BODY_ARMOUR, SLOT_HELMET, SLOT_GLOVES, SLOT_BOOTS};
+                else
+                    return {SLOT_BODY_ARMOUR};
+
+            case SLOT_BOOTS:
+                return {SLOT_BOOTS};
+
+            case SLOT_BARDING:
+                return {SLOT_BARDING};
+
+            case SLOT_CLOAK:
+                if (is_unrandom_artefact(item, UNRAND_FISTICLOAK))
+                    return {SLOT_CLOAK, SLOT_HELMET};
+                else
+                    return {SLOT_CLOAK};
+
+            case SLOT_HELMET:
+                return {SLOT_HELMET};
+
+            case SLOT_GLOVES:
+                if (is_unrandom_artefact(item,UNRAND_CRAB_CLAWS))
+                {
+                    // Crab claws are wearable if you've sacrificed hand, but
+                    // should take the offhand slot otherwise
+                    if (you_can_wear(SLOT_OFFHAND))
+                        return {SLOT_GLOVES, SLOT_OFFHAND, SLOT_WEAPON};
+                    else
+                        return {SLOT_GLOVES, SLOT_WEAPON};
+                }
+                return {SLOT_GLOVES};
+
+            default:
+                break;
+        }
+        break;
+
+    case OBJ_JEWELLERY:
+        if (jewellery_is_amulet(item.sub_type))
+            return {SLOT_AMULET};
+        else
+            return {SLOT_RING};
+
+    case OBJ_GIZMOS:
+        return {SLOT_GIZMO};
+
+    default:
+        break;
+    }
+
+    return {SLOT_UNUSED};
 }
 
 bool is_shield(const item_def *item)
@@ -3113,14 +3174,14 @@ bool is_shield(const item_def *item)
 bool is_shield(const item_def &item)
 {
     return item.base_type == OBJ_ARMOUR
-           && get_armour_slot(item) == EQ_OFFHAND
+           && get_armour_slot(item) == SLOT_OFFHAND
            && item.sub_type != ARM_ORB;
 }
 
 bool is_offhand(const item_def &item)
 {
     return item.base_type == OBJ_ARMOUR
-           && get_armour_slot(item) == EQ_OFFHAND;
+           && get_armour_slot(item) == SLOT_OFFHAND;
 }
 
 // Returns true if the given item cannot be wielded _by you_ with the given shield.
@@ -3128,7 +3189,7 @@ bool is_offhand(const item_def &item)
 bool is_shield_incompatible(const item_def &weapon, const item_def *shield)
 {
     // If there's no shield or off-hand weapon, there's no problem.
-    if (!shield && !(shield = you.shield()) && !you.offhand_weapon())
+    if (!shield && !you.shield() && !you.offhand_weapon())
         return false;
 
     hands_reqd_type hand = you.hands_reqd(weapon);
@@ -3155,11 +3216,6 @@ int shield_block_limit(const item_def &shield)
     }
 }
 
-int guile_adjust_willpower(int wl)
-{
-    return max(0, wl - 2 * WL_PIP);
-}
-
 bool is_regen_item(const item_def& item)
 {
     return is_artefact(item) && artefact_property(item, ARTP_REGENERATION)
@@ -3171,25 +3227,96 @@ bool is_regen_item(const item_def& item)
 bool is_mana_regen_item(const item_def& item)
 {
     return is_artefact(item) && artefact_property(item, ARTP_MANA_REGENERATION)
-            || item.is_type(OBJ_JEWELLERY, AMU_MANA_REGENERATION);
+            || item.is_type(OBJ_JEWELLERY, AMU_MANA_REGENERATION)
+            || item.is_type(OBJ_JEWELLERY, AMU_CHEMISTRY);
 }
 
 string talisman_type_name(int type)
 {
     switch (type)
     {
-    case TALISMAN_BEAST:    return "beast talisman";
-    case TALISMAN_FLUX:     return "flux talisman";
+    case TALISMAN_QUILL:    return "quill talisman";
+    case TALISMAN_INKWELL:  return "inkwell talisman";
+    case TALISMAN_VISION:   return "vision talisman";
+    case TALISMAN_GECKO:    return "gecko talisman";
+    case TALISMAN_PROTEAN:  return "protean talisman";
+    case TALISMAN_RIMEHORN: return "rimehorn talisman";
+    case TALISMAN_MIST:     return "mist talisman";
+    case TALISMAN_SPIDER:   return "spider talisman";
+    case TALISMAN_AQUA:     return "wellspring talisman";
+    case TALISMAN_SCARAB:   return "scarab talisman";
+    case TALISMAN_MEDUSA:   return "medusa talisman";
+    case TALISMAN_SPORE:    return "spore talisman";
+    case TALISMAN_JADE:     return "jade talisman";
     case TALISMAN_MAW:      return "maw talisman";
     case TALISMAN_SERPENT:  return "serpent talisman";
+    case TALISMAN_EEL:      return "eel talisman";
     case TALISMAN_BLADE:    return "blade talisman";
+    case TALISMAN_WEREWOLF: return "lupine talisman";
+    case TALISMAN_FORTRESS: return "fortress talisman";
     case TALISMAN_STATUE:   return "granite talisman";
-    case TALISMAN_DRAGON:   return "dragon-blood talisman";
+    case TALISMAN_HIVE:     return "hive talisman";
+    case TALISMAN_DRAGON:   return "dragon-coil talisman";
+    case TALISMAN_SPHINX:   return "riddle talisman";
+    case TALISMAN_VAMPIRE:  return "sanguine talisman";
     case TALISMAN_DEATH:    return "talisman of death";
     case TALISMAN_STORM:    return "storm talisman";
     default:
         return "buggy talisman";
     }
+}
+
+static const pair<talisman_type, int> _talisman_tiers[] =
+{
+    { TALISMAN_QUILL,       1 },
+    { TALISMAN_INKWELL,     1 },
+    { TALISMAN_VISION,      1 },
+    { TALISMAN_GECKO,       1 },
+
+    { TALISMAN_RIMEHORN,    2 },
+    { TALISMAN_SCARAB,      2 },
+    { TALISMAN_MEDUSA,      2 },
+    { TALISMAN_SPORE,       2 },
+    { TALISMAN_JADE,        2 },
+    { TALISMAN_MIST,        2 },
+
+    { TALISMAN_SERPENT,     3 },
+    { TALISMAN_EEL,         3 },
+    { TALISMAN_FORTRESS,    3 },
+    { TALISMAN_WEREWOLF,    3 },
+    { TALISMAN_SPIDER,      3 },
+    { TALISMAN_AQUA,        3 },
+    { TALISMAN_MAW,         3 },
+
+    { TALISMAN_BLADE,       4 },
+    { TALISMAN_STATUE,      4 },
+    { TALISMAN_HIVE,        4 },
+    { TALISMAN_DRAGON,      4 },
+    { TALISMAN_VAMPIRE,     4 },
+    { TALISMAN_SPHINX,      4 },
+
+    { TALISMAN_STORM,       5 },
+    { TALISMAN_DEATH,       5 },
+};
+
+const vector<talisman_type> talismans_by_tier(int tier)
+{
+    vector<talisman_type> talismans;
+    for (const auto& talisman : _talisman_tiers)
+        if (talisman.second == tier)
+            talismans.push_back(talisman.first);
+
+    return talismans;
+}
+
+int talisman_tier(talisman_type type)
+{
+    for (const auto& talisman : _talisman_tiers)
+        if (talisman.first == type)
+            return talisman.second;
+
+    // Impossible to generate normally.
+    return 6;
 }
 
 string item_base_name(const item_def &item)
@@ -3274,13 +3401,34 @@ void seen_item(item_def &item)
         item.plus = (you_worship(GOD_ZIN)) ? TS_FULL_TITHE : TS_NO_PIETY;
 
     if (item_type_has_ids(item.base_type) && !is_artefact(item)
-        && item_ident(item, ISFLAG_KNOW_TYPE)
+        && item.is_identified()
         && !you.type_ids[item.base_type][item.sub_type])
     {
+        // If items of this type were in our pack, announce that we gained
+        // knowledge of them.
+        item_def* held = nullptr;
+        for (int i = MAX_GEAR; i < ENDOFPACK; ++i)
+        {
+            if (you.inv[i].base_type == item.base_type
+                && you.inv[i].sub_type == item.sub_type)
+            {
+                held = &you.inv[i];
+                mprf("You learned that %s %s actually %s.",
+                        held->name(DESC_YOUR).c_str(),
+                        held->quantity > 1 ? "are" : "is",
+                        held->name(DESC_A, false, true).c_str());
+                break;
+            }
+        }
+
         // Can't cull shop items here -- when called from view, we shouldn't
         // access the UI. Old ziggurat prompts are a very minor case of what
         // could go wrong.
-        set_ident_type(item.base_type, item.sub_type, true);
+        identify_item_type(item.base_type, item.sub_type);
+
+        // Possibly adjust the letter of a held item.
+        if (held)
+            auto_assign_item_slot(*held);
     }
 }
 
@@ -3313,6 +3461,23 @@ int &evoker_debt(int evoker_type)
                                    static_cast<misc_item_type>(evoker_type));
     ASSERT(edata);
     return you.props[edata->key].get_int();
+}
+
+/**
+ * Return the 'plus' corresponding to the given type of evoker.
+ * This is different than the item's plus because we want to store this globally
+ * and because that plus value is used to pass info to the webtiles client
+ * Asserts that the given evoker type actually corresponds to an xp evoker.
+ *
+ * @param evoker_type       The misc_item_type of the evoker in question.
+ * @return                  The evoker's enchantment level.
+ */
+int &evoker_plus(int evoker_type)
+{
+    const evoker_data* edata = map_find(xp_evoker_data,
+                                   static_cast<misc_item_type>(evoker_type));
+    ASSERT(edata);
+    return you.props[edata->plus].get_int();
 }
 
 /**
@@ -3434,7 +3599,7 @@ int weapon_base_price(weapon_type type)
 /**
  * For store pricing purposes, how much is the given type of missile worth?
  *
- * @param type      The type of missile in question; e.g. MI_ARROW.
+ * @param type      The type of missile in question; e.g. MI_DART.
  * @return          A value in gold for each missile; e.g. 20.
  */
 int missile_base_price(missile_type type)
@@ -3583,6 +3748,13 @@ bool item_known_excluded_from_set(object_class_type type, int sub_type)
     return you.type_ids[item_sets[ist].cls][chosen];
 }
 
+bool item_known_not_to_generate(object_class_type type, int sub_type)
+{
+    return item_known_excluded_from_set(type, sub_type)
+           || (type == OBJ_POTIONS || type == OBJ_SCROLLS)
+               && consumable_rarity(type, sub_type) == RARITY_NONE;
+}
+
 item_set_type item_set_by_name(string name)
 {
     // We could cache this if we wanted to.
@@ -3601,18 +3773,138 @@ string item_name_for_set(item_set_type typ)
     return sub_type_string(it, true);
 }
 
-// Whether drinking this potion will cause a drunken swing
-bool oni_likes_potion(potion_type type)
+// Returns whether this item could theoretically be equipped by the player
+// character, ignoring temporary effects, curses, etc.
+bool is_equippable_item(const item_def& item)
 {
-    switch (type)
+    switch (item.base_type)
     {
-        case POT_CURING:
-        case POT_HEAL_WOUNDS:
-        case POT_MAGIC:
-        case POT_AMBROSIA:
-            return true;
+        case OBJ_WEAPONS:
+        case OBJ_STAVES:
+        case OBJ_ARMOUR:
+            return can_equip_item(item);
+
+        case OBJ_JEWELLERY:
+            return !you.has_mutation(MUT_NO_JEWELLERY);
 
         default:
             return false;
     }
+}
+
+bool is_usable_talisman(const item_def& item)
+{
+    if (item.base_type != OBJ_TALISMANS)
+        return false;
+
+    if (item.sub_type == TALISMAN_PROTEAN)
+        return false;
+
+    return cannot_put_on_talisman_reason(item, false).empty();
+}
+
+// The equipment slot type(s) an item grants extra slots of (empty if none).
+vector<equipment_slot> item_granted_slots(const item_def& item)
+{
+    if (!is_unrandom_artefact(item))
+        return {};
+
+    switch (item.unrand_idx)
+    {
+        case UNRAND_FINGER_AMULET:
+        case UNRAND_VAINGLORY:
+            return {SLOT_RING};
+        case UNRAND_JUSTICARS_REGALIA:
+            return {SLOT_AMULET};
+        case UNRAND_SKULL_OF_ZONGULDROK:
+            return {SLOT_HELMET};
+        case UNRAND_FISTICLOAK:
+            return {SLOT_GLOVES};
+        default:
+            return {};
+    }
+}
+
+bool item_gives_equip_slots(const item_def& item)
+{
+    return !item_granted_slots(item).empty();
+}
+
+bool item_grants_flight(const item_def& item)
+{
+    return item.base_type == OBJ_JEWELLERY && item.sub_type == RING_FLIGHT
+           || item.base_type == OBJ_ARMOUR && item.brand == SPARM_FLYING
+           || is_artefact(item) && artefact_property(item, ARTP_FLY);
+}
+
+// Returns the maximum number of copies of a particular type of jewellery that
+// could be useful to wear simultaneously, under typical circumstances.
+// (ie: rF over 3 pips can be useful to counteract rF- but is niche enough not
+// to calculate here)
+//
+// (Used for default autopickup exceptions)
+int jewellery_usefulness_limit(jewellery_type type)
+{
+    switch (type)
+    {
+        // Completely non-stacking
+        case RING_SEE_INVISIBLE:
+        case RING_RESIST_CORROSION:
+        case RING_FLIGHT:
+        case AMU_ACROBAT:
+        case AMU_GUARDIAN_SPIRIT:
+        case AMU_FAITH:
+            return 1;
+
+        // Typically caps at 3, under most circumstances
+        case RING_PROTECTION_FROM_FIRE:
+        case RING_PROTECTION_FROM_COLD:
+        case RING_POSITIVE_ENERGY:
+            return 3;
+
+        // Usually doesn't stack, but some forms care.
+        case RING_POISON_RESISTANCE:
+            if (get_form()->res_pois() < 0)
+                return 2;
+            else
+                return 1;
+
+        default:
+            return INT_MAX;
+    }
+}
+
+// Whether equipping a given item affects the agrid (ie: causes a halo or umbra)
+bool item_affects_agrid(const item_def& item)
+{
+    if (item.base_type == OBJ_ARMOUR && get_armour_ego_type(item) == SPARM_LIGHT)
+        return true;
+
+    if (is_unrandom_artefact(item))
+    {
+        switch (item.unrand_idx)
+        {
+            case UNRAND_EOS:
+            case UNRAND_BRILLIANCE:
+            case UNRAND_VAINGLORY:
+            case UNRAND_SHADOWS:
+                return true;
+
+            default:
+                return false;
+        }
+    }
+
+    return false;
+}
+
+bool item_is_droppable(const item_def& item)
+{
+    if (item.base_type == OBJ_GIZMOS && item_is_equipped(item))
+        return false;
+
+    if (item.is_type(OBJ_POTIONS, POT_MIST))
+        return false;
+
+    return true;
 }

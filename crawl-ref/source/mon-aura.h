@@ -8,6 +8,7 @@
 #include "duration-type.h"
 #include "enchant-type.h"
 
+#define PHALANX_BARRIER_KEY "phalanx_barrier"
 #define TORPOR_SLOWED_KEY "torpor_slowed"
 #define OPHAN_MARK_KEY "ophan_mark"
 
@@ -28,3 +29,5 @@ bool aura_is_active(const monster& affected, enchant_type type);
 bool aura_is_active_on_player(string player_key);
 
 void mons_update_aura(const monster& mon);
+
+void player_update_auras();

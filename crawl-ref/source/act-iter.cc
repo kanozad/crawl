@@ -6,14 +6,17 @@
 #include "losglobal.h"
 
 actor_near_iterator::actor_near_iterator(coord_def c, los_type los)
-    : center(c), _los(los), viewer(nullptr), i(-1)
+    : center(c), _los(los), viewer(nullptr),
+      include_known_invis(false), i(-1), max(env.max_mon_index)
 {
     if (!valid(&you))
         advance();
 }
 
-actor_near_iterator::actor_near_iterator(const actor* a, los_type los)
-    : center(a->pos()), _los(los), viewer(a), i(-1)
+actor_near_iterator::actor_near_iterator(const actor* a, los_type los,
+                                         bool _include_known_invis)
+    : center(a->pos()), _los(los), viewer(a),
+      include_known_invis(_include_known_invis), i(-1), max(env.max_mon_index)
 {
     if (!valid(&you))
         advance();
@@ -28,7 +31,7 @@ actor* actor_near_iterator::operator*() const
 {
     if (i == -1)
         return &you;
-    else if (i < MAX_MONSTERS)
+    else if (i <= max)
         return &env.mons[i];
     else
         return nullptr;
@@ -48,7 +51,7 @@ actor_near_iterator& actor_near_iterator::operator++()
 actor_near_iterator actor_near_iterator::operator++(int)
 {
     actor_near_iterator copy = *this;
-    ++(*this);
+    advance();
     return copy;
 }
 
@@ -56,7 +59,7 @@ bool actor_near_iterator::valid(const actor* a) const
 {
     if (!a || !a->alive())
         return false;
-    if (viewer && !a->visible_to(viewer))
+    if (viewer && (include_known_invis ? !viewer->aware_of(*a) : !viewer->can_see(*a)))
         return false;
     return cell_see_cell(center, a->pos(), _los);
 }
@@ -64,7 +67,7 @@ bool actor_near_iterator::valid(const actor* a) const
 void actor_near_iterator::advance()
 {
     do
-         if (++i >= MAX_MONSTERS)
+         if (++i > max)
              return;
     while (!valid(**this));
 }
@@ -72,15 +75,18 @@ void actor_near_iterator::advance()
 //////////////////////////////////////////////////////////////////////////
 
 monster_near_iterator::monster_near_iterator(coord_def c, los_type los)
-    : center(c), _los(los), viewer(nullptr), i(0)
+    : center(c), _los(los), viewer(nullptr),
+      include_known_invis(false), i(0), max(env.max_mon_index)
 {
     if (!valid(&env.mons[0]))
         advance();
     begin_point = i;
 }
 
-monster_near_iterator::monster_near_iterator(const actor *a, los_type los)
-    : center(a->pos()), _los(los), viewer(a), i(0)
+monster_near_iterator::monster_near_iterator(const actor *a, los_type los,
+                                             bool _include_known_invis)
+    : center(a->pos()), _los(los), viewer(a),
+      include_known_invis(_include_known_invis), i(0), max(env.max_mon_index)
 {
     if (!valid(&env.mons[0]))
         advance();
@@ -94,7 +100,7 @@ monster_near_iterator::operator bool() const
 
 monster* monster_near_iterator::operator*() const
 {
-    if (i < MAX_MONSTERS)
+    if (i <= max)
         return &env.mons[i];
     else
         return nullptr;
@@ -124,7 +130,7 @@ bool monster_near_iterator::operator!=(const monster_near_iterator &other)
 monster_near_iterator monster_near_iterator::operator++(int)
 {
     monster_near_iterator copy = *this;
-    ++(*this);
+    advance();
     return copy;
 }
 
@@ -138,7 +144,7 @@ monster_near_iterator monster_near_iterator::begin()
 monster_near_iterator monster_near_iterator::end()
 {
     monster_near_iterator copy = *this;
-    copy.i = MAX_MONSTERS;
+    copy.i = max + 1;
     return copy;
 }
 
@@ -146,7 +152,7 @@ bool monster_near_iterator::valid(const monster* a) const
 {
     if (!a || !a->alive())
         return false;
-    if (viewer && !a->visible_to(viewer))
+    if (viewer && (include_known_invis ? !viewer->aware_of(*a) : !viewer->can_see(*a)))
         return false;
     return cell_see_cell(center, a->pos(), _los);
 }
@@ -154,7 +160,7 @@ bool monster_near_iterator::valid(const monster* a) const
 void monster_near_iterator::advance()
 {
     do
-         if (++i >= MAX_MONSTERS)
+         if (++i > max)
              return;
     while (!valid(**this));
 }
@@ -162,15 +168,15 @@ void monster_near_iterator::advance()
 //////////////////////////////////////////////////////////////////////////
 
 monster_iterator::monster_iterator()
-    : i(0)
+    : i(0), max(env.max_mon_index)
 {
-    while (i < MAX_MONSTERS && !env.mons[i].alive())
+    while (i <= max && !env.mons[i].alive())
         i++;
 }
 
 monster_iterator::operator bool() const
 {
-    return i < MAX_MONSTERS && (*this)->alive();
+    return i <= max && (*this)->alive();
 }
 
 monster* monster_iterator::operator*() const
@@ -188,23 +194,21 @@ monster* monster_iterator::operator->() const
 
 monster_iterator& monster_iterator::operator++()
 {
-    while (++i < MAX_MONSTERS)
-        if (env.mons[i].alive())
-            break;
+    advance();
     return *this;
 }
 
 monster_iterator monster_iterator::operator++(int)
 {
     monster_iterator copy = *this;
-    ++(*this);
+    advance();
     return copy;
 }
 
 void monster_iterator::advance()
 {
     do
-         if (++i >= MAX_MONSTERS)
+         if (++i > max)
              return;
     while (!(*this)->alive());
 }

@@ -146,10 +146,7 @@ static void _maybe_bloodify_square(const coord_def& where, int amount,
         env.pgrid(where) |= FPROP_BLOODY;
         _orient_wall_blood(where, from, old_blood);
 
-        if (x_chance_in_y(ignite_blood, 3)
-            && you.see_cell(where)
-            && !cell_is_solid(where)
-            && !cloud_at(where))
+        if (x_chance_in_y(ignite_blood, 3) && you.see_cell(where))
         {
             int dur = 2 + ignite_blood + random2(2 * ignite_blood);
             place_cloud(CLOUD_FIRE, where, dur, &you, -1, -1,
@@ -164,36 +161,36 @@ static void _maybe_bloodify_square(const coord_def& where, int amount,
 }
 
 // Colour ground (and possibly adjacent squares) red. "damage" depends on damage
-// taken (or hitpoints, if damage higher), or, for butchering, on the number of
-// chunks possible to get out of a corpse.
+// taken (or hitpoints, if damage higher).
 void bleed_onto_floor(const coord_def& where, monster_type montype,
                       int damage, bool spatter, const coord_def& from,
                       const bool old_blood)
 {
     ASSERT_IN_BOUNDS(where);
 
-    if (montype == MONS_PLAYER && !you.can_bleed())
+    if (montype == MONS_PLAYER && !you.has_blood())
         return;
 
     if (montype != NUM_MONSTERS && montype != MONS_PLAYER)
     {
         monster m;
         m.type = montype;
-        if (!m.can_bleed())
+        if (!m.has_blood())
             return;
     }
 
     _maybe_bloodify_square(where, damage, spatter, from, old_blood);
 }
 
-void blood_spray(const coord_def& origin, monster_type montype, int level)
+void blood_spray(const coord_def& origin, monster_type montype, int level,
+                 int max_ranged)
 {
     int tries = 0;
     for (int i = 0; i < level; ++i)
     {
         // Blood drops are small and light and suffer a lot of wind
         // resistance.
-        int range = random2(8) + 1;
+        int range = random2(max_ranged) + 1;
 
         while (tries < 5000)
         {
@@ -267,5 +264,20 @@ void generate_random_blood_spatter_on_level(const map_bitmask *susceptible_area)
         maybe_bloodify_square(c);
 
         _spatter_neighbours(c, startprob);
+    }
+}
+
+// Always produce one puddle of blood, at an increasingly large radius as nearby
+// tiles become filled.
+void bleed_for_makhleb(const actor& actor)
+{
+    for (distance_iterator di(actor.pos(), true, false, 2); di; ++di)
+    {
+        if (!is_bloodcovered(*di) && _allow_bleeding_on_square(*di)
+            && cell_see_cell(actor.pos(), *di, LOS_NO_TRANS))
+        {
+            bleed_onto_floor(*di, actor.type, 20);
+            return;
+        }
     }
 }

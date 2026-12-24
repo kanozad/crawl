@@ -27,6 +27,7 @@
 #include "env.h"
 #include "exercise.h"
 #include "fight.h"
+#include "fineff.h"
 #include "god-abil.h"
 #include "god-conduct.h"
 #include "god-item.h"
@@ -34,6 +35,7 @@
 #include "invent.h"
 #include "item-prop.h"
 #include "items.h"
+#include "item-use.h"
 #include "level-state-type.h"
 #include "libutil.h"
 #include "losglobal.h"
@@ -58,6 +60,7 @@
 #include "spl-clouds.h"
 #include "spl-damage.h"
 #include "spl-monench.h" // FASTROOT_POWER_KEY
+#include "spl-summoning.h"
 #include "spl-util.h"
 #include "state.h"
 #include "stepdown.h"
@@ -78,15 +81,13 @@
 
 static bool _evoke_horn_of_geryon()
 {
-    if (stop_summoning_prompt(MR_NO_FLAGS, M_NO_FLAGS, "toot the horn"))
+    if (!player_summon_check(MONS_SIN_BEAST))
         return false;
-    // Fool! Geryon toots as he pleases!
 
     bool created = false;
 
     mprf(MSGCH_SOUND, "You produce a hideous howling noise!");
     noisy(15, you.pos()); // same as hell effect noise
-    did_god_conduct(DID_EVIL, 3);
     int num = 1;
     const int adjusted_power = you.skill(SK_EVOCATIONS, 10);
     if (adjusted_power + random2(90) > 130)
@@ -103,7 +104,7 @@ static bool _evoke_horn_of_geryon()
         if (random2(adjusted_power) > 7)
             beh = BEH_FRIENDLY;
         mgen_data mg(MONS_SIN_BEAST, beh, you.pos(), MHITYOU, MG_AUTOFOE);
-        mg.set_summoned(&you, 3, SPELL_NO_SPELL);
+        mg.set_summoned(&you, SPELL_NO_SPELL, summ_dur(3));
         mg.set_prox(PROX_CLOSE_TO_PLAYER);
         mon = create_monster(mg);
         if (mon)
@@ -156,19 +157,13 @@ int wand_power(spell_type wand_spell)
         return -1;
     const int mp_cost = wand_mp_cost();
     int pow = (15 + you.skill(SK_EVOCATIONS, 7) / 2) * (mp_cost + 9) / 9;
-    if (player_equip_unrand(UNRAND_GADGETEER))
+    if (you.unrand_equipped(UNRAND_GADGETEER))
         pow = pow * 130 / 100;
     return min(pow, cap);
 }
 
 void zap_wand(int slot, dist *_target)
 {
-    if (inv_count() < 1)
-    {
-        canned_msg(MSG_NOTHING_CARRIED); // why is this handled here??
-        return;
-    }
-
     if (!item_currently_evokable(slot == -1 ? nullptr : &you.inv[slot]))
         return;
 
@@ -198,10 +193,6 @@ void zap_wand(int slot, dist *_target)
     if (!item_currently_evokable(&wand))
         return;
 
-    // If you happen to be wielding the wand, its display might change.
-    if (you.equip[EQ_WEAPON] == item_slot)
-        you.wield_change = true;
-
     const int mp_cost = wand_mp_cost();
     const spell_type spell =
         spell_in_wand(static_cast<wand_type>(wand.sub_type));
@@ -228,11 +219,14 @@ void zap_wand(int slot, dist *_target)
 
     // Spend MP.
     if (mp_cost)
+    {
+        stardust_orb_trigger(mp_cost);
         finalize_mp_cost();
+    }
 
     // Take off a charge (unless gadgeteer procs)
-    if ((you.wearing_ego(EQ_GIZMO, SPGIZMO_GADGETEER)
-        || player_equip_unrand(UNRAND_GADGETEER))
+    if ((you.wearing_ego(OBJ_GIZMOS, SPGIZMO_GADGETEER)
+        || you.unrand_equipped(UNRAND_GADGETEER))
         && x_chance_in_y(3, 10))
     {
         mpr("You conserve a charge of your wand.");
@@ -249,8 +243,7 @@ void zap_wand(int slot, dist *_target)
     }
 
     practise_evoking(1);
-    count_action(CACT_EVOKE, EVOC_WAND);
-    alert_nearby_monsters();
+    count_action(CACT_EVOKE, wand.sub_type, OBJ_WANDS);
 
     you.turn_is_over = true;
 }
@@ -270,7 +263,9 @@ string manual_skill_names(bool short_text)
 
 static bool _box_of_beasts()
 {
-    if (stop_summoning_prompt(MR_NO_FLAGS, M_NO_FLAGS, "open the box"))
+    // While some mutant beasts can fly, the game still refuses to place them
+    // on top of water (since they can't fly until facets are fully generated).
+    if (!player_summon_check(MONS_MUTANT_BEAST))
         return false;
 
     mpr("You open the lid...");
@@ -284,7 +279,7 @@ static bool _box_of_beasts()
 
     mgen_data mg(MONS_MUTANT_BEAST, BEH_FRIENDLY, you.pos(), MHITYOU,
                  MG_AUTOFOE);
-    mg.set_summoned(&you, 3 + random2(3), 0);
+    mg.set_summoned(&you, 0, summ_dur(3 + random2(3)));
 
     mg.hd = beast_tiers[tier];
     dprf("hd %d (min %d, tier %d)", mg.hd, hd_min, tier);
@@ -294,12 +289,11 @@ static bool _box_of_beasts()
     {
         // Failed to create monster for some reason
         mpr("...but nothing happens.");
-        return false;
+        return true;
     }
 
     mprf("...and %s %s out!",
          mons->name(DESC_A).c_str(), mons->airborne() ? "flies" : "leaps");
-    did_god_conduct(DID_CHAOS, random_range(5,10));
 
     return true;
 }
@@ -315,12 +309,7 @@ static bool _place_webs()
     const int max_range = LOS_DEFAULT_RANGE / 2 + 2;
     for (monster_near_iterator mi(you.pos(), LOS_SOLID); mi; ++mi)
     {
-        trap_def *trap = trap_at((*mi)->pos());
-        // Don't destroy non-web traps or try to trap monsters
-        // currently caught by something.
         if (you.pos().distance_from((*mi)->pos()) > max_range
-            || (!trap && env.grid((*mi)->pos()) != DNGN_FLOOR)
-            || (trap && trap->type != TRAP_WEB)
             || (*mi)->friendly()
             || (*mi)->caught())
         {
@@ -330,14 +319,7 @@ static bool _place_webs()
         if (!x_chance_in_y(web_chance, 100))
             continue;
 
-        if (trap && trap->type == TRAP_WEB)
-            destroy_trap((*mi)->pos());
-
-        place_specific_trap((*mi)->pos(), TRAP_WEB, 1); // 1 ammo = temp
-        // Reveal the trap
-        env.grid((*mi)->pos()) = DNGN_TRAP_WEB;
-        trap = trap_at((*mi)->pos());
-        trap->trigger(**mi);
+        mi->trap_in_web();
         webbed = true;
     }
     return webbed;
@@ -385,7 +367,7 @@ static bool _spill_out_spiders()
         monster_type mon = pick_monster_from(pop_spiders, evo_skill,
                                              _sack_of_spiders_veto_mon);
         mgen_data mg(mon, BEH_FRIENDLY, you.pos(), MHITYOU, MG_AUTOFOE);
-        mg.set_summoned(&you, 3 + random2(4), 0);
+        mg.set_summoned(&you, 0, summ_dur(3 + random2(4)));
         if (create_monster(mg))
             made_mons = true;
     }
@@ -394,12 +376,12 @@ static bool _spill_out_spiders()
 
 static bool _sack_of_spiders()
 {
-    if (stop_summoning_prompt(MR_NO_FLAGS, M_NO_FLAGS, "reach into the sack"))
+    if (!player_summon_check(MONS_REDBACK))
         return false;
 
     mpr("You reach into the sack...");
 
-    const bool made_mons = !you.allies_forbidden() && _spill_out_spiders();
+    const bool made_mons = _spill_out_spiders();
     if (made_mons)
         mpr("...and things crawl out!");
 
@@ -407,7 +389,7 @@ static bool _sack_of_spiders()
     if (!made_mons && !webbed)
     {
         mpr("...but nothing happens.");
-        return false;
+        return true;
     }
 
     if (!made_mons)
@@ -420,19 +402,16 @@ static bool _make_zig(item_def &zig)
 {
     if (feat_is_critical(env.grid(you.pos()))
         || player_in_branch(BRANCH_ARENA)
+        || player_in_branch(BRANCH_XOM_ARENA)
         || is_temp_terrain(you.pos()))
     {
         mpr("You can't place a gateway to a ziggurat here.");
         return false;
     }
-    for (int lev = 1; lev <= brdepth[BRANCH_ZIGGURAT]; lev++)
+    if (player_in_branch_recursive(BRANCH_ZIGGURAT))
     {
-        if (is_level_on_stack(level_id(BRANCH_ZIGGURAT, lev))
-            || you.where_are_you == BRANCH_ZIGGURAT)
-        {
-            mpr("Finish your current ziggurat first!");
-            return false;
-        }
+        mpr("Finish your current ziggurat first!");
+        return false;
     }
 
     ASSERT(in_inventory(zig));
@@ -494,13 +473,7 @@ void wind_blast(actor* agent, int pow, coord_def target)
     far_to_near_sorter sorter = {agent->pos()};
     sort(act_list.begin(), act_list.end(), sorter);
 
-    bolt wind_beam;
-    wind_beam.hit             = AUTOMATIC_HIT;
-    wind_beam.pierce          = true;
-    wind_beam.affects_nothing = true;
-    wind_beam.source          = agent->pos();
-    wind_beam.range           = LOS_RADIUS;
-    wind_beam.is_tracer       = true;
+    bolt wind_beam = bolt::path_tracer(agent->pos(), coord_def());
 
     if (agent->is_player())
     {
@@ -519,7 +492,8 @@ void wind_blast(actor* agent, int pow, coord_def target)
         if (act->alive())
         {
             const int push = _gale_push_dist(agent, act, pow);
-            act->knockback(*agent, push, pow, "gust of wind");
+            act->knockback(*agent, push, default_collision_damage(pow, true).roll(),
+                           "gust of wind");
         }
     }
 
@@ -550,9 +524,7 @@ void wind_blast(actor* agent, int pow, coord_def target)
             break;
         }
 
-        for (unsigned int j = 0;
-             j < wind_beam.path_taken.size() - 1 && push;
-             ++j)
+        for (int j = 0; j < (int)wind_beam.path_taken.size() - 1 && push; ++j)
         {
             if (wind_beam.path_taken[j] == cloud_list[i])
             {
@@ -630,6 +602,14 @@ static bool _phial_of_floods(dist *target)
     return false;
 }
 
+bool mirror_can_effect(monster *victim)
+{
+    // Mirrored monsters (including by Mara, rakshasas) can still be
+    // re-reflected.
+    return actor_is_illusion_cloneable(victim)
+        || victim->has_ench(ENCH_PHANTOM_MIRROR);
+}
+
 static spret _phantom_mirror(dist *target)
 {
     bolt beam;
@@ -638,7 +618,7 @@ static spret _phantom_mirror(dist *target)
     if (!target)
         target = &target_local;
 
-    targeter_smite tgt(&you, LOS_RADIUS, 0, 0);
+    targeter_phantom_mirror tgt(&you);
 
     direction_chooser_args args;
     args.restricts = DIR_TARGET;
@@ -649,29 +629,22 @@ static spret _phantom_mirror(dist *target)
     if (!spell_direction(*target, beam, &args))
         return spret::abort;
     victim = monster_at(beam.target);
-    if (!victim || !you.can_see(*victim))
-    {
-        if (beam.target == you.pos())
-            mpr("You can't use the mirror on yourself.");
-        else
-            mpr("You can't see anything there to clone.");
-        return spret::abort;
-    }
-
-    // Mirrored monsters (including by Mara, rakshasas) can still be
-    // re-reflected.
-    if (!actor_is_illusion_cloneable(victim)
-        && !victim->has_ench(ENCH_PHANTOM_MIRROR))
-    {
-        mpr("The mirror can't reflect that.");
-        return spret::abort;
-    }
 
     monster_info mi(victim);
+    habitat_type habitat = mons_habitat(*victim);
     monclass_flags_t mf = M_NO_FLAGS;
     if (mi.airborne())
         mf |= M_FLIES;
-    if (stop_summoning_prompt(mi.mresists, mf, "use the mirror"))
+
+    // XXX: Can't do this with player_summon_prompt since we're summoning a
+    //      monster who may have gear that lets them use different habitats
+    //      than their base type.
+    if (!you_can_see_habitable_spot_near(victim->pos(), habitat, 1))
+    {
+        canned_msg(MSG_NO_AVAILABLE_SPACE);
+        return spret::abort;
+    }
+    if (stop_summoning_prompt(mi.mresists, mf))
         return spret::abort;
 
     monster* mon = clone_mons(victim, true, nullptr, ATT_FRIENDLY);
@@ -684,17 +657,20 @@ static spret _phantom_mirror(dist *target)
     int dur = min(6, max(1, (you.skill(SK_EVOCATIONS, 1) / 4 + 1)
                          * (100 - victim->check_willpower(&you, power)) / 100));
 
-    mon->mark_summoned(dur, true, SPELL_PHANTOM_MIRROR);
+    mon->mark_summoned(SPELL_PHANTOM_MIRROR, summ_dur(dur), true, true);
 
     mon->summoner = MID_PLAYER;
     mons_add_blame(mon, "mirrored by the player character");
     mon->add_ench(ENCH_PHANTOM_MIRROR);
-    mon->add_ench(mon_enchant(ENCH_DRAINED,
-                              div_rand_round(mon->get_experience_level(), 3),
-                              &you, INFINITE_DURATION));
+    mon->add_ench(mon_enchant(ENCH_DRAINED, &you, INFINITE_DURATION,
+                              div_rand_round(mon->get_experience_level(), 3)));
 
     mon->behaviour = BEH_SEEK;
     set_nearest_monster_foe(mon);
+
+    // If the original monster was unrewarding, and these flags are copied, the
+    // mirrored copy will not properly count as summoned for some purposes.
+    mon->flags &= ~(MF_HARD_RESET | MF_NO_REWARD);
 
     mprf("You reflect %s with the mirror!",
          victim->name(DESC_THE).c_str());
@@ -704,9 +680,7 @@ static spret _phantom_mirror(dist *target)
 
 static bool _valid_tremorstone_target(const monster &m)
 {
-    return !mons_is_firewood(m)
-        && !god_protects(m)
-        && !always_shoot_through_monster(&you, m);
+    return !m.is_firewood();
 }
 
 /**
@@ -739,7 +713,7 @@ static coord_def _find_tremorstone_target(bool& see_targets)
 
     for (radius_iterator ri(you.pos(), 3, C_SQUARE, LOS_NO_TRANS, true); ri; ++ri)
     {
-        if (ri->distance_from(you.pos()) != 3 || cell_is_solid(*ri))
+        if (ri->distance_from(you.pos()) != 3 || cell_is_invalid_target(*ri))
             continue;
 
         if (num > 0)
@@ -768,7 +742,7 @@ static coord_def _find_tremorstone_target(bool& see_targets)
     for (radius_iterator ri(you.pos(), 2, C_SQUARE, LOS_NO_TRANS, true); ri; ++ri)
     {
         if (ri->distance_from(you.pos()) == 2
-            && !cell_is_solid(*ri)
+            && !cell_is_invalid_target(*ri)
             && one_chance_in(++ties))
         {
             target = *ri;
@@ -779,7 +753,7 @@ static coord_def _find_tremorstone_target(bool& see_targets)
         return target;
 
     for (adjacent_iterator ai(you.pos()); ai; ++ai)
-        if (!cell_is_solid(*ai) && one_chance_in(++ties))
+        if (!cell_is_invalid_target(*ai) && one_chance_in(++ties))
             target = *ai;
     return target;
 }
@@ -795,7 +769,7 @@ static coord_def _fuzz_tremorstone_target(coord_def center)
     coord_def chosen = center;
     int seen = 1;
     for (adjacent_iterator ai(center); ai; ++ai)
-        if (!cell_is_solid(*ai) && one_chance_in(++seen))
+        if (!cell_is_invalid_target(*ai) && one_chance_in(++seen))
             chosen = *ai;
     return chosen;
 }
@@ -849,7 +823,6 @@ static spret _tremorstone()
     beam.source_id  = MID_PLAYER;
     beam.thrower    = KILL_YOU;
     zappy(ZAP_TREMORSTONE, power, false, beam);
-    beam.range = 3;
     beam.ex_size = 2;
     beam.target = center;
 
@@ -925,17 +898,14 @@ static spret _condenser()
         target_list.push_back(t);
     shuffle_array(target_list);
     bool did_something = false;
-    bool suppressed = false;
 
     for (auto p : target_list)
     {
-        const cloud_type cloud = cloud_picker.pick(condenser_clouds, pow, CLOUD_NONE);
+        cloud_type cloud = cloud_picker.pick(condenser_clouds, pow, CLOUD_NONE);
 
-        if (is_good_god(you.religion) && cloud == CLOUD_MISERY)
-        {
-            suppressed = true;
-            continue;
-        }
+        // Reroll misery clouds until we get something our god is okay with
+        while (is_good_god(you.religion) && cloud == CLOUD_MISERY)
+            cloud = cloud_picker.pick(condenser_clouds, pow, CLOUD_NONE);
 
         // Get at least one cloud, even at 0 power.
         if (did_something && !x_chance_in_y(50 + pow, 160))
@@ -949,8 +919,6 @@ static spret _condenser()
 
     if (did_something)
         mpr("Clouds condense from the air!");
-    else if (suppressed)
-        simple_god_message(" suppresses the foul vapours!");
 
     return spret::success;
 }
@@ -968,32 +936,6 @@ static bool _gravitambourine(dist *target)
     if (ret == spret::abort)
         return false;
 
-    return true;
-}
-
-static transformation _form_for_talisman(const item_def &talisman)
-{
-    if (you.using_talisman(talisman))
-        return transformation::none;
-    return form_for_talisman(talisman);
-}
-
-static bool _evoke_talisman(const item_def &talisman)
-{
-    const transformation trans = _form_for_talisman(talisman);
-    if (!check_transform_into(trans) || !check_form_stat_safety(trans))
-        return false;
-    if (!i_feel_safe(true) && !yesno("Still begin transforming?", true, 'n'))
-    {
-        canned_msg(MSG_OK);
-        return false;
-    }
-
-    count_action(CACT_FORM, (int)trans);
-    start_delay<TransformDelay>(trans, &talisman);
-    if (god_despises_item(talisman, you.religion))
-        excommunication();
-    you.turn_is_over = true;
     return true;
 }
 
@@ -1018,8 +960,45 @@ static bool _evoke_ally_only(const item_def &item, bool ident)
     return false;
 }
 
-string cannot_evoke_item_reason(const item_def *item, bool temp, bool ident)
+static bool _centipede_bauble(item_def& item)
 {
+    const int skill = you.skill(SK_SHAPESHIFTING, 10);
+
+    int index = items(false, OBJ_WEAPONS, WPN_CENTIPEDE, 0);
+
+    // Let's be real; this isn't going to happen.
+    if (index == NON_ITEM)
+        return false;
+
+    item_def& wpn = env.item[index];
+    wpn.props[ATTACKS_REMAINING_KEY] = random_range(20, 25);
+    wpn.plus = min(9, div_rand_round(max(0, skill - 40), 10));
+    wpn.flags = ISFLAG_SUMMONED | ISFLAG_IDENTIFIED;
+
+    if (!room_in_inventory(wpn))
+    {
+        mpr("You don't have enough room in your inventory!");
+        destroy_item(index);
+        return false;
+    }
+
+    if (!try_equip_item(wpn, true))
+    {
+        destroy_item(index);
+        return false;
+    }
+
+    dec_mitm_item_quantity(index, 1);
+    dec_inv_item_quantity(item.link, 1);
+
+    return true;
+}
+
+string cannot_evoke_item_reason(const item_def *item, bool temp, bool ident,
+                                bool *god_forbids)
+{
+    if (god_forbids)
+        *god_forbids = false;
     // id is not at issue here
     if (temp && you.berserk())
         return "You are too berserk!";
@@ -1040,15 +1019,43 @@ string cannot_evoke_item_reason(const item_def *item, bool temp, bool ident)
         return "";
     }
 
-    if (item->base_type == OBJ_TALISMANS)
+    // Your god won't let you evoke items they forbid.
+    if (god_forbids_item(*item, temp))
     {
-        const transformation trans = _form_for_talisman(*item);
-        const string form_unreason = cant_transform_reason(trans, false, temp);
+        if (god_forbids)
+            *god_forbids = true;
+        return make_stringf("%s forbids the use of this item.",
+                            uppercase_first(god_name(you.religion)).c_str());
+    }
+
+    if (item->base_type == OBJ_BAUBLES)
+    {
+        if (you.form == transformation::flux && temp && item->sub_type == BAUBLE_FLUX)
+            return "you are already filled with unstable energy.";
+
+        if (item->sub_type == BAUBLE_CENTIPEDE)
+        {
+            if (temp && you.skill(SK_SHAPESHIFTING) < CENTIPEDE_BAUBLE_MINSKILL)
+            {
+                return make_stringf("you need at least %s shapeshifting skill to use this effectively.",
+                                    to_string(CENTIPEDE_BAUBLE_MINSKILL).c_str());
+            }
+
+            item_def dummy;
+            dummy.base_type = OBJ_WEAPONS;
+            dummy.sub_type = WPN_CENTIPEDE;
+            string reason;
+            if (!can_equip_item(dummy, temp, &reason))
+                return reason;
+            if (you.allies_forbidden())
+                return "allies are forbidden to you.";
+        }
+
+        // XXX: Centipede bauble isn't actually changing you into flux form, of course,
+        //      but the same form-changing limitations apply.
+        const string form_unreason = cant_transform_reason(transformation::flux, false, temp);
         if (!form_unreason.empty())
             return lowercase_first(form_unreason);
-
-        if (you.form != you.default_form)
-            return "you need to leave your temporary form first.";
         return "";
     }
 
@@ -1080,7 +1087,7 @@ string cannot_evoke_item_reason(const item_def *item, bool temp, bool ident)
     if (temp
         && item->base_type == OBJ_MISCELLANY
         && item->sub_type == MISC_HORN_OF_GERYON
-        && silenced(you.pos()))
+        && you.is_silenced())
     {
         return "You can't produce a sound!";
     }
@@ -1097,9 +1104,10 @@ string cannot_evoke_item_reason(const item_def *item, bool temp, bool ident)
 
 bool item_currently_evokable(const item_def *item)
 {
-    const string err = cannot_evoke_item_reason(item);
+    bool god_forbids = false;
+    const string err = cannot_evoke_item_reason(item, true, true, &god_forbids);
     if (!err.empty())
-        mpr(err);
+        mprf(god_forbids ? MSGCH_GOD : MSGCH_PLAIN, "%s", err.c_str());
     return err.empty();
 }
 
@@ -1123,23 +1131,24 @@ bool evoke_item(item_def& item, dist *preselect)
         zap_wand(item.link, preselect);
         return true;
 
-    case OBJ_WEAPONS:
-    {
-#ifdef ASSERTS
-        ASSERT(in_inventory(item));
-        const int equip = you.equip[EQ_WEAPON];
-        ASSERT(equip != -1 && item.link == equip);
-#endif
-        dist targ_local;
-        if (!preselect)
-            preselect = &targ_local;
+    case OBJ_BAUBLES:
+        switch (item.sub_type)
+        {
+            case BAUBLE_FLUX:
+                if (!check_transform_into(transformation::flux, false))
+                    return false;
 
-        quiver::get_primary_action()->trigger(*preselect);
-        return you.turn_is_over;
-    }
+                mprf("You crush the flux bauble in your %s and feel its energy "
+                    "flooding your body.", you.hand_name(false).c_str());
+                ASSERT(in_inventory(item));
+                dec_inv_item_quantity(item.link, 1);
+                transform(0, transformation::flux, true);
+                you.props[FLUX_ENERGY_KEY] = 45;
+                return true;
 
-    case OBJ_TALISMANS:
-        return _evoke_talisman(item);
+            case BAUBLE_CENTIPEDE:
+                return _centipede_bauble(item);
+        }
 
     case OBJ_MISCELLANY:
         ASSERT(in_inventory(item));
@@ -1219,7 +1228,7 @@ bool evoke_item(item_def& item, dist *preselect)
             you.duration[DUR_QUAD_DAMAGE] = 30 * BASELINE_DELAY;
             ASSERT(in_inventory(item));
             dec_inv_item_quantity(item.link, 1);
-            invalidate_agrid(true);
+            invalidate_agrid();
             break;
 
         case MISC_PHANTOM_MIRROR:
@@ -1321,7 +1330,7 @@ string target_evoke_desc(const monster_info& mi, const item_def& item)
     {
         spell = spell_in_wand(static_cast<wand_type>(item.sub_type));
         power = wand_power(spell);
-        range = spell_range(spell, power, false);
+        range = calc_spell_range(spell, power, false);
     }
     else if (item.base_type == OBJ_MISCELLANY
             && item.sub_type == MISC_PHIAL_OF_FLOODS)
@@ -1404,4 +1413,48 @@ string evoke_noise_string(const item_def& item)
     }
     else
         return "";
+}
+
+dice_def pyromania_damage(bool random, bool max)
+{
+    const int power = max ? 2700 : you.skill(SK_EVOCATIONS, 100);
+    if (random)
+        return zap_damage(ZAP_FIREBALL, 20 + div_rand_round(power, 25), false, true);
+    else
+        return zap_damage(ZAP_FIREBALL, 20 + power / 25, false, false);
+}
+
+int pyromania_trigger_chance(bool max)
+{
+    return 23 + (max ? 27 : you.skill(SK_EVOCATIONS, 1));
+}
+
+int mesmerism_orb_radius(bool max)
+{
+    const int skill = max ? 27 : you.skill(SK_EVOCATIONS);
+    return min(2 + skill / 7, 4);
+}
+
+int stardust_orb_max(bool max)
+{
+    const int skill = max ? 27 : you.skill(SK_EVOCATIONS);
+    return 3 + skill / 2;
+}
+
+int stardust_orb_power(int mp_spent, bool max_evo)
+{
+    const int skill = max_evo ? 81 : you.skill(SK_EVOCATIONS, 3);
+    int pow = (skill + 10) * (100 + (mp_spent * 25)) / 100;
+    return pow;
+}
+
+void stardust_orb_trigger(int mp_spent)
+{
+    if (!you.duration[DUR_STARDUST_COOLDOWN]
+        && you.wearing_ego(OBJ_ARMOUR, SPARM_STARDUST)
+        && !you.has_mutation(MUT_HP_CASTING))
+    {
+        schedule_stardust_fineff(&you, stardust_orb_power(mp_spent),
+                                 stardust_orb_max(), SHOOTING_STAR_ORB);
+    }
 }

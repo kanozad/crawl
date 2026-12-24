@@ -10,13 +10,14 @@
 ###############################################################################
 
 : crawl_require("dlua/ghost.lua")
+: crawl_require("dlua/vault.lua")
 
 {{
 
 function shoals_finale_setup(e, qualifier, decoy_count)
   qualifier = "_" .. qualifier
   if not decoy_count then
-    decoy_count = crawl.random_range(6, 7)
+    decoy_count = crawl.random_range(6, 8)
   end
   e.hook('post_place', function ()
     -- one rune hut, one ilsuiw hut, maybe a mimic hut, and a bunch of decoys.
@@ -42,7 +43,7 @@ function shoals_vault_is_mimic(e)
     return false
   end
 
-  local tag, tag2 = unpack(params)
+  local tag, tag2 = table.unpack(params)
   return tag2 ~= nil and string.find(tag2, "mimic")
 end
 
@@ -71,7 +72,8 @@ end
 
 function shoals_ice_setup(e)
   e.subst("- = xxxW.")
-  e.rtile("x = wall_zot_cyan")
+  e.rtile("x = wall_ice_block")
+  e.set_feature_name("rock_wall", "ice covered rock wall")
   e.colour(".x@01eO| = white")
   e.ftile(".x@+01eO| = floor_ice")
 end
@@ -180,19 +182,19 @@ ENDMAP
 
 NAME:   elwin_shoals_entry_stream
 TAGS:   shoals_entry transparent
-KMONS:  1 = merfolk
-KMONS:  2 = merfolk siren
+KMONS:  1 = merfolk ; mundane spear
+KMONS:  2 = merfolk siren ; spear
 KFEAT:  12 = W
 KFEAT:  O = enter_shoals
-NSUBST: Y = 2:1 / *:W, Z = 2:1 / *:W, 1 = 1:122 / 1:1112 / *:1
+NSUBST: Y = 2:1 / *:W, Z = 2:1 / *:W, 1 = 1:122 / 1:1W / *:1
 MAP
-    xxxxx
-  xxx...xxx
-xxx..xOx..xxx
-x...YYWZZ...x
-x.YYYxxxZZZ.x
-+W.xxx xxx.W+
-+xxx     xxx+
+    xxxxxxx
+  xxx.....xxx
+xxx...xOx...xxx
+x....WWWWW....x
+x.YYYxxxxxZZZ.x
++W.xxx   xxx.W+
++xxx       xxx+
 ENDMAP
 
 NAME:   elwin_shoals_entry_rooms
@@ -223,18 +225,20 @@ TAGS:   shoals_entry patrolling transparent
 WEIGHT: 5
 KMONS:  M = merfolk
 KMONS:  O = water nymph
+KITEM:  $ = $ q:1 no_pickup
 KFEAT:  O = enter_shoals
+KFEAT:  $ = W
 NSUBST: M = 1:M`` / *:`
 SUBST:  x = xx`, ` = W.
 MAP
  .........
 ...xx`xx...
 ..xxx`xxx..
-.xxxWWWxxx.
+.xxxWW$xxx.
 .xxWMMMWxx.
 .``WMOMW``.
 .xxWMMMWxx.
-.xxxWWWxxx.
+.xxx$WWxxx.
 ..xxx`xxx..
 ...xx`xx...
  .........
@@ -281,18 +285,40 @@ ENDMAP
 #
 # <<2>> Decorative vaults.
 #
+# Since there's a high volume of vaults listed here all tagged "extra", further
+# vaults should deploy the following luniq and buniq tags as is appropriate
+# to restrain how many can appear on each floor:
+# * luniq_shoalsdec_stairs
+# * luniq_shoalsdec_wallless
+# * luniq_shoalsdec_doors
+# * luniq_shoalsdec_statues
+# * buniq_shoalsdec_huge
+#
 ###############################################################################
 
 default-depth: Shoals
 
+# Directly place a decorative vault 25% of the time on the latter half.
+NAME:    shoals_decor
+TAGS:    no_dump extra allow_dup nolayout_encompass luniq
+DEPTH:   Shoals:3-4
+CHANCE:  25%
+{{
+  local c = 1
+  hook("post_place", function()
+    dgn.place_maps{tag="shoalsdec", count=c}
+  end)
+}}
+
 NAME:   overgrown_tower
-TAGS:   transparent extra
-WEIGHT: 2
+TAGS:   transparent extra shoalsdec luniq_shoalsdec_doors
+WEIGHT: 5
 MONS:   plant, fungus
-SUBST:  x = x:60 . '
-SUBST:  ' = ' 1:5
-SUBST:  . = . 2:1
-SUBST:  ' = .
+SUBST:  x = x:60 `
+SUBST:  . = . 2:1, ' = ' 1:5
+FTILE:  `+ = floor_pebble_lightcyan
+FTILE:  .2 = floor_sprouting_ruin
+TILE:   x = wall_lair
 MAP
  '''''''''
 '''xx+xx'''
@@ -308,7 +334,7 @@ MAP
 ENDMAP
 
 NAME:   shoals_oasis
-TAGS:   transparent extra
+TAGS:   transparent extra shoalsdec
 WEIGHT: 1
 MONS:   plant
 SUBST:  . = 1:1 .
@@ -326,9 +352,8 @@ MAP
 ENDMAP
 
 NAME:   nicolae_shoals_former_cling_halls
-TAGS:   no_pool_fixup extra no_descent
-DEPTH:  Shoals:2-, !Spider:$
-ORIENT: float
+TAGS:   no_pool_fixup extra shoalsdec no_descent
+DEPTH:  Shoals:2-, !Shoals:$
 NSUBST: D = 2=w / x, E = 2=w / x, F = 2=w / x
 SUBST:  ' = ..wx, . = W...., H = x_, J = xw
 KMASK:  Ww = no_monster_gen
@@ -352,7 +377,7 @@ HxxxxxxxxxxxxxH
 ENDMAP
 
 NAME:    nicolae_shoals_former_cling_ruins
-TAGS:    no_pool_fixup extra no_descent
+TAGS:    no_pool_fixup extra shoalsdec no_descent
 DEPTH:   Shoals:2-
 NSUBST:  D = 1:wx / *:x, E = wx / x, F = wx / x, H = wx / x
 NSUBST:  J = 2:w / *:x, K = 2=w / x, L = 2=w / x, M = 2=w / x, N = ' / 'x / x
@@ -377,7 +402,7 @@ xxxO'''''''Oxxx
 ENDMAP
 
 NAME: nicolae_shoals_seven_spires
-TAGS: transparent water_ok extra
+TAGS: transparent extra water_ok shoalsdec
 MAP
      .....
    ....c....
@@ -397,7 +422,7 @@ MAP
 ENDMAP
 
 NAME: nicolae_shoals_square_sea_wall
-TAGS: water_ok transparent extra
+TAGS: transparent extra water_ok shoalsdec
 MAP
 ..............
 .cc..cccc..cc.
@@ -416,7 +441,7 @@ MAP
 ENDMAP
 
 NAME: nicolae_shoals_circle_sea_wall
-TAGS: water_ok transparent extra
+TAGS: transparent extra water_ok shoalsdec
 MAP
       .....
     ..cc.cc..
@@ -438,10 +463,10 @@ MAP
 ENDMAP
 
 NAME:  nicolae_shoals_cliffside_cave
-TAGS:  water_ok no_pool_fixup transparent extra
-KPROP: ~' = no_tide
-SUBST: X = x., W = w.
+TAGS:  transparent extra water_ok no_pool_fixup shoalsdec
 KFEAT: ~ = w
+SUBST: X = x., W = w.
+KPROP: ~' = no_tide
 MAP
     xxxx
   xxxxxxxx
@@ -461,7 +486,7 @@ wwW......~ww
 ENDMAP
 
 NAME:    nicolae_shoals_stone_sculpture_thing
-TAGS:    water_ok transparent extra
+TAGS:    transparent extra water_ok shoalsdec
 SHUFFLE: abde
 SUBST:   ab = @, de = ., C : .c, y : .wc, z : .wc
 MAP
@@ -480,7 +505,7 @@ Cczc....czcC
 ENDMAP
 
 NAME:    nicolae_shoals_arrival_archipelago
-TAGS:    transparent
+TAGS:    transparent extra shoalsdec luniq_shoalsdec_stairs
 SHUFFLE: {[(<, abc, def
 SUBST:   a:@, de:., bcf:W
 MAP
@@ -498,57 +523,8 @@ wwwwwee....a
     wwwwwa
 ENDMAP
 
-NAME:    nicolae_shoals_c_island
-TAGS:    water_ok no_pool_fixup
-DEPTH:   Shoals, !Shoals:$
-KPROP:   .wW}xtD = no_tide
-KFEAT:   D = any shop
-SHUFFLE: }])
-SUBST:   y = Ww, z = w
-MAP
-       xxxxxx
-    xtttttttxx
-  xtt.........xz
- xx....WWWWW...xz
- x...xwwwWwww...z
- x..xwwwwWwwwww.z
-yx..xwwwWWWwwwwwz
-x..xxwwwW}Wwwwwwz
-xDx..wwwWWWwwww.z
-x..t.twwwwwwwww.z
-yttt.ttwwwwwww..z
- tt....xxwwww...z
-  ttt..........yz
-   yyy........yz
-     yyy....yyz
-       yyyyyy
-ENDMAP
-
-NAME:  nicolae_shoals_dead_sea_scrolls
-SUBST: Z = PWs., p = P.., s = sW
-KITEM: d = any scroll w:30 / nothing w:20 / any randbook w:1
-KMONS: Ps = plant
-KPROP: .WwpPsd = no_tide
-KFEAT: y = w
-KFEAT: s = W
-MAP
- xxxxx
-xxxxdxxxx
-xxddxPxxxxx
-xxddxpPxxxx
-xxxxxppppxx
-xxxpp...ppxx
-xxpp..ZZZZZxy
-xxpp.ZZwwwwwyy
-xxxp.ZZwwwwwyy
-xxxx..Zwwwwyyy
- xxx..Zwwwwyyy
-  xx..Zwwwyyy
-    @@Zwwwyy
-ENDMAP
-
 NAME:    nicolae_shoals_island_circles
-TAGS:    transparent
+TAGS:    transparent extra shoalsdec buniq_shoalsdec_huge
 ORIENT:  float
 SHUFFLE: abc/xyz
 SUBST:   Z = Ww, ab = ., c = sG, xy = xx., z = x
@@ -592,7 +568,7 @@ wwwZ...WWZZwwwwwwwww
 ENDMAP
 
 NAME:  nicolae_shoals_loop_pool
-TAGS:  transparent
+TAGS:  transparent extra shoalsdec
 KPROP: w- = no_tide
 SUBST: Y = yZ, y = x___, Z = w.___, - = .
 CLEAR: _
@@ -613,7 +589,7 @@ yxx-----wwwww-xy
 ENDMAP
 
 NAME:    nicolae_shoals_land_atoll
-TAGS:    extra no_pool_fixup no_tide transparent water_ok
+TAGS:    extra no_pool_fixup no_tide shoalsdec transparent water_ok
 SUBST:   a = DE, p = EF, q = FH, r = HJ, s = KJ, y = KL, z = LM, - = MD
 SUBST:   R = NO, S = OP, Z = PQ, ! = QN, _ = NOPQ
 SHUFFLE: DEFHJKLM
@@ -638,7 +614,7 @@ DD..NN!QZPP..JJ
 ENDMAP
 
 NAME:  nicolae_shoals_lost_giant_amphitheater
-TAGS:  extra no_exits water_ok luniq_nicolostgiant
+TAGS:  extra no_exits water_ok shoalsdec luniq_nicolostgiant
 SUBST: c = c:50 _
 CLEAR: _
 MAP
@@ -665,7 +641,7 @@ cc     cccccc     cc
 ENDMAP
 
 NAME:  nicolae_shoals_lost_giant_baths
-TAGS:  extra no_exits no_pool_fixup luniq_nicolostgiant
+TAGS:  extra no_exits no_pool_fixup shoalsdec luniq_nicolostgiant
 SUBST: c = c:50 _, w = w:50 _
 CLEAR: _
 MAP
@@ -688,8 +664,7 @@ cccc  cccc  cccc
 ENDMAP
 
 NAME:  nicolae_shoals_lost_giant_hut
-DEPTH: Shoals
-TAGS:  extra no_exits water_ok luniq_nicolostgiant
+TAGS:  extra no_exits water_ok shoalsdec luniq_nicolostgiant
 SUBST: c = c:50 _
 CLEAR: _
 MAP
@@ -710,8 +685,7 @@ ccc        ccc
 ENDMAP
 
 NAME:  nicolae_shoals_lost_giant_pillars
-DEPTH: Shoals
-TAGS:  extra no_exits water_ok luniq_nicolostgiant
+TAGS:  extra no_exits water_ok shoalsdec luniq_nicolostgiant
 SUBST: c = c:50 _
 CLEAR: _
 MAP
@@ -732,7 +706,7 @@ cccccccccccccccc  cccccccccccccccc
 ENDMAP
 
 NAME:  nicolae_shoals_lost_giant_temple
-TAGS:  extra no_exits water_ok luniq_nicolostgiant
+TAGS:  extra no_exits water_ok shoalsdec luniq_nicolostgiant
 SUBST: c = c:50 _
 CLEAR: _
 MAP
@@ -763,10 +737,10 @@ cccccc  cc    cc  cccccc
 ENDMAP
 
 NAME:  nicolae_shoals_nautilus_by_nature
-TAGS:  extra transparent water_ok
+TAGS:  transparent extra water_ok shoalsdec luniq_shoalsdec_stairs
 : if you.depth() == 1 then
 SUBST: S = )}]
-: elseif you.depth_fraction() < 1 then
+: elseif you.depth() ~= dgn.br_depth(you.branch()) then
 SUBST: S = (){}[]
 : else
 SUBST: S = ({[
@@ -790,7 +764,7 @@ cc..cc.....cc..cc
 ENDMAP
 
 NAME:   nicolae_shoals_aurelia_aurita
-TAGS:   transparent no_tide
+TAGS:   transparent extra shoalsdec no_tide
 DEPTH:  Shoals
 ORIENT: float
 KFEAT:  @ = W
@@ -819,7 +793,7 @@ WW   wwwwcccwwww  WW
 ENDMAP
 
 NAME:    nicolae_shoals_gull_way
-TAGS:    transparent water_ok
+TAGS:    transparent water_ok shoalsdec luniq_shoalsdec_doors
 DEPTH:   Shoals
 SHUFFLE: DEFHJKLMN
 SUBST:   H : H`, J : J`, K : K`
@@ -827,6 +801,8 @@ NSUBST:  D = + / c, E = + / c, F = + / c, H = + / c, J = + / c, K = + / c, \
          P = 2=+ / 2=n / +c / nc / c, Q = + / n / +c / nc / c
 SUBST:   _ = _w, LMN = `
 KPROP:   +` = no_tide
+FTILE:   +n = floor_pebble_green
+FTILE:   ` = floor_sprouting_ruin
 CLEAR:   _
 MAP
 cccPccccPcccPccc+cc
@@ -850,6 +826,838 @@ c`````L```M```N```c
 cccPccccPcccPccc+cc
 ENDMAP
 
+NAME:    regret_index_shoalsdec_tripartite
+TAGS:    transparent extra water_ok shoalsdec
+DEPTH:   Shoals
+SHUFFLE: ABC, DEF
+SUBST:   AD = @, B : c``, E : c``, CF = c
+CLEAR:   `
+MAP
+cccABCccc cccFEDccc
+c       ccc       c
+c      cc cc      c
+A    wcc   ccw    D
+B   wcc     ccw   E
+C  wcc       ccw  F
+c  cc         cc  c
+c cc           cc c
+ccc             ccc
+ c
+ccc
+c cc
+c  cc
+F  wcc
+E   wcc
+D    wcc
+c      cc
+c       c
+cccDEFccc
+ENDMAP
+
+NAME:  nicolae_shoals_beached_house
+TAGS:  transparent extra water_ok shoalsdec luniq_shoalsdec_doors
+KMONS: . = nothing w:40 / plant
+KFEAT: . = . w:40 / W
+SUBST: x = xxxx., m = mmmm., + = ++++., _ = wwww_
+CLEAR: _
+FTILE: .mx+ = floor_sprouting_ruin / none w:5
+MAP
+      '''
+     '''''
+     xm+mx
+ _xxxx...xxxx_
+_wx..x...x..xw_
+_wm..+...+..mw_
+_wx..x...x..xw_
+ _xxxx...xxxx_
+  _wwxmmmxww_
+   _wwwwwww_
+    _wwwww_
+     _____
+ENDMAP
+
+NAME:  nicolae_shoals_eyelet_islets_line
+TAGS:  extra water_ok no_exits shoalsdec luniq_nicoeyelets
+MAP
+ ccc     ccc     ccc     ccc
+ccwcc   ccwcc   ccwcc   ccwcc
+ www     www     www     www
+ccwcc   ccwcc   ccwcc   ccwcc
+ ccc     ccc     ccc     ccc
+ENDMAP
+
+NAME:  nicolae_shoals_eyelet_islets_square
+TAGS:  extra water_ok no_exits shoalsdec luniq_nicoeyelets
+CLEAR: _
+MAP
+ ccc     ccc
+ccwcc   ccwcc
+cwww     wwwc
+ccwcc   ccwcc
+ c c     c c
+_
+_
+_
+ c c     c c
+ccwcc   ccwcc
+cwww     wwwc
+ccwcc   ccwcc
+ ccc     ccc
+ENDMAP
+
+NAME:   nicolae_shoals_fishbones
+TAGS:   transparent extra water_ok shoalsdec
+WEIGHT: 5
+MAP
+ ........  ....
+..cc.c.c....cc.
+.c.c.c.c.c.c...
+.ccccccccccccc.
+...c.c.c.c.c...
+..cc.c.c....cc.
+ ........  ....
+ENDMAP
+
+NAME:   nicolae_shoals_forestry_at_sea
+TAGS:   transparent extra water_ok shoalsdec
+KITEM:  d = human skeleton
+SUBST:  ` = W., ~ = Ww, _ = w_, s = t.
+NSUBST: d = d / %*
+CLEAR:  _
+MAP
+   _______
+  __wwwww_____
+ __ww```wwwww___
+ _ww`...````www___
+__w`.sss....``www__
+_ww`.tttttts..``ww_
+_w`.st....tss...`w
+_w`.st.tt.ts....`w
+_ww`.t.dt...WW...W@
+__w`.ttdt.WWWW...W@
+ _w`.stdt.WWWWW..W@
+ _ww`.ttts.WWWW.`W
+ __w`.ssts.WWWW`ww
+  _ww`.stts.WWwwww
+  __w`.ssss.Wwww__
+   _ww`....`www__
+   __ww````www__
+    __wwwwww___
+     ________
+ENDMAP
+
+# https://en.wikipedia.org/wiki/Tetrapod_(structure)
+NAME:  nicolae_shoals_hast_thou_considered_the_tetrapod
+TAGS:  transparent extra water_ok shoalsdec luniq_shoalsdec_stairs
+KPROP: DEFHJKLMNOPQ'ST = no_tide
+: if you.depth() == 1 then
+SUBST: S = ]})
+: elseif you.depth() == dgn.br_depth(you.branch()) then
+SUBST: S = [{(
+: else
+SUBST: S = ]})[{(
+: end
+: local glyphs = "DEFHJKLMNOPQ"
+: for i = 1, string.len(glyphs), 1 do
+:    subvault(string.sub(glyphs, i, i) .. " : nico_tetrapod")
+: end
+SUBST: . = ....W
+MAP
+    ...........
+ ....EEE...HHH....
+ .DDDEEEFFFHHHJJJ.
+ .DDDEEEFFFHHHJJJ.
+..DDD'''FFF'''JJJ..
+.QQQ'''''''''''KKK.
+.QQQ''T''S''T''KKK.
+.QQQ'''''''''''KKK.
+..PPP'''NNN'''LLL..
+ .PPPOOONNNMMMLLL.
+ .PPPOOONNNMMMLLL.
+ ....OOO...MMM....
+    ...........
+ENDMAP
+
+# "But nicolae, if it's a tetrapod, where's the fourth leg?"
+# Good question! It's sticking straight up towards the viewer.
+NAME:    nicolae_shoals_subtetrapod
+TAGS:    unrand transparent allow_dup no_dump no_tide nico_tetrapod
+DEPTH:   Shoals
+SHUFFLE: Pp
+SUBST:   P = c, p = ., . = ....W
+MAP
+P.p
+pcP
+.Pp
+ENDMAP
+
+NAME:   nicolae_shoals_hexagonal_tidal_flats
+TAGS:   transparent extra water_ok shoalsdec no_tide
+NSUBST: p = w / W, q = w / W, r = w / W, s = w / W, u = w / W
+NSUBST: y = w / W, z = w / W
+MAP
+    www
+  WpWxWqW
+ wpxpwqxqw
+ xWpWxWqWx
+WrWxWsWxWuW
+rxrwsxswuxu
+WrWxWsWxWuW
+ xWyWxWzWx
+ wyxywzxzw
+  WyWxWzW
+    www
+ENDMAP
+
+NAME:  nicolae_shoals_infinity_pool
+TAGS:  transparent extra water_ok no_tide shoalsdec luniq_shoalsdec_wallless
+SUBST: ` = W., ~ = Ww, _ = w_
+CLEAR: _
+MAP
+        ____
+       wwww___
+      ~~~~www__
+      ....~~ww_
+    @.......~w__
+    ...WWW..~ww_
+  ~...W~~~W..~w__
+ w~..W~www~W.~ww_
+_w~..W~wwww~.~ww___
+_w~..W~wwww~.~wwww___
+_ww~..W~wwwwWwwwwwww___
+__w~...W~~w...w~~~~www__
+ _ww~~....W...W....~~ww_
+ __www~~~~w...w~~W...~w__
+  ___wwwwwwwWwwww~W..~ww_
+    ___wwww~.~wwww~W..~w_
+      ___ww~.~wwww~W..~w_
+        _ww~.W~www~W..~w
+        __w~..W~~~W...~
+         _ww~..WWW...
+         __w~.......@
+          _ww~~....
+          __www~~~~
+           ___wwww
+             ____
+ENDMAP
+
+NAME:  nicolae_shoals_live_berth
+TAGS:  transparent water_ok no_tide shoalsdec luniq_shoalsdec_doors
+SUBST: _ = _w
+CLEAR: _
+MAP
+          _______
+xxxxxxxxxxxwwwwwww
+x..........wwwwwww_
+x.wxwxwxwxwwwwwwww_
++.wwwwwwwwwwwwwwww_
+x.wxwxwxwxwwwwwwww_
+x..........wwwwwww_
+xxxxxxxxxxxwwwwwww
+          _______
+ENDMAP
+
+NAME:  nicolae_shoals_lost_giant_house
+TAGS:  extra no_exits water_ok shoalsdec luniq_nicolostgiant
+SUBST: c = c:50 _
+CLEAR: _
+MAP
+cccccccccccc  cccccccccccc
+cccccccccccc  cccccccccccc
+cc      cc      cc      cc
+cc      cc      cc      cc
+    cc      cc      cc
+    cc      cc      cc
+cc      cc      cc      cc
+cc      cc      cc      cc
+cccccccccccc  cccccccccccc
+cccccccccccc  cccccccccccc
+ENDMAP
+
+NAME:  nicolae_shoals_lost_giant_waterscales
+TAGS:  extra no_exits water_ok shoalsdec luniq_nicolostgiant
+SUBST: c = c:50 _, w = w:50 _
+CLEAR: _
+MAP
+ccwwcc  cc  cc  cc  cc
+ccwwcc  cc  cc  cc  cc
+cc  ccwwcc  cc  cc  cc
+cc  ccwwcc  cc  cc  cc
+cc  cc  ccwwcc  cc  cc
+cc  cc  ccwwcc  cc  cc
+cc  cc  cc  ccwwcc  cc
+cc  cc  cc  ccwwcc  cc
+cc  cc  cc  cc  ccwwcc
+cc  cc  cc  cc  ccwwcc
+ENDMAP
+
+NAME:  nicolae_shoals_lost_giant_waterwheel
+TAGS:  extra no_exits water_ok shoalsdec luniq_nicolostgiant
+SUBST: c = c:50 _
+CLEAR: _
+MAP
+   ccc cccccc ccc
+  cccc cccccc cccc
+ ccc     cc     ccc
+ccccc    cc    ccccc
+cc ccc   cc   ccc cc
+cc  ccc  cc  ccc  cc
+     ccc cc ccc
+cc    cc cc cc    cc
+cc                cc
+cccccccc cc cccccccc
+cccccccc cc cccccccc
+cc                cc
+cc    cc cc cc    cc
+     ccc cc ccc
+cc  ccc  cc  ccc  cc
+cc ccc   cc   ccc cc
+ccccc    cc    ccccc
+ ccc     cc     ccc
+  cccc cccccc cccc
+   ccc cccccc ccc
+ENDMAP
+
+NAME:  nicolae_shoals_kinda_femur_shaped_island
+TAGS:  transparent extra water_ok no_tide shoalsdec
+SUBST: - = xw, ` = x., ' = .w, _ = w_
+CLEAR: _
+MAP
+    _...
+  _w....._
+ _ww..w..w_
+ ww..--..ww_
+_...`xx`..ww_
+...-xxx-'..ww_
+..w-xx-ww'....
+....`-www-`....
+ ....'ww-xx-w..
+ _ww..'-xxx-...
+  _ww..`xx`..._
+   _ww..--..ww
+    _w..w..ww_
+     _.....w_
+       ..._
+ENDMAP
+
+NAME:  nicolae_shoals_matching_berths
+TAGS:  transparent extra water_ok no_tide shoalsdec luniq_shoalsdec_doors
+SUBST: _ = _w
+CLEAR: _
+MAP
+          ________
+         _wwwwwwww_
+xxxxxxxxxxxwwwwwwxxxxxxxxxxx
+x..........wwwwww..........x
+x.wxwxwxwxwwwwwwwwxwxwxwxw.x
++.wwwwwwwwwwwwwwwwwwwwwwww.+
+x.wxwxwxwxwwwwwwwwxwxwxwxw.x
+x..........wwwwww..........x
+xxxxxxxxxxxwwwwwwxxxxxxxxxxx
+         _wwwwwwww_
+          ________
+ENDMAP
+
+NAME:  nicolae_shoals_phragmites
+TAGS:  transparent extra no_tide shoalsdec
+KMONS: p = plant
+KMONS: P = plant w:40 / nothing
+KITEM: d = human skeleton
+KFEAT: p = W / . w:30
+KFEAT: P = W w:30 / .
+SUBST: _ = w_, - = tp, s = ttt., ` = Ww
+CLEAR: _
+KPROP: d = bloody
+MAP
+    _wwwwww_
+    wwwPPwww_
+ t.tttPPPPwww_
+tt.stt-pPP`www_
+ts..st.pPP`wwww_
+ttt.ttdpPP`wwwww
+t......pPP`wwwww
+..stst.pPP`wwww_
+tttttt-pPP`www_
+ tttttPPPPwww_
+   wwwwPPwww_
+   _wwwwwww_
+ENDMAP
+
+NAME:  nicolae_shoals_pier_reviewed
+TAGS:  transparent extra water_ok no_tide shoalsdec luniq_shoalsdec_doors
+SUBST: _ = w_
+CLEAR: _
+MAP
+     _________
+    wwwwwwwwwww
+xxxxwwwwwwwwwww_
+x...wxwxwxwxwww_
++............ww_
+x...wxwxwxwxwww_
+xxxxwwwwwwwwwww_
+    wwwwwwwwwww
+     _________
+ENDMAP
+
+NAME:  nicolae_shoals_pier_to_pier
+TAGS:  transparent extra water_ok no_tide shoalsdec luniq_shoalsdec_doors
+SUBST: _ = w_
+CLEAR: _
+MAP
+     ___________
+    wwwwwwwwwwwww
+xxxxwwwwwwwwwwwwwxxxx
+x...wxwxwxwxwxwxw...x
++...................+
+x...wxwxwxwxwxwxw...x
+xxxxwwwwwwwwwwwwwxxxx
+    wwwwwwwwwwwww
+     ___________
+ENDMAP
+
+NAME:  nicolae_shoals_pier_27_imports
+TAGS:  transparent extra water_ok no_tide shoalsdec luniq_shoalsdec_doors
+KFEAT: S = any shop
+SUBST: _ = w_
+CLEAR: _
+MAP
+           ________
+     ______wwwwwwww_
+    wwwwwwwwwwwwwww_
+xxxxwwwwwwwwwxwxwww_
+x...wxwxwxwxw...www_
++.............S.xww_
+x...wxwxwxwxw...www_
+xxxxwwwwwwwwwxwxwww_
+    wwwwwwwwwwwwwww_
+     ______wwwwwwww_
+           ________
+ENDMAP
+
+NAME:  nicolae_shoals_plorbo_island
+TAGS:  transparent extra water_ok shoalsdec
+KMONS: 1 = plant
+SUBST: ' = xw, 1 = 1., _ = w_
+CLEAR: _
+MAP
+    _wwwx@xx
+   _wwxxx.'xxw_
+   wwxx...xxxww
+   xxx..xxx'xww_
+  _x'w.xx....xww
+ _wx'w....ww.xxw_
+ wwxxxxxxxxx.wxx_
+ ww11xx....x.w'x
+_www11x.xx...'xx
+_www11...xxwwxxw
+_www111...xx'xww
+ wwww1111..xxxww
+ _wwww11111xxww_
+  _wwwww1111www
+   _wwwwwwwwwww
+    _wwwwwwwww_
+       _____
+ENDMAP
+
+NAME:  nicolae_shoals_rippling_ripples
+TAGS:  transparent extra water_ok no_tide shoalsdec
+TAGS:  luniq_shoalsdec_wallless buniq_shoalsdec_huge
+MAP
+        WWWWWWW
+      WWwwwwwwwWW
+     WwwwWWWWWwwwW
+    WwwWWwwwwwWWwwW
+   WwWWwwWWWWWwwWWwW
+  WwWwwwWwwwwwWwwwWwW
+ WwwWwwWwwWWWwwWwwWwwW
+ WwWwwWwWWwwwWWwWwwWwW
+WwwWwWwWwwWWWwwWwWwWwwW
+WwWwWwwWwWwwwWwWwwWwWwW
+WwWwWwWwWwWWWwWwWwWwWwW
+WwWwWwWwWwWwWwWwWwWwWwW
+WwWwWwWwWwWWWwWwWwWwWwW
+WwWwWwwWwWwwwWwWwwWwWwW
+WwwWwWwWwwWWWwwWwWwWwwW
+ WwWwwWwWWwwwWWwWwwWwW
+ WwwWwwWwwWWWwwWwwWwwW
+  WwWwwwWwwwwwWwwwWwW
+   WwWWwwWWWWWwwWWwW
+    WwwWWwwwwwWWwwW
+     WwwwWWWWWwwwW
+      WWwwwwwwwWW
+        WWWWWWW
+ENDMAP
+
+NAME:   nicolae_shoals_seawalls
+TAGS:   transparent extra water_ok no_tide shoalsdec
+NSUBST: D = @ / _, E = @ / _
+SUBST:  ~ = ww_
+CLEAR:  _
+MAP
+         ~wwww~
+         cccccc
+     ~w~ D....E ww~
+     cccccc..cccccc
+www~ D............E ~www
+wcccccc..cccccc..ccccccw
+www~ D............E ~www
+     cccccc..cccccc
+     ~w~ D....E www
+         cccccc
+         ~wwww~
+ENDMAP
+
+# Sometimes along the shore you can see tiny holes dug in the sand by crabs
+# and other burrowing creatures. These holes were no doubt made by something
+# much, much larger. They're gone, though. Probably. You'll be fine.
+NAME:   nicolae_shoals_sholes
+TAGS:   transparent extra water_ok shoalsdec
+TAGS:   luniq_shoalsdec_wallless buniq_shoalsdec_huge
+DEPTH:  Shoals, !Shoals:$
+KMONS:  1 = plant
+KFEAT:  ^ = shaft
+SUBST:  ` = W., - = Ww, _ = w_
+NSUBST: ' = 4=^ / 3=^. / 6=1 / 6=1. / .
+CLEAR:  _
+MAP
+                __
+               _www
+              _ww---
+              ww--`.@
+             _w--....`
+            _ww-`.''..
+           _ww--..''..-
+         _www--`.'''.`-w
+        _ww---`..''..--w_
+        ww--`...'''.`-ww_
+       _w--...'''...--w_
+      _ww-`.'''...`--ww
+     _ww--..''..`---ww_
+   _www--`.'''.`--www_
+  _ww---`..''..--ww_
+  ww--`...'''.`-ww_
+ _w--...'''...--w_
+_ww-`.'''...`--ww
+_w--..''..`---ww_
+ w-`.'''.`--www_
+  -..''..--ww_
+   ..''.`-ww_
+   `....--w_
+    @.`--ww
+     ---ww_
+      www_
+       __
+ENDMAP
+
+NAME:    nicolae_shoals_shuffling_rosette
+TAGS:    transparent extra no_tide shoalsdec luniq_shoalsdec_wallless
+SHUFFLE: Ww.
+MAP
+    ww
+   wwww
+   wwwwWW
+  WWwwWWWww
+  WWW.WWwwww
+ wwWW...wwww
+wwww...WWww
+wwwwWW.WWW
+ wwWWWwwWW
+   WWwwww
+     wwww
+      ww
+ENDMAP
+
+NAME:    nicolae_shoals_shuffling_square
+TAGS:    transparent extra no_tide shoalsdec luniq_shoalsdec_wallless
+SHUFFLE: Ww.
+MAP
+    ..
+ WWW..www
+ WWwwWWww
+ Www..WWw
+..w....W..
+..W....w..
+ wWW..wwW
+ wwWWwwWW
+ www..WWW
+    ..
+ENDMAP
+
+NAME:  nicolae_shoals_soggy_cave
+TAGS:  transparent water_ok shoalsdec
+SUBST: ` = w., - = x., _ = x_, . = W..
+CLEAR: _
+MAP
+     _xxxx_
+   _xxx--xxx_
+  _xxx-..-xxx_
+ _xxx-....-xxx_
+ xxx-..``..-xxx
+_xx-..`ww`..-xx_
+---..`wwww`..---
+@...`wwwwww`...@
+@...`wwwwww`...@
+---..`wwww`..---
+_xx-..`ww`..-xx_
+ xxx-..``..-xxx
+ _xxx-....-xxx_
+  _xxx-..-xxx_
+   _xxx--xxx_
+     _xxxx_
+ENDMAP
+
+NAME:    nicolae_shoals_stairanded
+TAGS:    transparent extra water_ok no_tide shoalsdec
+TAGS:    no_descent luniq_shoalsdec_stairs
+DEPTH:   Shoals:2-, !Shoals:$
+KMONS:   1 = plant
+SHUFFLE: [] / () / {}
+SUBST:   ` = x., ~ = Ww., . = .....1, - = .
+MAP
+      wwwwwwwwwwww
+    wwwwwwwwwwwwwwww
+  wwwwww~......~wwwwww
+ wwwww~...`xx`...~wwwww
+wwww~...`xxxxxx`...~wwww
+www..`xxxxxxxxxxxx`..www
+ww~..xx`.`xxxx`.`xx..~ww
+ww...x`---`xx`---`x...ww
+ww.....-[-.xx.-]-.....ww
+ww...x`---`xx`---`x...ww
+ww~..xx`.`xxxx`.`xx..~ww
+www..`xxxxxxxxxxxx`..www
+wwww~...`xxxxxx`...~wwww
+ wwwww~...`xx`...~wwwww
+  wwwwww~......~wwwwww
+    wwwwwwwwwwwwwwww
+      wwwwwwwwwwww
+ENDMAP
+
+NAME:  nicolae_shoals_statuary_house_1
+TAGS:  extra no_exits water_ok no_tide shoalsdec luniq_shoalsdec_statues
+MAP
+cccc    cccc
+cccc    cccc
+ccG      Gcc
+cc        cc
+    GccG
+    cccc
+    cccc
+    GccG
+cc        cc
+ccG      Gcc
+cccc    cccc
+cccc    cccc
+ENDMAP
+
+NAME:  nicolae_shoals_statuary_house_2
+TAGS:  extra no_exits water_ok no_tide shoalsdec luniq_shoalsdec_statues
+MAP
+   cccccc
+   cccccc
+    GccG
+cc   cc   cc
+ccG      Gcc
+cccc    cccc
+cccc    cccc
+ccG      Gcc
+cc   cc   cc
+    GccG
+   cccccc
+   cccccc
+ENDMAP
+
+NAME:  nicolae_shoals_statuary_house_3
+TAGS:  extra no_exits water_ok no_tide shoalsdec luniq_shoalsdec_statues
+CLEAR: _
+MAP
+     ccc
+     cGc
+  Gc     cG
+  cc     cc
+_
+cc   www   cc
+cG   wGw   Gc
+cc   www   cc
+_
+  cc     cc
+  Gc     cG
+     cGc
+     ccc
+ENDMAP
+
+NAME:    nicolae_shoals_tidal_flooding_hallways
+TAGS:    transparent extra water_ok shoalsdec
+SHUFFLE: Pp
+SUBST:   P = c, p = .
+MAP
+ w             w
+www...........www
+ wcPc.cpcpc.cPcw
+ .P...........P.
+ .c.cpcPcPcpc.c.
+ ...p.......p...
+ .c.c.cwcwc.c.c.
+ .p.P.wwwww.P.p.
+ .c.c.cwwwc.c.c.
+ .p.P.wwwww.P.p.
+ .c.c.cwcwc.c.c.
+ ...p.......p...
+ .c.cpcPcPcpc.c.
+ .P...........P.
+ wcPc.cpcpc.cPcw
+www...........www
+ w             w
+ENDMAP
+
+NAME:  nicolae_shoals_two_channels
+TAGS:  transparent extra water_ok no_tide shoalsdec buniq_shoalsdec_huge
+KFEAT: @ = W
+MAP
+      .....       wwwww       .....       wwwww
+    ....c....   wwwwcwwww   ....c....   wwwwcwwww
+   ..c.....c.. wwcwwwwwcww ..c.....c.. wwcwwwwwcww
+ WW....   ....Wwwww   wwwwW....   ....Wwwww   wwwwWW
+WWWW..     ..WWWww     wwWWW..     ..WWWww     wwWWWW
+@WcWW       WWcWW       WWcWW       WWcWW       WWcW@
+WWWWww     wwWWW..     ..WWWww     wwWWW..     ..WWWW
+ WWwwww   wwwwW....   ....Wwwww   wwwwW....   ....WW
+   wwcwwwwwcww ..c.....c.. wwcwwwwwcww ..c.....c..
+    wwwwcwwww   ....c....   wwwwcwwww   ....c....
+      wwwww       .....       wwwww       .....
+ENDMAP
+
+#######################################
+# Item-rewarding, but not monster placing vaults.
+
+NAME:    nicolae_shoals_c_island
+TAGS:    water_ok no_pool_fixup luniq_shoalsdec_stairs
+DEPTH:   Shoals, !Shoals:$
+KPROP:   .wW}xtD = no_tide
+KFEAT:   D = any shop
+SHUFFLE: }])
+SUBST:   y = Ww, z = w
+MAP
+       xxxxxx
+    xtttttttxx
+  xtt.........xz
+ xx....WWWWW...xz
+ x...xwwwWwww...z
+ x..xwwwwWwwwww.z
+yx..xwwwWWWwwwwwz
+x..xxwwwW}Wwwwwwz
+xDx..wwwWWWwwww.z
+x..t.twwwwwwwww.z
+yttt.ttwwwwwww..z
+ tt....xxwwww...z
+  ttt..........yz
+   yyy........yz
+     yyy....yyz
+       yyyyyy
+ENDMAP
+
+NAME:  nicolae_shoals_dead_sea_scrolls
+KMONS: Ps = plant
+KITEM: d = any scroll w:30 / any parchment slevel:1 / any parchment w:2
+KFEAT: y = w
+KFEAT: s = W
+SUBST: Z = PWs., p = P.., s = sW
+KPROP: .WwpPsd = no_tide
+MAP
+ xxxxx
+xxxxdxxxx
+xxddxPxxxxx
+xxddxpPxxxx
+xxxxxppppxx
+xxxpp...ppxx
+xxpp..ZZZZZxy
+xxpp.ZZwwwwwyy
+xxxp.ZZwwwwwyy
+xxxx..Zwwwwyyy
+ xxx..Zwwwwyyy
+  xx..Zwwwyyy
+    @@Zwwwyy
+ENDMAP
+
+NAME:   nicolae_shoals_shantytown
+TAGS:   transparent water_ok no_tide
+KFEAT:  S = any shop
+SUBST:  - = wcc, _ = w_
+NSUBST: S = 2=S / SGT / G / T / GGTT.
+CLEAR:  _
+MAP
+      --c_
+    _...cwwc
+w.c-cSc...Sc
+w.cS..-.cccc.
+w....S-....c@
+w.Sc.cc..c...
+w..c....Sc.ww
+ww.cc---wcww_
+ _..S...www_
+   ....www_
+    _c--_
+ENDMAP
+
+NAME:   nicolae_shoals_by_george
+TAGS:   transparent water_ok no_tide luniq_shoalsdec_doors buniq_shoalsdec_huge
+DEPTH:  Shoals:2-
+# Downweighted for size.
+WEIGHT: 5
+KMONS:  1 = plant
+KITEM:  d = any wand w:40 / any misc w:20 / any talisman
+KITEM:  e = any scroll / any parchment
+KITEM:  f = any potion
+KITEM:  g = any armour good_item
+KFEAT:  - = iron_grate
+KFEAT:  1 = . w:70 / W
+KFEAT:  ! = closed_clear_door w:90 / .
+NSUBST: d = 2:d / *:', a = 1:. / *:s, D = 2:% / 1:%* / 1:* / 1:*| / 1:|. / *:.
+SUBST:  z = sy, m = m:90 ', s = x:90 ', + = +:90 ', y = x:45 w, p = m:45 w
+SUBST:  q = w', ` = w., ~ = w_, " = ._, ' = ':100 W, . = .:70 W, F = 1w, 1 = 1.
+FTILE:  defgxm'+<-! = floor_sprouting_ruin / none w:5
+CLEAR:  _
+MAP
+        ".."   "..1111.@.1111.."
+     ".1111111..1'''''''''''''1."
+     xssmsssmssssssxsmsm!msmsmsx
+     s'''ddd'''''''s'''''''''''m~
+    ~zq''''''''xsxsx'''s'x<x'''sww
+  ~wwpwq'''''''xesfx'''s'xxx'''xxw~
+ ~wwwyww'''''''x's'x'''s'+gx'''-xww
+ wwwwyww'''''''x+x+xss's'xxx'''xxww~
+ wwwwywwq''''''+'''''''''''''''swww~
+~wwwwpwww''''''x's'''''s'''s'''mwww
+wwwwwywwwq'''''x's'''''s'''s'''sww~
+wwwwwywwwq'''''x's'''''s'''s'''sw~
+wwwwwywwq''''''x!xssmssxm!mxm!ms~
+~wwwwwww`.....1''''''''''''!'''mw~
+ ~wwwww`......1''''''''''''m'''mww~
+  ~wwwww`.....1''''''''''''m'''mwww~
+   wwwwww`.....``FF111111..xmmmxwwww~  ~w~
+   ~wwww~   ~wwwwwwww`......11Fwwwwwwwwwww
+    ~ww~   ~wwwwwwwwww``wwwwwwwwwwwxxzzxw~
+     ~~    wwwwwwwwwwwwwwwwwwwwwww`xDDDz~
+           ~wwwwwwwwwwwwwww~ ~wwww`+DDDz
+            ~wwwwwwwwwwwww~   ~www`xDDDa
+                ~wwwww~ ~      ~wwwxzzaa.
+                                 ~wwww~.@
+ENDMAP
+
+NAME:   nicolae_shoals_yet_another_pun_shop
+TAGS:   transparent water_ok
+KFEAT:  S = general shop type:Messages_'n' suffix:Bottles ; any scroll | \
+            any parchment | any potion w:20
+MAP
+.......
+.nn.nn.
+.nc.cn.
+.ncScn.
+.nc.cn.
+.nn nn.
+.......
+ENDMAP
+
 ###############################################################################
 #
 # <<3>> Monster-placing vaults.
@@ -860,12 +1668,14 @@ ENDMAP
 # Appear rarely.
 #
 NAME:   overgrown_hall
-WEIGHT: 2
+WEIGHT: 5
 MONS:   plant, fungus, pile of debris
 MONS:   cyclops / stone giant w:2
-SUBST:  x = xx., G = GG33.
+SUBST:  x = xx", G = GG33.
 SUBST:  . = .:90 1:19 x:1
 SUBST:  1 = 1 2:1, ' = .
+FTILE:  " = floor_pebble_lightcyan
+FTILE:  .123G4 = floor_sprouting_ruin
 MAP
 xxxxxxxxxxx
 x.........x
@@ -938,8 +1748,8 @@ SHUFFLE: 12 / 3"
 SUBST:   7 = 8
 : end
 SUBST:   6 = 66*, X = xx., x : x:9 .:1
-FTILE:   '678 = floor_pebble_red
-COLOUR:  '678 = red
+FTILE:   '678* = floor_volcanic
+COLOUR:  '678* = red
 MAP
    WWWWWWWW
  WWWW.xx.WWWW
@@ -987,10 +1797,11 @@ KMONS:   P = plant
 KMONS:   f = fungus
 KMONS:   D = pile of debris
 KFEAT:   Pfp = shallow_water
-KFEAT:   D5 = deep_water
+KFEAT:   D = deep_water
 SUBST:   p = ppWw, p = Pf, y = xxxcccPPfDDw, f = PPwW, x = x:10 c:1
 SHUFFLE: 23
 SUBST:   2 = 2:15 1:10, 3 = 3:15 1:10
+FTILE:   .123pf* = floor_sprouting_ruin
 MAP
    ppp  @ ppp
   pppxx..xxppp
@@ -1052,8 +1863,8 @@ KMONS:   8 = frost giant
 KMONS:   9 = titan
 KMONS:   D = pile of debris
 KFEAT:   123456789D = deep_water
-KITEM:   | = |
-KITEM:   * = *
+KITEM:   | = $, *, |
+KITEM:   * = $, %, *
 KFEAT:   |* = shallow_water
 SHUFFLE: 12345 / 86769
 NSUBST:  Z = 1:w / *:c
@@ -1113,17 +1924,18 @@ ENDMAP
 NAME:   nicolae_shoals_aquamancer_cove
 TAGS:   no_monster_gen
 KMONS:  123 = merfolk aquamancer
-SUBST:  X = x.
 KFEAT:  1 = w
 KFEAT:  2 = .
 KFEAT:  3 = W
+SUBST:  X = x., c : cx
 NSUBST: 1 = 1:1 / 1:w / * = 1www
+: tile("c = " .. crackle_def(_G))
 MAP
      xxxX.@
     xx...2.
   xxxX.Xxx.
-xxxXX...Xxxx
-xXXX..*..XXxx
+xxcXX...Xcxx
+xXX...*..XXxx
 xX...3W3...Xxx
 x..WWwwwWW..Xx
 x.Ww1www1wW.Xx
@@ -1160,17 +1972,19 @@ TAGS:    water_ok
 MONS:    cyclops / stone giant w:2
 MONS:    merfolk siren, harpy, snapping turtle, centaur / centaur warrior
 MONS:    sea snake
+KFEAT:   z = c
 SHUFFLE: 234560, ABC
-SUBST:   A : x:6 .:1, B : xxw., C : xw.., c = c:29 .:1, x = x:9 c:1
+SUBST:   A : x:6 .:1, B : xxw., C : xw.., x = x:9 c:1
 SUBST:   % = %:8 *:1 .:1
+TILE:    z = wall_stone_magic_shelf
 MAP
  xxxx        xxxxx  xxxx
 xxxcxxxxW@Wxxxxcxxxxxcxxx
-xW..%xxWABAWxx414xxx5..Wx
-WA...2x.....x%...%x%...AW
+xW..%zxWABAWxz414zxz...Wx
+WA...2x.....x%...%x%5..AW
 @B.C.1c..C..c..C..c1.C.B@
-WA...2x3...3x.....x%...AW
-xW..%xxx%1%xxWABAWxx5..Wx
+WA...2x3...3x.....x%5..AW
+xW..%zxz%1%zxWABAWxz...Wx
 xxxcxxxxxcxxxxW@Wxxxxcxxx
  xxxx  xxxxx        xxxx
 ENDMAP
@@ -1243,13 +2057,12 @@ ENDMAP
 NAME:    nicolae_shoals_isolated_beach
 TAGS:    water_ok no_pool_fixup no_descent
 DEPTH:   Shoals:2-
-NSUBST:  { = 1:{ / *:.
-SUBST:   b = .wW, r = ..Wxx
-KPROP:   wW.{x1 = no_tide
-SHUFFLE: {([
-KMONS:   1 = merfolk / merfolk impaler w:5 / merfolk siren w:5 / nothing w:20
+MONS:    merfolk / merfolk impaler w:5 / merfolk siren w:5
 KFEAT:   : = . / W
 KFEAT:   y = w
+NSUBST:  { = 1:{([ / *:.
+SUBST:   1 = 1., b = wW., r = xxW..
+KPROP:   wW.{([x1 = no_tide
 MAP
     yyyyyyyy
    yywwwwwwyy
@@ -1270,8 +2083,8 @@ ENDMAP
 
 NAME:  nicolae_shoals_wave_tunnel
 TAGS:  water_ok transparent
-SUBST: b = .W, + = .++
-KMONS: m = merfolk / nothing w:5
+KMONS: m = merfolk
+SUBST: m = mm., b = .W, + = .++
 MAP
     xxxxxxxxxwwwwwwwxxxxx
    xx.......xxbbbbbxx...@
@@ -1286,27 +2099,28 @@ ENDMAP
 NAME:    nicolae_shoals_flooded_hall
 TAGS:    transparent
 DEPTH:   Shoals, !Shoals:$
-SHUFFLE: }}]]))>
-KPROP:   .123wqx = no_tide
-SUBST:   . = ....W, w = wWW..., q = w, x = xxxc
-KFEAT:   123 = . w:40 / W
-KMONS:   1 = merfolk / nothing w:5
+KMONS:   01 = merfolk / nothing w:5
 KMONS:   2 = merfolk / merfolk aquamancer / merfolk javelineer \
              / merfolk impaler / nothing w:45
 KMONS:   3 = merfolk siren / merfolk avatar w:5 / nothing w:5
+KFEAT:   0123 = . w:40 / W
+SHUFFLE: }}]]))>
+KPROP:   .123wqx = no_tide
+SUBST:   . = ....W, ' = ''''W, w = wWW''', q = w, x = xxxc
+FTILE:   '123}])> = floor_sprouting_ruin
 MAP
      .......
    ...xxxxx...
-  .1..x.3.x..1..
- ....xx.2.xx........
-..xxxx..w..xxxxxxxx.
-.xx..2.www.2..1..1.@
+  .0..x'3'x..0..
+ ....xx'2'xx........
+..xxxx''w''xxxxxxxx.
+.xx''2'www'2''1''1'@
 .x}1wwwwqwwwwwwwwww@
 .x]1wwwwqwwwwwwwwww@
-.xx..2.www.2..1..1.@
-..xxxx..w..xxxxxxxx.
- ....xx.2.xx........
-  .1..x.3.x..1..
+.xx''2'www'2''1''1'@
+..xxxx''w''xxxxxxxx.
+ ....xx'2'xx........
+  .0..x'3'x..0..
    ...xxxxx...
      .......
 ENDMAP
@@ -1317,7 +2131,7 @@ DEPTH:  Shoals, !Shoals:$
 KPROP:  .xrR-Ww = no_tide
 NSUBST: - = 1:] / *:-
 NSUBST: - = 3:z / *:-
-SUBST:  r = xx:, R = xxW, ] = ]}):
+SUBST:  r = xx`, R = xxW, ] = ]})`
 KMONS:  - = nothing w:20 / plant w:5 / water elemental w:1
 KMONS:  z = water elemental
 KFEAT:  -z = . / W
@@ -1326,9 +2140,12 @@ KFEAT:  m = w
 MARKER: m = lua:fog_machine { cloud_type = "thin mist", pow_min = 1, \
         pow_max = 3, delay = 10, start_clouds = 1, size_min = 2, \
         size_max = 3, spread_rate = 33 }
+FTILE:  .`zWw-]}) = floor_sprouting_stone
+FTILE:  " = floor_pebble_green
+TILE:   x = wall_pebble_cyan
 MAP
-   xxxx.......
-  xxxx...xxxx@
+   xxxx'''''''
+  xxxx"""xxxx@
  xx.....xxrrxx
  x..x..xxwWrrxx
 xx..xxxxmwW--Rxx
@@ -1348,11 +2165,13 @@ ENDMAP
 NAME:   wheals_shoals_ruined_temple
 TAGS:   water_ok
 DEPTH:  Shoals, !Shoals:$
-KPROP:  c.GWuw1 = no_tide
 KMONS:  D = pile of debris
 KMONS:  1 = kraken
 KFEAT:  1D = w
+KPROP:  c.GWuw1 = no_tide
 SUBST:  u = Ww, . = .:500 0
+FTILE:  @ = floor_pebble_yellow
+FTILE:  .$C01DWwG = floor_sprouting_ruin
 TILE:   G = dngn_statue_centaur w:5 / dngn_statue_maw / dngn_statue_mermaid / \
             dngn_statue_orb w:5 / dngn_statue_princess / \
             dngn_statue_polearm / dngn_statue_tentacles
@@ -1517,7 +2336,10 @@ ENDMAP
 NAME:    regret_index_shoals_crete
 TAGS:    no_monster_gen
 MONS:    snapping turtle / elephant
-MONS:    faun, satyr, meliai, minotaur
+KMONS:   2M = faun
+KMONS:   3 = satyr
+KMONS:   4N = meliai
+KMONS:   5 = minotaur
 KMONS:   _ = merfolk javelineer
 KMONS:   b = bush
 KMONS:   p = plant
@@ -1525,18 +2347,20 @@ ITEM:    any potion, longbow good_item, arbalest good_item
 # Bacchus-approved.
 KFEAT:   _ = altar_uskayaw
 SHUFFLE: 35, ABC, FGHI
-SUBST:   0 = 24., X : xp.., Y : xp..
-SUBST:   A = x, B : p., F = x, G = p., CHI = .
+SUBST:   0 = 24., X : xpP., Y : xpP.
+SUBST:   A = x, B : ppP., F = x, G : ppP., CHI = .
 : dgn.delayed_decay(_G, 'g', 'snapping turtle corpse')
 : dgn.delayed_decay(_G, 'h', 'elephant corpse')
+: decorative_floor(_G, 'P', "flower patch")
+FTILE:  'def*MN35+ = floor_sprouting_ruin
 MAP
     ccccccxxxxxxxcccccc
     c3dd*xxxg_hxxx*dd5c
-    c..2xx2.b0b.4xx4..c
+    c''Mxx2.b0b.4xxN''c
     cex+xWWx...xWWx+xfc
     cxx...WW.1.WW...xxc
    xxx2.CBAWX.XWABC.4xxx
-  xx...1..WWW1WWW..1...xx
+  xxp..1..WWW1WWW..1..pxx
 xxx...IHGFWYWWWYWFGHI..xxx
 .........WW..W..WW........
  ....xxxWW...W...WWxxx....
@@ -1577,38 +2401,41 @@ Xwwwwwwwwwwwwww
 XwwwwwwwWWW@WW
 ENDMAP
 
-NAME: cheibrodos_shoals_epimethial_gifts
-TAGS: no_item_gen no_monster_gen
-ORIENT: float
-KPROP: . = no_tide
-MONS: sea snake, wind drake, manticore, alligator snapping turtle
-MONS: snapping turtle, merfolk impaler / merfolk aquamancer / merfolk javelineer
-SHUFFLE: -'"
-NSUBST: - = 2:1 / 2=1.., ' = 1:2 / 3=3., " = 1:4 / 2=5., ` = 1=|* / 2=*%
-NSUBST: _ = 2:6 / *=6...
+NAME:    cheibrodos_shoals_epimethial_gifts
+TAGS:    no_item_gen no_monster_gen
+ORIENT:  float
+MONS:    sea snake, wind drake, manticore
+MONS:    alligator snapping turtle, snapping turtle
+MONS:    merfolk impaler / merfolk aquamancer / merfolk javelineer
+SHUFFLE: ABC
+NSUBST:  A = 2:1 / 2=1'', B = 1:2 / 3=3', C = 1:4 / 2=5' / *:'
+NSUBST:  6 = 2:6 / * = 6''', * = 1=|* / 2=*%
+FTILE:   '123456%*|+ = floor_sprouting_ruin
+KPROP:   .' = no_tide
 MAP
        .cccccc
-cccccc.tc_..`c
-c`.._ct.c.''.c
-c.--.c..c.''.c
-c.--.c..c..._c
-c_...+..+ccccc
+cccccc.tc6''*c
+c*''6ct.c'BB'c
+c'AA'c..c'BB'c
+c'AA'c..c'''6c
+c6'''+..+ccccc
 cccccc......t.
 ...........t.
 ...t...c+cccc
-.......c..._c
-.t.G.t.c."".c
-.......c."".c
-...t...c_..`c
+.......c'''6c
+.t.G.t.c'CC'c
+.......c'CC'c
+...t...c6''*c
 @......cccccc
 ENDMAP
 
-NAME: cheibrodos_shoals_gigantism
-TAGS: no_item_gen no_monster_gen
+NAME:   cheibrodos_shoals_gigantism
+TAGS:   no_item_gen no_monster_gen
 ORIENT: float
-MONS: titan, cyclops / w:3 stone giant / w:3 frost giant
-SUBST: " = .:2 W, x = c:1 x
+MONS:   titan, cyclops / w:3 stone giant / w:3 frost giant
+SUBST:  " = .:2 W, x = c:1 x
 NSUBST: - = 1=|* / 1=|*% / 2=*%
+FTILE:  .%*|12Gm+ = floor_sprouting_ruin
 MAP
      xxxxxxxxx
    xxxxxxxxxxxx
@@ -1630,56 +2457,59 @@ MAP
      xxx
 ENDMAP
 
-NAME: cheibrodos_shoals_satyrical_garden
-TAGS: no_monster_gen no_tide no_trap_gen
-DEPTH: Shoals, !Shoals:$
-ORIENT: float
-KMONS: P = bush
-MONS: faun, satyr, centaur
+NAME:    cheibrodos_shoals_satyrical_garden
+TAGS:    no_monster_gen no_tide no_trap_gen
+DEPTH:   Shoals, !Shoals:$
+ORIENT:  float
+MONS:    faun, satyr, centaur
+KMONS:   P = bush
 # One of two garden designs
 SHUFFLE: AB / CD
-SUBST: A = P, B = _, C = _, D = P, c = cccccc.
-NSUBST: - = 3:1 / 2=1_ / 1:2 / 1=23 / 1=3_
-FTILE: -_TP123 = floor_grass
-COLOUR: -_P123 = green
-COLOUR: c = white
+SUBST:   A = P, B = _, C = _, D = P, c = cccccc.
+NSUBST:  - = 3:1 / 2=1_ / 1:2 / 1=23 / 1=3_
+FTILE:   -_TpP123 = floor_grass
+FTILE:   ' = floor_swamp
+COLOUR:  -_P123 = green
+COLOUR:  c = white
+: decorative_floor(_G, 'p', "flower patch")
 MAP
 ....................
 .cc..cc..cc..cc..cc.
 .cc..cc..cc..cc..cc.
-....................
-....-------A----....
-.cc.BA-AB----BA-.cc.
-.cc.--T--A-B---B.cc.
-@...BA--B---AB--...@
-@...--BA---B--AB...@
-.cc.B---B-A--T--.cc.
-.cc.-AB----BA-AB.cc.
-....----A-------....
-....................
+...''''''''''''''...
+...'--p----A----'...
+.cc'BA-AB----BA-'cc.
+.cc'--T--A-B---B'cc.
+@..'BA--B---AB--'..@
+@..'--BA---B--AB'..@
+.cc'B---B-A--T--'cc.
+.cc'-AB----BA-AB'cc.
+...'----A----p--'...
+...''''''''''''''...
 .cc..cc..cc..cc..cc.
 .cc..cc..cc..cc..cc.
 ....................
 ENDMAP
 
-NAME: cheibrodos_shoals_three_sisters
-TAGS: no_item_gen no_monster_gen
-DEPTH: Shoals, !Shoals:$
+NAME:   cheibrodos_shoals_three_sisters
+TAGS:   no_item_gen no_monster_gen
+DEPTH:  Shoals, !Shoals:$
 ORIENT: float
-KMONS: P = plant
-MONS: sea snake, merfolk aquamancer
-ITEM: buckler ego:reflection / kite shield ego:reflection \
-      / tower shield ego:reflection
-KPROP: . = no_tide
+MONS:   sea snake, merfolk aquamancer
+KMONS:  P = plant
+ITEM:   buckler ego:reflection / kite shield ego:reflection / \
+        tower shield ego:reflection
+KPROP:  . = no_tide
 NSUBST: " = 1:2 / 1:1 / 3=1., _ = 1:2 / 1:1 / 3=1.
 NSUBST: ' = 1:2 / 2:1 / 3=1., ` = 1=d* / 2:* / 3:% / 5=%.
-SUBST: P = PPPPP.
+SUBST:  P = PPPPP., c : cx
+TILE:   c : wall_stone_magic_shelf / stone_wall_shoals
 MAP
    P..............P
    .xxxxxxxxxxxxxx.
-   .x``x.''''.x``x.
+   .x``c.''''.c``x.
    .x``+.''''.+``x.
-   .x``x.''''.x``x.
+   .x``c.''''.c``x.
    .xxxxxx++xxxxxx.
 P....................P
 .xxxxx..........xxxxx.
@@ -1703,7 +2533,7 @@ KMONS:  ` = water elemental
 KFEAT:  " = w
 KFEAT:  ' = w
 KFEAT:  ` = w
-FTILE:  - = floor_marble
+FTILE:  - = floor_sprouting_ruin
 COLOUR: c- = white
 KPROP:  .- = no_tide
 # Should probably be less cloudy but idk what these numbers mean
@@ -1880,23 +2710,24 @@ KMONS:   4 = satyr band
 KFEAT:   3 = w
 NSUBST:  a = x / ., p = w / t, q = w / t, r = w / t, d = e / f / g / d
 SUBST:   D = t., R = xw, M = W., P = w.
-FTILE:   @124defgt. = floor_grass
+FTILE:   @124defgFt. = floor_grass
+: decorative_floor(_G, 'F', "flower patch")
 MAP
           wwwwwww
   wwwwwwwwwxxxxxwww
   wxxxxxxxxxtttxwww
  wwxRRRwwwwR.1.xxwww
-wwxxR.PPwwwP...Dxwww
+wwxxR.PPwwwP.F.Dxwww
 wxx..2.Pw3ww..2Dxxww
 wxD....PwwwPD2..Dxwww
 wxx.4..MWWWM2DD..xwww
 xxx....DpppDxxxx2xwww
 xaxP...ttwttxdd..xwww
-@x....Dtqtqtxdd4.xxwww
+@x..F.Dtqtqtxdd4.xxwww
 xaxP.Dtttwttxdd...xwww
 xxx...DtrrrDxxxxx2xwww
 wxxD..DPwwwP.2....xwww
-wxxD.2.wwwww......xwww
+wxxD.2.wwwww...F..xwww
 wxD.2.Pww3ww..4..Dxwww
 wxD2..MMwwwwM...xxxwww
 wxD.1.xMWWWMMRxxxwwwww
@@ -1973,9 +2804,7 @@ KMASK:  L = no_monster_gen
 FTILE:  123DRL*n'} = floor_limestone
 SUBST:  } = }]), * = **|
 NSUBST: . = Q / *=% M:30 .:150, ' = Q / '
-MARKER: L = lua:fog_machine { cloud_type = "flame", pow_min = 10, \
-            pow_max = 10, delay = 10, size = 1, walk_dist = 0, \
-            start_clouds = 1, excl_rad = 0 }
+: single_cloud(_G, "L", "flame", false)
 KITEM:  Q = human skeleton
 MAP
 ~~~~~~~~~~~~~~~~~~~~~~~
@@ -2015,14 +2844,14 @@ KMONS:   3 = merfolk avatar / merfolk javelineer / merfolk impaler / \
 -- They're all owned by the same person.
 local owner = string.gsub(crawl.make_name(), " ", "_")
 kfeat("D = weapon shop name:" .. owner .. " type:Merfolk suffix:Weapons ; \
-      spear | trident | halberd | demon trident | bardiche | glaive | \
-      dagger | quick blade | short sword | rapier | dart | javelin | \
+      spear | trident | halberd | partisan | demon trident | glaive | bardiche | \
+      short sword | rapier | athame | quick blade | dart | javelin | \
       throwing net | boomerang" )
 kfeat("E = armour shop name:" .. owner .. " type:Merfolk suffix:Armours ; \
       robe | leather armour | helmet | hat | pair of boots | cloak | scarf | \
       pair of gloves | buckler" )
 kfeat("F = general shop name:" .. owner .. " type:Merfolk suffix:Magic ; \
-      ring of dexterity | ring of evasion | ring of ice | ring of protection | \
+      ring of dexterity | ring of evasion  | ring of protection | \
       ring of see invisible | ring of willpower | amulet of reflection | \
       amulet of the acrobat | randbook disc:alchemy | randbook disc:hexes | \
       randbook disc:ice | randbook disc:summoning | phial of floods | \
@@ -2032,7 +2861,7 @@ kfeat("F = general shop name:" .. owner .. " type:Merfolk suffix:Magic ; \
 -- will be more than happy to help make arrangements. With an additional
 -- convenience fee, of course. (The scroll is for if you get stuck.)
 kfeat("J = general shop name:" .. owner .. " type:Visitors' suffix:Centre \
-      greed:100 count:2 use_all ; potion of enlightenment q:1 | \
+      greed:20 count:2 use_all ; potion of enlightenment q:1 | \
       scroll of teleportation q:1" )
 }}
 KFEAT:   ~ = open_sea
@@ -2193,6 +3022,7 @@ ENDMAP
 
 NAME:   nicolae_shoals_spectral_cove
 TAGS:   transparent patrolling
+WEIGHT: 0
 KMONS:  p = withered plant
 KMONS:  1 = spectral thing
 KMONS:  2 = ghost crab
@@ -2283,63 +3113,6 @@ cww......L
 ccccJJKKLL
 ENDMAP
 
-NAME:    ebering_ghost_davey_jones
-ORIENT:  float
-TAGS:    water_ok no_descent
-KMONS:   O = player_ghost
-KITEM:   O = any ring randart w:20 / ring of the octopus king w:1
-KMONS:   1 = snapping turtle / sea snake / alligator snapping turtle w:2
-KMONS:   2 = spectral snapping turtle / spectral sea snake \
-             / spectral alligator snapping turtle w:2
-KMONS:   E = water elemental
-{{
-kmons("F = merfolk ; " .. dgn.monster_weapon("merfolk", "draining") ..
-      "    . throwing net w:3 | nothing w:9")
-local quality = crawl.one_chance_in(3) and "randart" or "good_item"
-kmons("3 = merfolk aquamancer ; " ..
-      dgn.monster_weapon("blademaster", "electrocution", quality) ..
-      "    . robe good_item")
-kmons("4 = merfolk impaler ; " ..
-      dgn.monster_weapon("impaler", "draining", quality) ..
-      "    . robe good_item | leather armour good_item")
-}}
-KMONS:   5 = kraken
-KMONS:   6 = spectral kraken
-KFEAT:   O = W
-KFEAT:   123456EF = w
-# Place 2-6 corpses around the perimiter. Place monsters on D, excluding the
-# merfolk leader's band, which goes on the E.
-NSUBST:  - = 2=- / 4=-s / s, D = 2=1 / 4=1w / 2=E / 3=Ew / 3 / w
-# Either the normal or spectral set. Also randomize wall patterns.
-SHUFFLE: 1E35 / 2F46, pq
-SUBST:   d = |*, r = wW, p = x, q = s, s = W.
-TILE:    G = dngn_statue_mermaid
-MARKER:  P = lua:transp_loc("davey_jones_entry")
-MARKER:  Q = lua:transp_dest_loc("davey_jones_entry")
-MARKER:  R = lua:transp_loc("davey_jones_exit")
-MARKER:  S = lua:transp_dest_loc("davey_jones_exit")
-KITEM:   - = minotaur skeleton / elf skeleton / dwarf skeleton /\
-             human skeleton / kobold skeleton / felid skeleton /\
-             orc skeleton / ogre skeleton
-: ghost_setup(_G)
-MAP
- WWssssSssssWW
-WWcccccccccccWW
-WccG---Q---GccW
-WcGspqpqpqpsGcW
-Wc-sqqrprqqs-cW
-Wc-srDDDDDrs-cW
-Wn-prDDDDDrp-nW
-Wn-qpDD5DDpq-nW
-Wn-prDDDDDrp-nW
-Wc-srDDDDDrs-cW
-Wc-sqqrprqqs-cW
-WcGspqpOpqpsGcW
-WccG-ddRdd-GccW
-WWccccnnnccccWW
- WWssssPssssWW
-ENDMAP
-
 NAME:   dreamdust_from_the_deep
 TAGS:   no_monster_gen no_item_gen no_tide patrolling no_descent
 DEPTH:  Shoals, !Shoals:$
@@ -2424,7 +3197,7 @@ ORIENT: west
 KITEM:  pr = $ w:80 / any jewellery
 KITEM:  q = $ w:50 / $ good_item w:30 / any jewellery good_item / \
             any weapon good_item w:5 / any armour good_item w:5
-KITEM:  S = scroll of acquirement ident:all
+KITEM:  S = scroll of acquirement pre_id
 KMONS:  p = merfolk siren / nothing w:40
 KMONS:  qS = merfolk impaler / merfolk javelineer / merfolk aquamancer / \
              merfolk avatar / nothing w:35
@@ -2438,6 +3211,7 @@ KMASK:  =`pqrsS = no_trap_gen
 KMASK:  =`pqrsS = no_monster_gen
 SUBST:  M = w_, N = wwW.
 NSUBST: q = S / q
+FTILE:  =`pqrsS = floor_sprouting_ruin
 CLEAR:  _
 MAP
       MwwM
@@ -2467,13 +3241,13 @@ DEPTH:  Shoals
 ORIENT: float
 # Someone left their gear in the changing room.
 KITEM:  p = leather armour / ring mail / scale mail / chain mail, \
-             long sword / short sword / rapier / dagger, \
-             buckler / nothing w:20
+            long sword / short sword w:8 / rapier w:8 / athame w:4 / dagger, \
+            buckler / nothing w:20
 # Some people like having a little something to read or drink on the beach.
 KITEM:  12 = nothing w:30 / any book / any scroll / any potion
 # Deep elves have to bring the high-strength sunscreen. At least one potion
 # of resistance is guaranteed in the changing room.
-KITEM:  s = potion of resistance ident:all
+KITEM:  s = potion of resistance pre_id
 # 1/3 chance of rudely walking in on a deep elf changing.
 KMONS:  p = deep elf knight ; nothing / nothing w:20
 KMONS:  1 = deep elf pyromancer w:20 / deep elf zephyrmancer w:20 / \
@@ -2523,14 +3297,16 @@ KMONS:   M = merfolk siren
 KMONS:   N = merfolk avatar
 KMONS:   S = satyr
 KFEAT:   N = w
-SUBST:   ' = xx", " = WW., - = Www, ` = _x
-NSUBST:  N = N / w, < = { / [[< / ((< / <, p = M / 1=M. / 1=MS... / ., \
-         q = M / 1=M. / 1=MS... / ., r = S / 1=S. / 1=SM... / .
-SHUFFLE: {[(
+NSUBST:  N = 1:N / *:w, < = 1:{ / 1:[[< / 1:((< / <, p = M / 1:M. / 1:MS... / *:.
+NSUBST:  q = 1:M / 1:M. / 1:MS... / ., r = 1:S / 1:S. / 1:SM... / *:.
+SHUFFLE: {[(, +- / +- / +- / +- / +- / +- / +- / +- / zz
+NSUBST:  - = 1 = x:5 .:4 / *:.
+SUBST:   ' = xx", " = WW., - = Www, ` = _x, z = x
 CLEAR:   _
+: decorative_floor(_G, 'V', "floral vase")
 MAP
         `x++x`
-       `xx''xx`
+       `xx--xx`
        xx'rr'xx
       `xxr..rxx`
       xxx."".xxx
@@ -2544,7 +3320,7 @@ xx'p."WW-wNNw-WW".q'xx
  `xxxx''"W--W"''xxxx`
   `xxxxx'"WW"'xxxxx`
     `xxx'"WW"'xxx`
-      xxx."".xxx
+      xxxV""Vxxx
       `xx.<<.xx`
        xx'<<'xx
        `xx''xx`
@@ -2570,6 +3346,44 @@ MAP
  .....
 ENDMAP
 
+# Original by Lemuel - Stranded yaks(?)
+NAME:    lemuel_tekkud_yak_island
+TAGS:    transparent no_pool_fixup no_monster_gen patrolling
+DEPTH:   Shoals
+WEIGHT:  5
+MONS:    yak band w:15 / dream sheep band, cyclops / yaktaur w:15
+MONS:    satyr / stone giant w:5 / yaktaur captain
+KMONS:   B = bush
+KMONS:   P = oklob plant
+KITEM:   d = large rock q:1, $, any potion q:1
+SHUFFLE: -> / ~"
+SUBST:   - = w, ~ = W, " = .
+: if you.depth() ~= dgn.br_depth(you.branch()) then
+SUBST:   > = <
+NSUBST:  . = 1:1 / 2:2 / 2:d / *:.
+: else
+NSUBST:  . = 1:1 / 3:2 / 1:3 / 3:d / *:.
+: end
+FTILE:   .d<>123BP = floor_grass
+KMASK:   .d<>123BP = opaque
+KPROP:   .d<>123BP = no_tide
+: decorative_floor(_G, 'P', "flower patch")
+MAP
+   WWWWWWWWW
+  WWWWWwWWWWW
+ WWWWwwwwwWWWW
+WWWwwwwwwwwwWWW
+WWwwwwB..wwwwWW
+WWwwwP....wwwWW
+Wwwww..>..wwwwW
+WWwww....PwwwWW
+WWww--..BwwwwWW
+WWW---wwwwwwWWW
+ WWWWwwwwwWWWW
+  WWWWWwWWWWW
+   WWWWWWWWW
+ENDMAP
+
 ###############################################################################
 #
 # <<4>> Shoals ending vaults
@@ -2592,7 +3406,7 @@ NAME: shoals_end_hangedman
 ORIENT: float
 PLACE: Shoals:$
 WEIGHT: 8
-: shoals_finale_setup(_G, 'hangedman', crawl.random_range(5,6))
+: shoals_finale_setup(_G, 'hangedman', crawl.random_range(5,7))
 
 # Grunt's icy Shoals ending
 NAME: shoals_end_grunt_ice
@@ -2642,7 +3456,7 @@ ENDMAP
 NAME:   shoalhut
 TAGS:   shoal_hut_simple water_ok no_dump allow_dup transparent
 NSUBST: A = 1 = x:14 +:1 / *:x
-NSUBST: 0 = 2:. / 2:0 / * = 0.
+NSUBST: 0 = 1:. / 2:0 / * = 0.
 MAP
  xxAxx
 xx.0.xx
@@ -2681,7 +3495,7 @@ NAME:      shoals_rune_alternative
 TAGS:      shoal_rune_hangedman shoal_mimic_hangedman water_ok allow_dup \
            transparent no_dump
 KMONS:     12 = merfolk impaler / merfolk javelineer / merfolk aquamancer
-KMONS:     3 = kraken / harpy band w:15
+KMONS:     3 = kraken / sphinx marauder band w:15
 KMONS:     d = merfolk avatar / water nymph w:5
 : if shoals_vault_is_mimic() then
 KITEM:     d = barnacled rune of zot mimic
@@ -2692,7 +3506,7 @@ KITEM:     e = azure gem
 KFEAT:     123 = w
 KPROP:     d = no_tide
 SHUFFLE:   AB / AB / BA, CD / CD / DC
-NSUBST:    2 = 2 = 22w / * = 22www, 0 = 2:0 / 1:. / * = 00...
+NSUBST:    2 = 2 = 22w / * = 22www, 0 = 2:0 / * = 00...
 SUBST:     AC = x, B = w, D = .
 LROCKTILE: wall_pebble_lightgray
 FHEIGHT: .d0@ = 15
@@ -2713,7 +3527,7 @@ ENDMAP
 NAME:    shoals_rune_alternative_decoy
 TAGS:    shoal_hut_hangedman water_ok allow_dup transparent no_dump
 SHUFFLE: AB / AB / BA, CD / CD / DC
-NSUBST:  0 = 2:0 / 2:. / * = 00...
+NSUBST:  0 = 2:0 / 1:. / * = 00...
 SUBST:   AC = x, B = w, D = .
 FHEIGHT: .d0@ = 15
 MAP
@@ -2854,7 +3668,7 @@ TAGS:    shoal_rune_grunt_garden shoal_mimic_grunt_garden water_ok
 TAGS:    no_dump allow_dup transparent
 MONS:    satyr w:18 / merfolk impaler / merfolk javelineer / merfolk aquamancer
 MONS:    faun w:6 / 0
-KMONS:   P = plant
+KMONS:   pP = plant
 : if shoals_vault_is_mimic() then
 KITEM:   R = azure gem mimic
 KITEM:   O = barnacled rune of Zot mimic
@@ -2864,8 +3678,11 @@ KITEM:   O = barnacled rune of Zot
 : end
 NSUBST:  R = 1:R / *:1, 1 = 4:1 / 2:1. / 2:1. / 2:2 / 2:2. / 2:2. / *:.
 SHUFFLE: abcdefghijk, ABCDEFGH
-SUBST:   abAB = x, cdeCDE = P, g : xP, h : P., ijkGH = .
-KPROP:   O = no_tide
+SUBST:   abcABC = x, def = p, DEF = P, g : xp, h : p', ijk = ', GH = "
+TILE:    x = wall_brick_gray
+FTILE:   xpP"' = floor_swamp
+FTILE:   12P.OR = floor_grass
+KPROP:   OR = no_tide
 MAP
    abcbd
  kkaBAAdee
@@ -2883,10 +3700,15 @@ ENDMAP
 NAME:    shoals_garden
 TAGS:    shoal_hut_grunt_garden water_ok no_dump allow_dup transparent
 MONS:    faun w:6 / 0
-KMONS:   P = plant
+KMONS:   pP = plant
+KITEM:   | = |
 NSUBST:  1 = 2:1 / 2:1. / 2:1. / *:.
 SHUFFLE: abcdefghijk, ABCDEFGH
-SUBST:   abAB = x, cdeCDE = P, g : xP, h : P., ijkGH = .
+SUBST:   abAB = x, cdef = p, CDE = P, g : xp, h : p', ijk = ', FGH = "
+TILE:    x = wall_brick_gray
+FTILE:   xpP"' = floor_swamp
+FTILE:   1P. = floor_grass
+: decorative_floor(_G, '|', "garden patch")
 MAP
    abcbd
  kkaBAAdee
@@ -2915,14 +3737,15 @@ NAME:   shoals_end_hellmonk_lost_city
 ORIENT:  encompass
 PLACE:   Shoals:$
 WEIGHT:  3
-MONS:    faun w:15 / manticore / harpy, satyr, minotaur, sphinx
-KMONS:   O = sphinx
+MONS:    faun w:15 / manticore / harpy, satyr, minotaur, sphinx marauder
+KMONS:   O = sphinx marauder
 KMONS:   P = plant
 KITEM:   f = azure gem
 KITEM:   O = barnacled rune of Zot
+KITEM:   R = riddle talisman
 SHUFFLE: d% / e* / f|
 NSUBST:  | = 1:O / *:|
-SUBST:   de = ., %* = |, 1 = 1.., 2 = 2.., 3 = 334, G = G.
+SUBST:   de = ., %* = |, 1 = 1.., 2 = 2.., 3 = 334, G = G., R = R.
 SUBST:   ; : W.., p : W.., q : W.., r : W.., s : W.., y : W.., z : W..
 NSUBST:  . = 16 = 0. / *=.........W
 SUBST:   D = x., c = ccc.
@@ -2952,7 +3775,7 @@ wwwwwwW''''''.W+...pDx......Dyy.....D....D...ccccccccwwwwwwwww
 wwwwwwW'''''..W+...ppxD1..1DxyyDD1..x1..2x.ccc1....1cccwwwwwww
 wwwwwwW''''..ccccc..pxDDDDxxxxxDD...xD++Dxcc1.........ccwwwwww
 wwwwwwW'''..cc..1cc..G....G.....G....G....Gc.....2.....*cwwwww
-wwwwwwW'''..+....2+;;;;;;;;;;;;;;;;;;;;;;;;+..2.....e3.*cwwwww
+wwwwwwW'''..+....2+;;;;;;;;;;;;;;;;;;;;;;;;+..2.....e3R*cwwwww
 wwwwwwW'''..cc..1cc..G....G.....G....G....Gc.....2.....*cwwwww
 wwwwwwW''''..ccccc..qxDDDDxxxxxDD...xD++Dxcc1.........ccwwwwww
 wwwwwwW'''''..W+...qqxD1..1DxzzDD1..x1..2x.ccc1....1cccwwwwwww
@@ -2985,14 +3808,14 @@ ORIENT:  encompass
 PLACE:   Shoals:$
 WEIGHT:  3
 MONS:    cyclops
-MONS:    death yak / dream sheep / yak / holy swine w:1 / apis w:3
+MONS:    death yak w:16 / dream sheep / yak w:6 / holy swine w:1
 MONS:    w:15 merfolk impaler ; trident ego:flaming good_item |\
             trident ego:freezing good_item | trident ego:protection good_item |\
             trishula w:5 . robe w:15 | pearl dragon scales w:1 / \
          merfolk javelineer ; javelin ego:silver w:20 | javelin /\
          merfolk aquamancer
-MONS:    cherub
-KMONS:   H = angel / daeva w:3
+MONS:    cherub, apis
+KMONS:   H = angel
 KMONS:   P = plant
 KMONS:   s = sacred lotus
 KITEM:   H = barnacled rune of Zot
@@ -3003,74 +3826,75 @@ KFEAT:   F = altar_the_shining_one
 KFEAT:   s = w
 SHUFFLE: Hh / Ii / Jj, DEF
 SUBST:   IJ = |, ij = .
-NSUBST:  < = 1:( / 1:[ / 1:{ / *: <''
+NSUBST:  < = 1:( / 1:[ / 1:{ / * = <
 SUBST:   - = W:30 ' P:1, _ = W:5 ':15 P:1
-SUBST:   3 = 330, 0 = 0...
-NSUBST:  4 = 2:4 / * = 4...
+SUBST:   3 = 330, 0 = 0....
+NSUBST:  4 = 2 = 44455 / 1:5... / * = 4...
 NSUBST:  ' = 8 = 1''' / 24 = 2''' / * = P''''''''''
+NSUBST:  q = 2:c / 2 = c' / *:', r = 2:c / 2 = c' / *:', s = 2:c / 2 = c' / *:'
 TILE:    G = dngn_statue_angel
 FTILE:   12P'~([{< = floor_grass
-FTILE:   034|DEFGOc+. = floor_limestone
+FTILE:   0345|DEFGOc+. = floor_limestone
 : set_border_fill_type("open_sea")
 MAP
-wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
-wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
-wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
-wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
-wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
-wwwwwwwwwwwwwwwwwwwwwwwwww-----wwwwwwwwwwwwwwwwwwwwwwwwww
-wwwwwwwwwwwwwwwwwwwwwwww---ccc----wwwwwwwwwwwwwwwwwwwwwww
-wwwwwwwwwwwwwwwwwww------cccHccc------wwwwwwwwwwwwwwwwwww
-wwwwwwwwwwwwwwwwww------cc|3h3|cc------wwwwwwwwwwwwwwwwww
-wwwwwwwwwwwwwwwww----___c3.000.3c___----wwwwwwwwwwwwwwwww
-wwwwwwwwwwwwwwww----__'cc...3...cc''__---wwwwwwwwwwwwwwww
-wwwwwwwwwwwwwwww---__''c3.0ccc0.3c''__---wwwwwwwwwwwwwwww
-wwwwwwwwwwwwwww----_c''c40ccDcc04c''c__---wwwwwwwwwwwwwww
-wwwwwwwwwwwwwww---_cc''c0.G000G.0c''cc_---wwwwwwwwwwwwwww
-wwwwwwwwwwwwwww--_cc'''cc...3...cc'''c_----wwwwwwwwwwwwww
-wwwwwwwwwwwwww---_c'''''c.......c''''cc----wwwwwwwwwwwwww
-wwwwwwwwwwwwww---_c'''''cc.....cc'''''c_---wwwwwwwwwwwwww
-wwwwwwwwwwwwww---_'''''''ccc.ccc''''''c_---wwwwwwwwwwwwww
-wwwwwwwwwwwwww--__'''''''''c+c'''''''''__---wwwwwwwwwwwww
-wwwwwwwwwwwww---__'''''''''''''''''''''__---wwwwwwwwwwwww
-wwwwwwwwwwwww---_'''''''''''''''''''''''_---wwwwwwwwwwwww
-wwwwwwwwwwwww---_'''''''''''''''''''''''_---wwwwwwwwwwwww
-wwwwwwwwwwwww---_'''''''''''''''''''''''_----wwwwwwwwwwww
-wwwwwwwwwwwwww--__'''''''''''''''''''''__--wwwwwwwwwwwwww
-wwwwwwwwwwwwsww--___'''''''~~~''''''___--wwwswwwwwwwwwwww
-wwwwwwwwwwwwwwwww--___'cc''~<~''cc'__--wwwwwwwwwwwwwwwwww
-wwwwwwwwwwww-wwwwww--___cc'~~~'cc__--wwwwww---wwwwwwwwwww
-wwwwwwwwwww----wwwwww--__ccccccc_--wwwwww-----wwwwwwwwwww
-wwwwwwwwwww------wwwwww--ccccccc-wwwwww--__---wwwwwwwwwww
-wwwwwwwwwww---__---wwwwwW--~~~--Wwwww--__'_----wwwwwwwwww
-wwwwwwwwwww--______--wwwwW_~<~_WWww---__''_----wwwwwwwwww
-wwwwwwwwww---__''''_---wW--~~~------___''''_---wwwwwwwwww
-wwwwwwwwww--___'''''__---cc---cc--___''''''_---wwwwwwwwww
-wwwwwwwwww--__''''''cc___ccWwWcc___cc''''''__---wwwwwwwww
-wwwwwwwwww--_''''''''ccc__-www-__ccc'''''''__---wwwwwwwww
-wwwwwwwww---_''''''''~~cc_-www-_cc~~'''''''__---wwwwwwwww
-wwwwwwwww--__''''''''~<~c_-www-_c~<~''''''''_---wwwwwwwww
-wwwwwwwww--_'''''''''~~~c_-www-_cc~~'''''''''_---wwwwwwww
-wwwwwwwww--_c+c'''''''''c_--www-_c''''''''c+c_---wwwwwwww
-wwwwwwww--ccc.ccc''''''''__-www-_c''''''ccc.ccc--wwwwwwww
-wwwwwwww-cc.....cc'''''''__-www-_''''''cc.....cc-wwwwwwww
-wwwwwwww-c.......c'''''''__-www-_''''''c.......c--wwwwwww
-wwwwwww-cc...3...cc''''''__-www-_'''''cc...3...cc-wwwwwww
-wwwwwww-c0.G000G.0c'''''c__-www-_c''''c0.G000G.0c-wwwwwww
-wwwwwww-c40ccEcc04c''''cc_-www--_c''''c40ccFcc04c-wwwwwww
-wwwwwww-c3.0ccc0.3c''ccc__-www-__ccc''c3.0ccc0.3c-wwwwwww
-wwwwwww-cc...3...cc'_____--www-______'cc...3...cc-wwwwwww
-wwwwwwww-c3.000.3c_______-www-_________c3.000.3c-wwwwwwww
-wwwwwwww-cc|3i3|cc___-----www-------___cc|3j3|cc-wwwwwwww
-wwwwwwwww-cccIccc---------www-----------cccJccc-wwwwwwwww
-wwwwwwwwww--ccc----------www--------------ccc--wwwwwwwwww
-wwwwwwwwwww--------------wsw------------------wwwwwwwwwww
-wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
-wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
-wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
-wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
-wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
-wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
+wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
+wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
+wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
+wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
+wwwwwwwwwwwwwwwwwwwwwwwwwww-----wwwwwwwwwwwwwwwwwwwwwwwwwww
+wwwwwwwwwwwwwwwwwwwwwwwww---ccc----wwwwwwwwwwwwwwwwwwwwwwww
+wwwwwwwwwwwwwwwwwwww------cccHccc------wwwwwwwwwwwwwwwwwwww
+wwwwwwwwwwwwwwwwwww------cc|3h3|cc------wwwwwwwwwwwwwwwwwww
+wwwwwwwwwwwwwwwwww----___c3.000.3c___----wwwwwwwwwwwwwwwwww
+wwwwwwwwwwwwwwwww----__'cc...3...cc''__---wwwwwwwwwwwwwwwww
+wwwwwwwwwwwwwwwww---__''c3.0ccc0.3c''__---wwwwwwwwwwwwwwwww
+wwwwwwwwwwwwwwww----_c''c40ccDcc04c''c__---wwwwwwwwwwwwwwww
+wwwwwwwwwwwwwwww---_cc''c0.G000G.0c''cc_---wwwwwwwwwwwwwwww
+wwwwwwwwwwwwwwww--_cc'''cc...3...cc'''c_----wwwwwwwwwwwwwww
+wwwwwwwwwwwwwww---_c'''''c.......c''''cc----wwwwwwwwwwwwwww
+wwwwwwwwwwwwwww---_c'''''cc.....cc'''''c_---wwwwwwwwwwwwwww
+wwwwwwwwwwwwwww---_'''''''ccc.ccc''''''c_---wwwwwwwwwwwwwww
+wwwwwwwwwwwwwww--__'''''''''c+c'''''''''__---wwwwwwwwwwwwww
+wwwwwwwwwwwwww---__'''''''''''''''''''''__---wwwwwwwwwwwwww
+wwwwwwwwwwwwww---_''''''''''c'c''''''''''_---wwwwwwwwwwwwww
+wwwwwwwwwwwwww---_'''''''''''''''''''''''_---wwwwwwwwwwwwww
+wwwwwwwwwwwwww---_'''''''''''''''''''''''_---wwwwwwwwwwwwww
+wwwwwwwwwwwwww---_'''''''''''''''''''''''_----wwwwwwwwwwwww
+wwwwwwwwwwwwwww--__''''''''qq~qq''''''''__--wwwwwwwwwwwwwww
+wwwwwwwwwwwwwsww--___''''''qqqqq'''''___--wwwswwwwwwwwwwwww
+wwwwwwwwwwwwwwwwww--___'cc'~q<q~'cc'__--wwwwwwwwwwwwwwwwwww
+wwwwwwwwwwww--wwwwww--___cc~~~~~cc__--wwwwww----wwwwwwwwwww
+wwwwwwwwwww-----wwwwww--__ccccccc_--wwwwww------wwwwwwwwwww
+wwwwwwwwwww-------wwwwww--ccccccc-wwwwww--__----wwwwwwwwwww
+wwwwwwwwwww----__---wwwwwW--~~~--Wwwww--__'_-----wwwwwwwwww
+wwwwwwwwwww---______--wwwwc_~<~_cWww---__''_-----wwwwwwwwww
+wwwwwwwww----__''''c_---wW--~~~------___c''''_----wwwwwwwww
+wwwwwwwww---___'''''c__---cc---cc--___cc'''''_----wwwwwwwww
+wwwwwwwww---__'''''''cc___ccWwWcc___cc'''''''__----wwwwwwww
+wwwwwwwww---_'''''''r'ccc__-www-__ccc's''''''__----wwwwwwww
+wwwwwwww----_'''''''r'~~cc_-www-_cc~~'s''''''__----wwwwwwww
+wwwwwwww---_c'c'''''''r<~c_-www-_c~<s'''''''c'c----wwwwwwww
+wwwwwwww---_''''''''''rr~c_-www-_cc~s''''''''''_----wwwwwww
+wwwwwwww---_c+c''''''''''c_--www-_c'''s'''''c+c_----wwwwwww
+wwwwwww---ccc.ccc''''''rr'__-www-_c''ss'''ccc.ccc---wwwwwww
+wwwwwww--cc.....cc''''''''__-www-_'''''''cc.....cc--wwwwwww
+wwwwwww--c.......c''''''''__-www-_'''''''c.......c---wwwwww
+wwwwww--cc...3...cc'''''''__-www-_''''''cc...3...cc--wwwwww
+wwwwww--c0.G000G.0c''''''c__-www-_c'''''c0.G000G.0c--wwwwww
+wwwwww--c40ccEcc04c'''''cc_-www--_c'''''c40ccFcc04c--wwwwww
+wwwwww--c3.0ccc0.3c'''ccc__-www-__ccc'''c3.0ccc0.3c--wwwwww
+wwwwww--cc...3...cc''_____--www-______''cc...3...cc--wwwwww
+wwwwwww--c3.000.3c________-www-__________c3.000.3c--wwwwwww
+wwwwwww--cc|3i3|cc____-----www-------____cc|3j3|cc--wwwwwww
+wwwwwwww--cccIccc----------www------------cccJccc--wwwwwwww
+wwwwwwwww---ccc-----------www---------------ccc---wwwwwwwww
+wwwwwwwwww----------------wsw--------------------wwwwwwwwww
+wwwwwwwwwww--------------wwwww------------------wwwwwwwwwww
+wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
+wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
+wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
+wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
+wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
 ENDMAP
 
 NAME: shoals_end_hellmonk_storm_palace
@@ -3081,7 +3905,7 @@ WEIGHT: 3
 MONS:   water elemental / air elemental w:5, wind drake / water nymph
 MONS:   merfolk impaler / merfolk javelineer w:5 / merfolk aquamancer w:5
 SUBST:  + : ++., p : ccc+., q : ccc+., r : ccc+., s = W.c
-SUBST:  1 = 011..., 2 = 2., 3 = 33.
+SUBST:  1 = 011...., 2 = 2., 3 = 33.
 NSUBST: ; = 1:{ / 1:[ / 1:( / * = <.
 SUBVAULT: D : storm_palace_rune
 SUBVAULT: E : storm_palace_corner
@@ -3090,6 +3914,7 @@ SUBVAULT: H : storm_palace_corner
 SUBVAULT: J : storm_palace_corner
 TILE:     G = dngn_statue_mermaid w:25 / dngn_statue_polearm / \
               dngn_statue_dragon / dngn_statue_maw
+LFLOORTILE: floor_sprouting_ruin
 MAP
 cccccccccccccccccccccccccccccccccccccccccccccccc
 cccccccccccccccccccccccccccccccccccccccccccccccc
@@ -3149,7 +3974,7 @@ KITEM:  O = barnacled rune of Zot
 KITEM:  R = |, azure gem
 KITEM:  | = superb_item
 KFEAT:  |RO = shallow_water
-NSUBST: | = 1:O / 1:R / *:|, 1 = 4 = 8. / * = 1..
+NSUBST: | = 1:O / 1:R / *:|, 1 = 3 = 8. / * = 1..
 SUBST:  p : W., q : W., r : W., S : W.
 MAP
 cccc..pppppppppp..cccc
@@ -3183,7 +4008,7 @@ KMONS:  O = patrolling storm dragon / patrolling titan
 KMONS:  P = plant
 KITEM:  O = barnacled rune of Zot
 KITEM:  R = |, azure gem
-NSUBST: | = 1:O / 1:R / *:|, 1 = 4 = 8. / * = 1..
+NSUBST: | = 1:O / 1:R / *:|, 1 = 3 = 8. / * = 1..
 SUBST:  . = P......
 MAP
 c....................c
@@ -3216,7 +4041,7 @@ MONS:   merfolk aquamancer / merfolk javelineer / merfolk impaler
 KMONS:  O = patrolling storm dragon / patrolling titan
 KITEM:  O = barnacled rune of Zot
 KITEM:  R = |, azure gem
-NSUBST: | = 1:O / 1:R / *:|, 1 = 4 = 8. / * = 1..
+NSUBST: | = 1:O / 1:R / *:|, 1 = 3 = 8. / * = 1..
 SUBST:  p : W., q: W., . = W..., c = cc.
 TILE:   G = dngn_statue_mermaid w:25 / dngn_statue_polearm / \
             dngn_statue_dragon / dngn_statue_maw

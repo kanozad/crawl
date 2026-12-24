@@ -55,9 +55,6 @@
     <ClCompile Include="..\branch.cc">
       <Filter>cc</Filter>
     </ClCompile>
-    <ClCompile Include="..\butcher.cc">
-      <Filter>cc</Filter>
-    </ClCompile>
     <ClCompile Include="..\chardump.cc">
       <Filter>cc</Filter>
     </ClCompile>
@@ -364,9 +361,6 @@
     <ClCompile Include="..\spl-transloc.cc">
       <Filter>cc</Filter>
     </ClCompile>
-    <ClCompile Include="..\spl-tornado.cc">
-      <Filter>cc</Filter>
-    </ClCompile>
     <ClCompile Include="..\spl-summoning.cc">
       <Filter>cc</Filter>
     </ClCompile>
@@ -424,9 +418,6 @@
     <ClCompile Include="..\scroller.cc">
       <Filter>cc</Filter>
     </ClCompile>
-    <ClCompile Include="..\rot.cc">
-      <Filter>cc</Filter>
-    </ClCompile>
     <ClCompile Include="..\religion.cc">
       <Filter>cc</Filter>
     </ClCompile>
@@ -454,6 +445,11 @@
     <ClCompile Include="..\potion.cc">
       <Filter>cc</Filter>
     </ClCompile>
+    <ClCompile Include="..\piety-info.cc">
+      <Filter>cc</Filter>
+    </ClCompile>
+    <ClCompile Include="..\player-notices.cc">
+      <Filter>cc</Filter>
     <ClCompile Include="..\player-stats.cc">
       <Filter>cc</Filter>
     </ClCompile>
@@ -730,6 +726,9 @@
     <ClCompile Include="..\l-dgn.cc">
       <Filter>cc</Filter>
     </ClCompile>
+    <ClCompile Include="..\l-autofight.cc">
+      <Filter>cc</Filter>
+    </ClCompile>
     <ClCompile Include="..\l-crawl.cc">
       <Filter>cc</Filter>
     </ClCompile>
@@ -797,9 +796,6 @@
       <Filter>cc</Filter>
     </ClCompile>
     <ClCompile Include="..\god-companions.cc">
-      <Filter>cc</Filter>
-    </ClCompile>
-    <ClCompile Include="..\god-blessing.cc">
       <Filter>cc</Filter>
     </ClCompile>
     <ClCompile Include="..\god-abil.cc">
@@ -925,6 +921,43 @@
     <ClCompile Include="..\rltiles\tiledef-wall.cc">
       <Filter>rtiles_generated</Filter>
     </ClCompile>
+    <ClCompile Include="..\outer-menu.cc" />
+    <ClCompile Include="..\maybe-bool.cc">
+      <Filter>cc</Filter>
+    </ClCompile>
+    <ClCompile Include="..\death-curse.cc">
+      <Filter>cc</Filter>
+    </ClCompile>
+    <ClCompile Include="..\spl-vortex.cc">
+      <Filter>cc</Filter>
+    </ClCompile>
+    <ClCompile Include="..\zot.cc">
+      <Filter>cc</Filter>
+    </ClCompile>
+    <ClCompile Include="..\corpse.cc">
+      <Filter>cc</Filter>
+    </ClCompile>
+    <ClCompile Include="..\known-items.cc">
+      <Filter>cc</Filter>
+    </ClCompile>
+    <ClCompile Include="..\target-compass.cc">
+      <Filter>cc</Filter>
+    </ClCompile>
+    <ClCompile Include="..\precision-menu.cc">
+      <Filter>cc</Filter>
+    </ClCompile>
+    <ClCompile Include="..\ng-init-branches.cc">
+      <Filter>cc</Filter>
+    </ClCompile>
+    <ClCompile Include="..\branch-data-json.cc">
+      <Filter>cc</Filter>
+    </ClCompile>
+    <ClCompile Include="..\mon-aura.cc">
+      <Filter>cc</Filter>
+    </ClCompile>
+    <ClCompile Include="..\mon-lurk.cc">
+      <Filter>cc</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\ability.h">
@@ -1021,9 +1054,6 @@
       <Filter>h</Filter>
     </ClInclude>
     <ClInclude Include="..\build.h">
-      <Filter>h</Filter>
-    </ClInclude>
-    <ClInclude Include="..\butcher.h">
       <Filter>h</Filter>
     </ClInclude>
     <ClInclude Include="..\caction-type.h">
@@ -1200,9 +1230,6 @@
     <ClInclude Include="..\duration-type.h">
       <Filter>h</Filter>
     </ClInclude>
-    <ClInclude Include="..\confirm-level-type.h">
-      <Filter>h</Filter>
-    </ClInclude>
     <ClInclude Include="..\enchant-type.h">
       <Filter>h</Filter>
     </ClInclude>
@@ -1315,9 +1342,6 @@
       <Filter>h</Filter>
     </ClInclude>
     <ClInclude Include="..\god-abil.h">
-      <Filter>h</Filter>
-    </ClInclude>
-    <ClInclude Include="..\god-blessing.h">
       <Filter>h</Filter>
     </ClInclude>
     <ClInclude Include="..\god-companions.h">
@@ -1704,6 +1728,9 @@
     <ClInclude Include="..\perlin.h">
       <Filter>h</Filter>
     </ClInclude>
+    <ClInclude Include="..\piety-info.h">
+      <Filter>cc</Filter>
+    </ClInclude>
     <ClInclude Include="..\place.h">
       <Filter>h</Filter>
     </ClInclude>
@@ -1722,6 +1749,8 @@
     <ClInclude Include="..\player-equip.h">
       <Filter>h</Filter>
     </ClInclude>
+    <ClInclude Include="..\player-notices.h">
+      <Filter>h</Filter>
     <ClInclude Include="..\player-reacts.h">
       <Filter>h</Filter>
     </ClInclude>
@@ -1768,9 +1797,6 @@
       <Filter>h</Filter>
     </ClInclude>
     <ClInclude Include="..\ray.h">
-      <Filter>h</Filter>
-    </ClInclude>
-    <ClInclude Include="..\reach-type.h">
       <Filter>h</Filter>
     </ClInclude>
     <ClInclude Include="..\recite-eligibility.h">
@@ -2112,13 +2138,7 @@
     <ClInclude Include="..\transformation.h">
       <Filter>h</Filter>
     </ClInclude>
-    <ClInclude Include="..\trap-def.h">
-      <Filter>h</Filter>
-    </ClInclude>
     <ClInclude Include="..\traps.h">
-      <Filter>h</Filter>
-    </ClInclude>
-    <ClInclude Include="..\trap-type.h">
       <Filter>h</Filter>
     </ClInclude>
     <ClInclude Include="..\travel.h">
@@ -2251,6 +2271,44 @@
       <Filter>rtiles_generated</Filter>
     </ClInclude>
     <ClInclude Include="..\rltiles\tiledef-wall.h">
+      <Filter>rtiles_generated</Filter>
+    </ClInclude>
+    <ClInclude Include="..\branch-data-json.h" />
+    <ClInclude Include="..\easy-confirm-type.h" />
+    <ClInclude Include="..\filter-enum.h" />
+    <ClInclude Include="..\mon-explode.h" />
+    <ClInclude Include="..\outer-menu.h" />
+    <ClInclude Include="..\death-curse.h">
+      <Filter>h</Filter>
+    </ClInclude>
+    <ClInclude Include="..\zot.h">
+      <Filter>h</Filter>
+    </ClInclude>
+    <ClInclude Include="..\corpse.h">
+      <Filter>h</Filter>
+    </ClInclude>
+    <ClInclude Include="..\known-items.h">
+      <Filter>h</Filter>
+    </ClInclude>
+    <ClInclude Include="..\target-compass.h">
+      <Filter>h</Filter>
+    </ClInclude>
+    <ClInclude Include="..\precision-menu.h">
+      <Filter>h</Filter>
+    </ClInclude>
+    <ClInclude Include="..\ng-init-branches.h">
+      <Filter>h</Filter>
+    </ClInclude>
+    <ClInclude Include="..\mon-aura.h">
+      <Filter>h</Filter>
+    </ClInclude>
+    <ClInclude Include="..\mon-lurk.h">
+      <Filter>h</Filter>
+    </ClInclude>
+    <ClInclude Include="..\tile-env.h">
+      <Filter>h</Filter>
+    </ClInclude>
+    <ClInclude Include="..\rltiles\status-icon-sizes.h">
       <Filter>rtiles_generated</Filter>
     </ClInclude>
   </ItemGroup>

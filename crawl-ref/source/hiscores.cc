@@ -660,13 +660,14 @@ static const char *kill_method_names[] =
     "mon", "pois", "cloud", "beam", "lava", "water",
     "stupidity", "weakness", "clumsiness", "trap", "leaving", "winning",
     "quitting", "wizmode", "draining", "starvation", "freezing", "burning",
-    "wild_magic", "xom", "rotting", "targeting", "spore",
+    "wild_magic", "xom", "rotting", "targeting", "death_explosion",
     "tso_smiting", "petrification", "something",
     "falling_down_stairs", "acid", "curare",
     "beogh_smiting", "divine_wrath", "bounce", "reflect", "self_aimed",
     "falling_through_gate", "disintegration", "headbutt", "rolling",
     "mirror_damage", "spines", "frailty", "barbs", "being_thrown",
-    "collision", "zot", "constriction", "exploremode",
+    "collision", "zot", "constriction", "exploremode", "blinking",
+    "death curse",
 };
 
 static const char *_kill_method_name(kill_method_type kmt)
@@ -1345,10 +1346,7 @@ void scorefile_entry::init_death_cause(int dam, mid_t dsrc,
     death_type   = dtype;
     damage       = dam;
 
-    // Try searching for both a living monster and a dead-but-cached monster
-    const monster *source_monster = monster_by_mid(death_source)
-                                     ? monster_by_mid(death_source)
-                                     : cached_monster_copy_by_mid(death_source);
+    const monster *source_monster = monster_by_mid(death_source, false, /*allow_dead=*/true);
     if (source_monster)
         killer_map = source_monster->originating_map();
 
@@ -1394,10 +1392,7 @@ void scorefile_entry::init_death_cause(int dam, mid_t dsrc,
             // is alive (for notes), so make sure we don't reveal info we
             // shouldn't.
             if (you.hp <= 0)
-            {
-                set_ident_flags(env.item[mons->inv[MSLOT_WEAPON]],
-                                 ISFLAG_IDENT_MASK);
-            }
+                identify_item(env.item[mons->inv[MSLOT_WEAPON]]);
 
             // Setting this is redundant for dancing weapons, however
             // we do care about the above identification. -- bwr
@@ -1419,12 +1414,14 @@ void scorefile_entry::init_death_cause(int dam, mid_t dsrc,
         if (death || you.can_see(*mons))
             death_source_name = mons->full_name(desc);
 
-        // Some shadows have names
-        if (mons_is_player_shadow(*mons) && mons->mname.empty())
+        if (mons_is_player_shadow(*mons))
             death_source_name = "their own shadow"; // heh
 
         if (mons->mid == MID_YOU_FAULTLESS)
             death_source_name = "themself";
+
+        if (mons->mid == MID_ANON_FRIEND)
+            death_source_name = "an ally";
 
         if (mons->has_ench(ENCH_SHAPESHIFTER))
             death_source_name += " (shapeshifter)";
@@ -1448,6 +1445,11 @@ void scorefile_entry::init_death_cause(int dam, mid_t dsrc,
             _strip_to(indirectkiller, " by ");
             _strip_to(indirectkiller, "ed to "); // "attached to" and similar
             _strip_to(indirectkiller, "ed from "); // "spawned from" and similar
+
+            // XXX: We want to keep a more appropriate death message, but still
+            //      link the deaths to Cassandra for tracking purposes.
+            if (indirectkiller == "an inevitable fate")
+                indirectkiller = "Cassandra";
 
             vector<string> path_parts;
             for (const auto &bl : blame)
@@ -1495,6 +1497,16 @@ void scorefile_entry::init_death_cause(int dam, mid_t dsrc,
     {
         death_source_name = you.props[STICKY_FLAMER_KEY].get_string();
         auxkilldata = you.props[STICKY_FLAME_AUX_KEY].get_string();
+    }
+
+    // Deaths without a living source must (at least in modern Crawl) be from Flooding.
+    if (death_type == KILLED_BY_WATER && !source_monster)
+        death_source_name = you.props[WATER_HOLDER_NAME_KEY].get_string();
+
+    if (death_type == KILLED_BY_BLINKING)
+    {
+        death_source_name = you.props[BLINKITIS_SOURCE_KEY].get_string();
+        auxkilldata = you.props[BLINKITIS_AUX_KEY].get_string();
     }
 }
 
@@ -1661,10 +1673,8 @@ void scorefile_entry::init(time_t dt)
     points = 0;
     bool base_score = true;
 
-    dlua.pushglobal("dgn.persist.calc_score");
-    lua_pushboolean(dlua, death_type == KILLED_BY_WINNING);
-    if (dlua.callfn(nullptr, 1, 2))
-        dlua.fnreturns(">db", &points, &base_score);
+    dlua.callfn("dgn.persist.calc_score", "b>db",
+                death_type == KILLED_BY_WINNING, &points, &base_score);
 
     num_runes      = runes_in_pack();
     num_diff_runes = num_runes;
@@ -1763,7 +1773,7 @@ void scorefile_entry::init(time_t dt)
     god = you.religion;
     if (!you_worship(GOD_NO_GOD))
     {
-        piety   = you.piety;
+        piety   = you.raw_piety;
         penance = you.penance[you.religion];
     }
 
@@ -2031,8 +2041,10 @@ scorefile_entry::character_description(death_desc_verbosity verbosity) const
     // Please excuse the following bit of mess in the name of flavour ;)
     if (verbose)
     {
-        desc = make_stringf("%8d %s the %s (level %d",
-                  points, name.c_str(), title.c_str(), lvl);
+        desc = make_stringf("%8d %s%s%s (level %d",
+                  points, name.c_str(),
+                  player_title_prefix(title).c_str(),
+                  title.c_str(), lvl);
     }
     else
     {
@@ -2476,6 +2488,20 @@ string scorefile_entry::death_description(death_desc_verbosity verbosity) const
         needs_damage = true;
         break;
 
+    case KILLED_BY_BLINKING:     // disjunction darts
+        if (terse)
+            desc += "disjoined";
+        else if (!death_source_desc().empty())
+        {
+            desc += "Disjoined by " + death_source_desc();
+
+            if (!auxkilldata.empty())
+                needs_beam_cause_line = true;
+        }
+
+        needs_damage = true;
+        break;
+
     case KILLED_BY_WILD_MAGIC:
         if (auxkilldata.empty())
             desc += terse? "wild magic" : "Killed by wild magic";
@@ -2581,7 +2607,7 @@ string scorefile_entry::death_description(death_desc_verbosity verbosity) const
         if (terse)
         {
             if (death_source_name.empty())
-                desc += "spore";
+                desc += "death explosion";
             else
                 desc += death_source_name;
         }
@@ -2589,7 +2615,7 @@ string scorefile_entry::death_description(death_desc_verbosity verbosity) const
         {
             desc += "Killed by an exploding ";
             if (death_source_name.empty())
-                desc += "spore";
+                desc += "monster";
             else
                 desc += death_source_name;
         }
@@ -2609,6 +2635,29 @@ string scorefile_entry::death_description(death_desc_verbosity verbosity) const
     case KILLED_BY_PETRIFICATION:
         desc += terse? "petrified" : "Turned to stone";
         break;
+
+    case KILLED_BY_DEATH_CURSE:
+    {
+        if (!auxkilldata.empty())
+        {
+            desc += (terse ? "" : "Slain by ") + auxkilldata;
+            if (!terse && !death_source_name.empty())
+                desc += "\n             ... wielded by " + death_source_name;
+        }
+        else if (terse)
+        {
+
+            desc += death_source_name.empty() ? "a death curse"
+                    : death_source_name + " death curse";
+        }
+        else
+        {
+            desc += "Slain by " + apostrophise(death_source_desc())
+                                + "'s death curse";
+        }
+        needs_damage = true;
+        break;
+    }
 
     case KILLED_BY_SOMETHING:
         if (!auxkilldata.empty())
@@ -2878,24 +2927,31 @@ string scorefile_entry::death_description(death_desc_verbosity verbosity) const
                 if (you.duration[DUR_PARALYSIS])
                 {
                     desc += "... while paralysed";
-                    if (you.props.exists(PARALYSED_BY_KEY))
-                    {
-                        desc += " by "
-                                + you.props[PARALYSED_BY_KEY].get_string();
-                    }
+                    if (you.props.exists(DISABLED_BY_KEY))
+                        desc += " by " + you.props[DISABLED_BY_KEY].get_string();
+
                     desc += _hiscore_newline_string();
                 }
                 else if (you.duration[DUR_PETRIFIED])
                 {
                     desc += "... while petrified";
-                    if (you.props.exists(PETRIFIED_BY_KEY))
-                    {
-                        desc += " by "
-                                + you.props[PETRIFIED_BY_KEY].get_string();
-                    }
+                    if (you.props.exists(DISABLED_BY_KEY))
+                        desc += " by " + you.props[DISABLED_BY_KEY].get_string();
+
                     desc += _hiscore_newline_string();
                 }
-
+                else if (you.duration[DUR_SLEEP])
+                {
+                    desc += "... while put to sleep";
+                    if (you.props.exists(DISABLED_BY_KEY))
+                        desc += " by " + you.props[DISABLED_BY_KEY].get_string();
+                }
+                else if (you.duration[DUR_VEXED])
+                {
+                    desc += "... while vexed";
+                    if (you.props.exists(DISABLED_BY_KEY))
+                        desc += " by " + you.props[DISABLED_BY_KEY].get_string();
+                }
             }
         }
     }
@@ -3122,7 +3178,7 @@ void mark_milestone(const string &type, const string &milestone,
     lastmilestone = milestone;
     lastturn      = you.num_turns;
 
-    const scorefile_entry se(0, MID_NOBODY, KILL_MISC, nullptr);
+    const scorefile_entry se(0, MID_NOBODY, KILL_NON_ACTOR, nullptr);
     se.set_base_xlog_fields();
     xlog_fields xl = se.get_fields();
     if (!origin_level.empty())
@@ -3168,7 +3224,7 @@ void mark_milestone(const string &type, const string &milestone,
 #if defined(USE_TILE_WEB) || defined(DGL_WHEREIS)
 static xlog_fields _xlog_status(const char *status)
 {
-    const scorefile_entry se(0, MID_NOBODY, KILL_MISC, nullptr);
+    const scorefile_entry se(0, MID_NOBODY, KILL_NON_ACTOR, nullptr);
     se.set_base_xlog_fields();
     xlog_fields xl = se.get_fields();
     xl.add_field("time", "%s", make_date_string(time(nullptr)).c_str());

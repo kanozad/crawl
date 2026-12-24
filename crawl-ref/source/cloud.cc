@@ -11,10 +11,12 @@
 
 #include <algorithm>
 
+#include "act-iter.h"
 #include "areas.h"
 #include "art-enum.h"
 #include "colour.h"
 #include "coordit.h"
+#include "delay.h"
 #include "dungeon.h"
 #include "english.h"
 #include "god-conduct.h"
@@ -22,6 +24,7 @@
 #include "level-state-type.h"
 #include "libutil.h" // testbits
 #include "los.h"
+#include "losglobal.h"
 #include "mapmark.h"
 #include "map-knowledge.h"
 #include "melee-attack.h"
@@ -181,7 +184,7 @@ static const cloud_data clouds[] = {
     // CLOUD_PETRIFY,
     { "calcifying dust",  nullptr,              // terse, verbose name
       WHITE,                                    // colour
-      { TILE_CLOUD_PETRIFY, CTVARY_RANDOM },    // tile
+      { TILE_CLOUD_PETRIFY, CTVARY_DUR },       // tile
       BEAM_PETRIFYING_CLOUD, {},                // beam_effect & damage
       true,                                     // opacity
     },
@@ -222,7 +225,7 @@ static const cloud_data clouds[] = {
     // CLOUD_MUTAGENIC,
     { "mutagenic fog",  nullptr,                // terse, verbose name
       ETC_MUTAGENIC,                            // colour
-      { TILE_ERROR, CTVARY_NONE },              // tile
+      { TILE_ERROR, CTVARY_MUTAGENIC },         // tile
     },
     // CLOUD_MAGIC_TRAIL,
     { "magical condensation", nullptr,          // terse, verbose name
@@ -232,7 +235,7 @@ static const cloud_data clouds[] = {
     // CLOUD_VORTEX,
     { "whirling frost", nullptr,                // terse, verbose name
       ETC_VORTEX,                               // colour
-      { TILE_ERROR },                           // tile
+      { TILE_ERROR, CTVARY_VORTEX },            // tile
     },
     // CLOUD_DUST,
     { "sparse dust",  nullptr,                  // terse, verbose name
@@ -304,8 +307,8 @@ static const cloud_data clouds[] = {
       ETC_FIRE,                                   // colour
       { TILE_CLOUD_FLAME, CTVARY_RANDOM },        // tile
     },
-    // CLOUD_DEGENERATION,
-    { "degeneration",  nullptr,                   // terse, verbose name
+    // CLOUD_ALCOHOL,
+    { "alcoholic mist",  nullptr,                 // terse, verbose name
       ETC_DARK,                                   // colour
       { TILE_CLOUD_DEGENERATION, CTVARY_NONE },   // tile
       BEAM_NONE, {},                              // beam & damage
@@ -321,6 +324,46 @@ static const cloud_data clouds[] = {
       ETC_ELECTRICITY,                                   // colour
       { TILE_CLOUD_ELECTRICITY, CTVARY_RANDOM },        // tile
     },
+    // CLOUD_FAINT_MIASMA,
+    { "faint pestilence", nullptr,                // terse, verbose name
+      DARKGREY,                                      // colour
+      { TILE_CLOUD_FAINT_MIASMA, CTVARY_RANDOM },    // tile
+    },
+    // CLOUD_MAGNETISED_DUST,
+    { "magnetised fragments", nullptr,                  // terse, verbose name
+      ETC_ELECTRICITY,                                 // colour
+      { TILE_CLOUD_MAGNETISED_DUST, CTVARY_RANDOM },   // tile
+    },
+    // CLOUD_BATS,
+    { "bats", nullptr,                                 // terse, verbose name
+      ETC_DARK,                                        // colour
+      { TILE_CLOUD_BATS, CTVARY_DUR },                 // tile
+      BEAM_BAT_CLOUD,
+      { 4, 11, true },
+    },
+    // CLOUD_RUST,
+    { "rust", nullptr,                            // terse, verbose name
+        BROWN,                                    // colour
+        { TILE_CLOUD_RUST, CTVARY_DUR },          // tile
+        BEAM_ACID,                                // beam_effect
+        { 2, 3, false },                          // base, random damage
+      },
+    // CLOUD_GLIMMER,
+    { "glimmer", nullptr,                         // terse, verbose name
+        LIGHTMAGENTA,                             // colour
+        { TILE_CLOUD_GLIMMER, CTVARY_RANDOM },    // tile
+    },
+    // CLOUD_FAINT_FROST,
+    { "faint frost", nullptr,                     // terse, verbose name
+      BLUE,                                       // colour
+      { TILE_CLOUD_FAINT_FROST, CTVARY_RANDOM },  // tile
+    },
+    // CLOUD_BLINDING_HAZE,
+    { "blinding haze", nullptr,                   // terse, verbose name
+        BLUE,                                     // colour
+        { TILE_CLOUD_BLIND, CTVARY_DUR },         // tile
+    },
+
 };
 COMPILE_CHECK(ARRAYSZ(clouds) == NUM_CLOUD_TYPES);
 
@@ -373,8 +416,8 @@ static bool _killer_whose_match(kill_category whose, killer_type killer)
                    || killer == KILL_MON;
 
         case KC_OTHER:
-            return killer == KILL_MON_MISSILE || killer == KILL_MISCAST
-                   || killer == KILL_MISC || killer == KILL_MON;
+            return killer == KILL_MON_MISSILE
+                   || killer == KILL_NON_ACTOR || killer == KILL_MON;
 
         case KC_NCATEGORIES:
             die("kill category not matching killer type");
@@ -394,6 +437,12 @@ static void _los_cloud_changed(const coord_def& p, const cloud_type t, const clo
 {
     if (is_opaque_cloud(t) || is_opaque_cloud(old))
         los_terrain_changed(p);
+
+    // Opaque clouds reveal the presence of most invisible monsters.
+    if (is_opaque_cloud(t))
+        if (monster* mons = monster_at(p))
+            if (!mons->is_insubstantial())
+                mons->sense_if_invisible();
 }
 
 cloud_struct::cloud_struct(coord_def p, cloud_type c, int d, int spread,
@@ -551,14 +600,33 @@ static void _dissipate_cloud(cloud_struct& cloud)
         cloud.decay       -= _spread_cloud(cloud);
     }
 
+    // Faint miasma becomes proper miasma after the first tick (regardless of
+    // duration), but will not spawn beneath the player.
+    // XXX: This is currently very player-centric, but the player is also the
+    //      only possible source of this at present.
+    if (cloud.type == CLOUD_FAINT_MIASMA)
+    {
+        if (cloud.decay > 1)
+            cloud.decay = 1;
+        else if (cloud.pos != you.pos())
+        {
+            cloud.decay = random_range(50, 90);
+            cloud.type = CLOUD_MIASMA;
+        }
+        else
+            delete_cloud(cloud.pos);
+    }
+
     // Check for total dissipation and handle accordingly.
-    if (cloud.decay < 1)
+    if (cloud.decay < 1 && cloud.type != CLOUD_FAINT_MIASMA)
         delete_cloud(cloud.pos);
 }
 
 static void _handle_spectral_cloud(const cloud_struct& cloud)
 {
-    if (actor_at(cloud.pos) || !actor_by_mid(cloud.source))
+    const actor *act = actor_by_mid(cloud.source);
+
+    if (actor_at(cloud.pos) || !act)
         return;
 
     int countn = 0;
@@ -581,6 +649,9 @@ static void _handle_spectral_cloud(const cloud_struct& cloud)
                                2,   MONS_ALLIGATOR_SNAPPING_TURTLE,
                                100, RANDOM_MONSTER);
 
+    if (act->is_player())
+        basetype = RANDOM_MONSTER;
+
     monster* agent = monster_by_mid(cloud.source);
     create_monster(mgen_data(MONS_SPECTRAL_THING,
                              (cloud.whose == KC_OTHER ?
@@ -589,8 +660,8 @@ static void _handle_spectral_cloud(const cloud_struct& cloud)
                              (agent ? agent->foe : short{MHITYOU}),
                              MG_FORCE_PLACE)
                     .set_base(basetype)
-                    .set_summoned(actor_by_mid(cloud.source), 1,
-                                  SPELL_SPECTRAL_CLOUD));
+                    .set_summoned(actor_by_mid(cloud.source),
+                                  SPELL_SPECTRAL_CLOUD, summ_dur(1)));
 }
 
 void manage_clouds()
@@ -632,7 +703,7 @@ static void _maybe_leave_water(const coord_def pos)
     if (env.grid(pos) != DNGN_FLOOR || !one_chance_in(5))
         return;
 
-    if (you.pos() == pos && you.ground_level())
+    if (you.pos() == pos && !you.airborne())
         mpr("The rain has left you waist-deep in water!");
     temp_change_terrain(pos, DNGN_SHALLOW_WATER,
                         random_range(500, 1000),
@@ -703,23 +774,23 @@ void swap_clouds(coord_def p1, coord_def p2)
     _los_cloud_changed(p2, env.cloud[p2].type, env.cloud[p1].type);
 }
 
-// Places a cloud with the given stats assuming one doesn't already
-// exist at that point.
-void check_place_cloud(cloud_type cl_type, const coord_def& p, int lifetime,
-                       const actor *agent, int spread_rate, int excl_rad)
-{
-    if (!in_bounds(p) || cloud_at(p))
-        return;
-
-    place_cloud(cl_type, p, lifetime, agent, spread_rate, excl_rad);
-}
-
 bool cloud_is_stronger(cloud_type ct, const cloud_struct& cloud)
 {
-    return (is_harmless_cloud(cloud.type) && !is_opaque_cloud(cloud.type))
-           || cloud.type == CLOUD_STEAM
-           || cloud.type == CLOUD_BLASTMOTES
-           || ct == CLOUD_VORTEX; // soon gone
+    return ct != CLOUD_GLIMMER
+           && ((is_harmless_cloud(cloud.type) && !is_opaque_cloud(cloud.type))
+               || cloud.type == CLOUD_STEAM
+               || ct == CLOUD_VORTEX); // soon gone
+}
+
+// Returns whether a cloud of a given type could be placed at a given location
+bool cloud_could_place(const coord_def& loc, cloud_type ctype, const actor *agent)
+{
+    const cloud_struct *cloud = cloud_at(loc);
+    return in_bounds(loc)
+           && !cell_is_solid(loc)
+           && (!cloud || cloud_is_stronger(ctype, *cloud))
+           && (!is_sanctuary(loc) || is_harmless_cloud(ctype))
+           && (!agent || agent->see_cell_no_trans(loc));
 }
 
 /*
@@ -729,55 +800,56 @@ bool cloud_is_stronger(cloud_type ct, const cloud_struct& cloud)
  * @param cl_type     The type of cloud to place.
  * @param ctarget     The location of the cloud.
  * @param cl_range    How many turns the cloud will take to decay.
- * @param agent       Any agent that may have caused the cloud. If this is the
+ * @param orig_agent  Any agent that may have caused the cloud. If this is the
  *                    player, god conducts are applied.
  * @param spread_rate How quickly the cloud spreads.
  * @param excl_rad    How large of an exclusion radius to make around the
  *                    cloud.
  * @param do_conducts If true, apply any relevant god conducts for flame
  *                    placement.
+ *
+ * @return  Whether a cloud was actually placed at this location.
 */
-void place_cloud(cloud_type cl_type, const coord_def& ctarget, int cl_range,
-                 const actor *agent, int spread_rate, int excl_rad,
+bool place_cloud(cloud_type cl_type, const coord_def& ctarget, int cl_range,
+                 const actor *orig_agent, int spread_rate, int excl_rad,
                  bool do_conducts)
 {
+    if (!in_bounds(ctarget) || cell_is_solid(ctarget))
+        return false;
+
     if (is_sanctuary(ctarget) && !is_harmless_cloud(cl_type))
-        return;
+        return false;
 
     if (cl_type == CLOUD_INK && !feat_is_water(env.grid(ctarget)))
-        return;
+        return false;
 
     if (env.level_state & LSTATE_STILL_WINDS
         && cl_type != CLOUD_VORTEX
         && cl_type != CLOUD_INK)
     {
-        return;
+        return false;
     }
+
+    // Pretend clouds made by a marionette are from the player
+    // (Except for purposes of conducts).
+    const actor* agent = orig_agent && orig_agent->attitude() == ATT_MARIONETTE
+                            ? &you
+                            : orig_agent;
 
     const monster * const mons = monster_at(ctarget);
 
-    // Fedhas et al protect their chosen ones from damaging clouds.
-    // XX demonic guardians? This logic mostly doesn't apply because protected
-    // monsters are also cloud immune, mostly
-    if (god_protects(agent, mons)
-        && !actor_cloud_immune(*mons, cl_type))
-    {
-        return;
-    }
-
-    ASSERT(!cell_is_solid(ctarget));
-
     god_conduct_trigger conducts[3];
     kill_category whose = KC_OTHER;
-    killer_type killer  = KILL_MISC;
+    killer_type killer  = KILL_NON_ACTOR;
     mid_t source        = MID_NOBODY;
     if (agent && agent->is_player())
     {
         if (do_conducts
+            && orig_agent == &you
             && mons && mons->alive()
             && !actor_cloud_immune(*mons, cl_type))
         {
-            set_attack_conducts(conducts, *mons, you.can_see(*mons));
+            set_attack_conducts(conducts, *mons, you.aware_of(*mons));
         }
 
         whose = KC_YOU;
@@ -786,7 +858,7 @@ void place_cloud(cloud_type cl_type, const coord_def& ctarget, int cl_range,
     }
     else if (agent && agent->is_monster())
     {
-        if (agent->as_monster()->friendly())
+        if (agent->friendly())
             whose = KC_FRIENDLY;
         else
             whose = KC_OTHER;
@@ -795,9 +867,14 @@ void place_cloud(cloud_type cl_type, const coord_def& ctarget, int cl_range,
     }
 
     // There's already a cloud here. See if we can overwrite it.
+    // (Clouds can overwrite weaker cloud types OR clouds of the same type with
+    // less remaining duration)
     const cloud_struct *cloud = cloud_at(ctarget);
-    if (cloud && !cloud_is_stronger(cl_type, *cloud))
-        return;
+    if (cloud && (!cloud_is_stronger(cl_type, *cloud)
+                  && (cloud->type != cl_type || cloud->decay > cl_range * 10)))
+    {
+        return false;
+    }
 
     // If the old cloud was opaque, may need to recalculate los. It *is*
     // possible to overwrite an opaque cloud with a non-opaque one; OOD will do
@@ -807,6 +884,8 @@ void place_cloud(cloud_type cl_type, const coord_def& ctarget, int cl_range,
             _actual_spread_rate(cl_type, spread_rate), whose, killer, source,
             excl_rad);
     _los_cloud_changed(ctarget, env.cloud[ctarget].type, old);
+
+    return true;
 }
 
 bool is_opaque_cloud(cloud_type ctype)
@@ -825,6 +904,14 @@ bool cloud_is_yours_at(const coord_def &c)
     return cloud_at(c) ? YOU_KILL(cloud_at(c)->killer) : false;
 }
 
+bool harmful_cloud_at(const coord_def& pos, const actor& act)
+{
+    if (cloud_struct* cloud = cloud_at(pos))
+        return !actor_cloud_immune(act, cloud->type);
+
+    return false;
+}
+
 cloud_type random_smoke_type()
 {
     return random_choose(CLOUD_GREY_SMOKE, CLOUD_BLUE_SMOKE,
@@ -840,12 +927,15 @@ static bool _cloud_has_negative_side_effects(cloud_type cloud)
     case CLOUD_MEPHITIC:
     case CLOUD_MIASMA:
     case CLOUD_MUTAGENIC:
-    case CLOUD_DEGENERATION:
+    case CLOUD_ALCOHOL:
     case CLOUD_CHAOS:
     case CLOUD_PETRIFY:
     case CLOUD_ACID:
     case CLOUD_MISERY:
     case CLOUD_BLASTMOTES:
+    case CLOUD_BATS:
+    case CLOUD_RUST:
+    case CLOUD_BLINDING_HAZE:
         return true;
     default:
         return false;
@@ -898,6 +988,13 @@ static int _cloud_base_damage(const actor *act,
  */
 bool actor_cloud_immune(const actor &act, cloud_type type)
 {
+    // Cloud immunity doesn't prevent Blastmote explosions.
+    if (type == CLOUD_BLASTMOTES
+        && (act.is_player() || act.res_fire() < 3))
+    {
+        return false;
+    }
+
     // Qazlalites and scarfwearers get immunity to clouds.
     // and the Cloud Mage too!
     if (is_harmless_cloud(type) || act.cloud_immune())
@@ -909,18 +1006,18 @@ bool actor_cloud_immune(const actor &act, cloud_type type)
         case CLOUD_FOREST_FIRE:
             if (!act.is_player())
                 return act.res_fire() >= 3;
-            return player_equip_unrand(UNRAND_SALAMANDER)
+            return you.unrand_equipped(UNRAND_SALAMANDER)
 #if TAG_MAJOR_VERSION == 34
                    || you.has_mutation(MUT_FLAME_CLOUD_IMMUNITY)
 #endif
-                   || player_equip_unrand(UNRAND_FIRESTARTER)
+                   || you.unrand_equipped(UNRAND_FIRESTARTER)
                    || you.has_mutation(MUT_IGNITE_BLOOD);
         case CLOUD_HOLY:
             return act.res_holy_energy() >= 3;
         case CLOUD_COLD:
             if (!act.is_player())
                 return act.res_cold() >= 3;
-            return player_equip_unrand(UNRAND_FROSTBITE)
+            return you.unrand_equipped(UNRAND_FROSTBITE)
 #if TAG_MAJOR_VERSION == 34
                    || you.has_mutation(MUT_FREEZING_CLOUD_IMMUNITY)
 #endif
@@ -938,17 +1035,32 @@ bool actor_cloud_immune(const actor &act, cloud_type type)
         case CLOUD_SPECTRAL:
             return bool(act.holiness() & MH_UNDEAD)
                    || act.is_player()
-                      && have_passive(passive_t::r_spectral_mist);
+                      && (have_passive(passive_t::r_spectral_mist)
+                      || you.unrand_equipped(UNRAND_CRAB_CLAWS));
         case CLOUD_ACID:
-            return act.res_acid() > 0;
+            return act.res_corr() > 0;
         case CLOUD_STORM:
             return act.res_elec() >= 3;
         case CLOUD_MISERY:
-            return act.res_negative_energy() >= 3;
+            return act.res_negative_energy() >= 3
+                   || act.is_player()
+                      && have_passive(passive_t::r_misery);
         case CLOUD_VORTEX:
             return act.res_polar_vortex();
         case CLOUD_RAIN:
             return !act.is_fiery();
+        case CLOUD_BATS:
+            return bool(act.holiness() & MH_UNDEAD);
+        case CLOUD_RUST:
+            return act.is_player() && you.form == transformation::fortress_crab;
+        case CLOUD_BLINDING_HAZE:
+            return act.res_blind();
+        case CLOUD_MUTAGENIC:
+            return act.is_monster()
+                   && (act.type == MONS_UGLY_THING
+                       || act.type == MONS_VERY_UGLY_THING
+                       || act.type == MONS_CRAWLING_FLESH_CAGE)
+                   || act.is_peripheral();
         default:
             return false;
     }
@@ -965,22 +1077,11 @@ bool actor_cloud_immune(const actor &act, const cloud_struct &cloud)
     if (actor_cloud_immune(act, cloud.type))
         return true;
 
-    const bool player = act.is_player();
-
-    if (!player
-        && (god_protects(*act.as_monster())
-            || testbits(act.as_monster()->flags, MF_DEMONIC_GUARDIAN))
-        && (cloud.whose == KC_YOU || cloud.whose == KC_FRIENDLY)
-        && (act.as_monster()->friendly() || act.as_monster()->neutral())
-        && (cloud.whose == KC_YOU || cloud.whose == KC_FRIENDLY))
-    {
+    if (!could_harm(cloud.agent(), &act))
         return true;
-    }
 
-    int summon_type = 0;
-    act.is_summoned(nullptr, &summon_type);
-    if (!player && have_passive(passive_t::cloud_immunity)
-        && (act.as_monster()->friendly() && summon_type == MON_SUMM_AID))
+    if (have_passive(passive_t::cloud_immunity)
+        && act.was_created_by(MON_SUMM_AID))
     {
         return true;
     }
@@ -1009,7 +1110,7 @@ static int _actor_cloud_resist(const actor *act, const cloud_struct &cloud)
     case CLOUD_PETRIFY:
         return act->res_petrify();
     case CLOUD_ACID:
-        return act->res_acid();
+        return act->res_corr();
     case CLOUD_STORM:
         return act->res_elec();
     case CLOUD_MISERY:
@@ -1024,6 +1125,77 @@ static bool _mephitic_cloud_roll(const monster* mons)
 {
     return mons->get_hit_dice() >= MEPH_HD_CAP ? one_chance_in(50)
            : !x_chance_in_y(mons->get_hit_dice(), MEPH_HD_CAP);
+}
+
+static bool _blinding_haze_roll(const monster* mons)
+{
+    const int chance = max(10, 80 - (int)(pow(mons->get_hit_dice(), 1.3) * 2));
+    return x_chance_in_y(chance, 100);
+}
+
+// Attempts to shift a glimmer cloud away from the actor that stepped onto it,
+// to some unoccupied space. Deletes the cloud, if this was impossible.
+static void _try_shift_glimmer(const coord_def& pos)
+{
+    for (fair_adjacent_iterator ai(pos); ai; ++ai)
+    {
+        if (actor_at(*ai) || !cloud_could_place(*ai, CLOUD_GLIMMER, &you))
+            continue;
+
+        if (cloud_struct* cloud = cloud_at(*ai))
+        {
+            // Don't swap a *different* glimmer cloud beneath the actor.
+            if (cloud->type == CLOUD_GLIMMER)
+                continue;
+
+            swap_clouds(pos, *ai);
+        }
+        else
+            move_cloud(pos, *ai);
+
+        return;
+    }
+
+    delete_cloud(pos);
+}
+
+void enter_glimmer_cloud(const actor& triggerer, const coord_def& pos)
+{
+    if (!triggerer.is_player() || you.form != transformation::vision)
+    {
+        _try_shift_glimmer(pos);
+        return;
+    }
+
+    bolt beam(you, ZAP_GLIMMER_BOLT, 10);
+    beam.damage = get_form()->get_special_damage();
+    for (distance_iterator di(pos, true, true, you.current_vision); di; ++di)
+    {
+        if (!cell_see_cell(pos, *di, LOS_SOLID_SEE))
+            continue;
+
+        monster* mon = monster_at(*di);
+
+        if (!mon || !you.aware_of(*mon) || !could_harm_enemy(&you, mon))
+            continue;
+
+        targeting_tracer target_tracer;
+        beam.target = *di;
+        beam.fire(target_tracer);
+
+        if (target_tracer.friend_info.power == 0
+            && target_tracer.foe_info.power > 0)
+        {
+            mprf("You condense the glimmer around your %s and fire it at %s!",
+                    you.hand_name(true).c_str(), mon->name(DESC_THE).c_str());
+            beam.fire();
+            delete_cloud(pos);
+            return;
+        }
+    }
+
+    // No target found, so move cloud instead.
+    _try_shift_glimmer(pos);
 }
 
 // Applies cloud messages and side-effects and returns true if the
@@ -1078,7 +1250,7 @@ static bool _actor_apply_cloud_side_effects(actor *act,
     {
         if (player)
         {
-            if (random2(55) - 13 >= you.experience_level)
+            if (random2(62) - 13 >= you.experience_level)
             {
                 you.petrify(cloud.agent());
                 return true;
@@ -1123,23 +1295,58 @@ static bool _actor_apply_cloud_side_effects(actor *act,
             // It's possible that you got trampled into the mutagenic cloud
             // and it's not your fault... so we'll say it's not intentional.
             // (it's quite bad in any case, so players won't scum, probably.)
-            contaminate_player(1300 + random2(1250), false);
-            // min 2 turns to yellow, max 4
-            return true;
+            contaminate_player(random_range(250, 500), false);
         }
-        else if (coinflip() && mons->malmutate("mutagenic cloud"))
+        else
         {
-            if (you_worship(GOD_ZIN) && cloud.whose == KC_YOU)
-                did_god_conduct(DID_DELIBERATE_MUTATING, 5 + random2(3));
-            return true;
-        }
-        return false;
+            const mon_enchant old_glow = mons->get_ench(ENCH_CONTAM);
+            if (old_glow.degree >= 2)
+            {
+                dice_def dam(3, 8);
+                const int dmg = dam.roll() + 7;
+                string msg = make_stringf(" shudders as wild magic violently cascades through %s%s",
+                                  mons->pronoun(PRONOUN_OBJECTIVE).c_str(),
+                                  attack_strength_punctuation(dmg).c_str());
+                mons->hurt(cloud.agent(), dmg);
 
-    case CLOUD_DEGENERATION:
-        if (player && one_chance_in(4))
+                bolt beam;
+                zappy(ZAP_CONTAM_EXPLOSION, 30, true, beam);
+                beam.source       = mons->pos();
+                beam.target       = mons->pos();
+                beam.set_agent(cloud.agent());
+                beam.aux_source   = "a magical explosion";
+                beam.ex_size      = 1;
+                beam.is_explosion = true;
+                beam.explode(true, true);
+
+                if (mons->alive())
+                {
+                    mons->del_ench(ENCH_CONTAM, true, false);
+                    mons->malmutate(cloud.agent());
+                }
+            }
+            else
+            {
+                if (!old_glow.degree)
+                    simple_monster_message(*mons, " begins to glow.");
+                else
+                    simple_monster_message(*mons, " glows dangerously bright.");
+                mons->add_ench(mon_enchant(ENCH_CONTAM, cloud.agent(), 0, 1));
+
+                // Try to interrupt travelling players if some ally they have in
+                // tow starts glowing dangerously (since it might eventually
+                // explode on them).
+                if (mons->friendly() && you.can_see(*mons))
+                    interrupt_activity(activity_interrupt::ally_attacked);
+            }
+        }
+        return true;
+
+    case CLOUD_ALCOHOL:
+        if (player && (coinflip()))
         {
-            mpr("You feel yourself deteriorate.");
-            lose_stat(STAT_RANDOM, 1 + random2avg(4,2));
+            mpr("You feel dizzy.");
+            you.increase_duration(DUR_VERTIGO, random_range(7, 11), 50);
             return true;
         }
         return false;
@@ -1153,8 +1360,35 @@ static bool _actor_apply_cloud_side_effects(actor *act,
         break;
 
     case CLOUD_ACID:
-        act->acid_corrode(5);
+        if (!one_chance_in(3))
+            act->corrode(cloud.agent());
         return true;
+
+    case CLOUD_RUST:
+        act->corrode(cloud.agent(), "the rust", 1);
+        act->weaken(cloud.agent(), 1);
+        return true;
+
+    case CLOUD_BLINDING_HAZE:
+        if (player)
+        {
+            if (x_chance_in_y(70 - you.get_experience_level() * 2, 100))
+            {
+                mpr("The haze blurs your vision!");
+                blind_player(random_range(3, 6), BLACK);
+                return true;
+            }
+        }
+        else
+        {
+            if (_blinding_haze_roll(mons))
+            {
+                mons->add_ench(mon_enchant(ENCH_BLIND, cloud.agent(),
+                                           random_range(3, 6) * BASELINE_DELAY));
+                return true;
+            }
+        }
+        break;
 
     case CLOUD_MISERY:
     {
@@ -1174,11 +1408,7 @@ static bool _actor_apply_cloud_side_effects(actor *act,
         dam = timescale_damage(act, dam);
 
         if (dam > 0)
-        {
             act->hurt(agent, dam, BEAM_NEG, KILLED_BY_CLOUD, "", cloud.cloud_name(true));
-            if (cloud.whose == KC_YOU)
-                did_god_conduct(DID_EVIL, 5 + random2(3));
-        }
 
         return true;
     }
@@ -1189,6 +1419,36 @@ static bool _actor_apply_cloud_side_effects(actor *act,
             return false;
         explode_blastmotes_at(cloud.pos);
         return true;
+
+    case CLOUD_BATS:
+        // Don't build up more sleep while already asleep.
+        if (act->asleep())
+            break;
+
+        if (act->is_player())
+        {
+            if (!you.can_sleep())
+                break;
+
+            you.duration[DUR_DROWSY] += random_range(30, 45) * you.time_taken / 10;
+            if (you.duration[DUR_DROWSY] >= 100)
+            {
+                you.duration[DUR_DROWSY] = 0;
+                you.put_to_sleep(cloud.agent(), random_range(3, 5) * BASELINE_DELAY);
+            }
+        }
+        else
+        {
+            monster* mon = act->as_monster();
+            mon->add_ench(mon_enchant(ENCH_DROWSY, cloud.agent(), random_range(25, 40)));
+            if (mon->get_ench(ENCH_DROWSY).duration >= 100)
+            {
+                mon->del_ench(ENCH_DROWSY);
+                simple_monster_message(*mon, " falls asleep!");
+                mon->put_to_sleep(cloud.agent(), random_range(3, 5) * BASELINE_DELAY);
+            }
+        }
+        break;
 
     default:
         break;
@@ -1251,6 +1511,8 @@ static int _actor_cloud_damage(const actor *act,
     case CLOUD_SPECTRAL:
     case CLOUD_ACID:
     case CLOUD_STORM:
+    case CLOUD_BATS:
+    case CLOUD_RUST:
         final_damage =
             _cloud_damage_output(act, _cloud2beam(cloud.type),
                                  cloud_base_damage,
@@ -1287,19 +1549,31 @@ static void _actor_apply_cloud(actor *act, cloud_struct &cloud)
     if (player && cloud_max_base_damage > 0 && resist > 0)
         canned_msg(MSG_YOU_RESIST);
 
+    // Get the cloud's agent now as _actor_apply_cloud_side_effects can delete
+    // blastmotes clouds
+    actor* oppressor = cloud.agent();
+
     const beam_type cloud_flavour = _cloud2beam(cloud.type);
     if (cloud_flavour != BEAM_NONE)
-        act->expose_to_element(cloud_flavour, 7);
+        act->expose_to_element(cloud_flavour, 7, oppressor);
 
     const bool side_effects =
         _actor_apply_cloud_side_effects(act, cloud, final_damage);
 
     if (!player && (side_effects || final_damage > 0))
-        behaviour_event(mons, ME_DISTURB, 0, act->pos());
+    {
+        if (oppressor && oppressor->alive())
+        {
+            // Alert the monster to the oppressor but don't give away their
+            // position.
+            behaviour_event(mons, ME_ALERT, oppressor, act->pos());
+        }
+        else
+            behaviour_event(mons, ME_DISTURB, 0, act->pos());
+    }
 
     if (final_damage)
     {
-        actor *oppressor = cloud.agent();
         const string oppr_name =
             oppressor ? " "+apostrophise(oppressor->name(DESC_THE))
                       : "";
@@ -1310,7 +1584,7 @@ static void _actor_apply_cloud(actor *act, cloud_struct &cloud)
              oppr_name.c_str(),
              cloud.cloud_name().c_str());
 
-        act->hurt(oppressor, final_damage, BEAM_MISSILE,
+        act->hurt(oppressor, final_damage, cloud_flavour,
                   KILLED_BY_CLOUD, "", cloud.cloud_name(true));
     }
 }
@@ -1373,9 +1647,14 @@ static bool _cloud_is_harmful(actor *act, cloud_struct &cloud,
  */
 bool is_damaging_cloud(cloud_type type, bool accept_temp_resistances, bool yours)
 {
-    // If you're immune to clouds, then no clouds are damaging. Bing bong so simple!
-    if (you.cloud_immune())
+    // If you're immune to clouds, then no clouds are damaging. Bing bong so
+    // simple!
+    // Except Blastmotes will still explode!
+    if (you.cloud_immune()
+        && (type != CLOUD_BLASTMOTES || you.props.exists(BLASTMOTE_IMMUNE_KEY)))
+    {
         return false;
+    }
 
     // A nasty hack; map_knowledge doesn't preserve whom the cloud belongs to.
     if (type == CLOUD_VORTEX)
@@ -1420,6 +1699,14 @@ bool cloud_damages_over_time(cloud_type type, bool accept_temp_resistances, bool
 static bool _mons_avoids_cloud(const monster* mons, const cloud_struct& cloud,
                                bool extra_careful)
 {
+    // As with traps, make friendly monsters not walk into blastmotes.
+    // (And good neutral monsters, to avoid penance.)
+    // Note: this is true even if they themselves have immunity to damage from
+    // the explosion (like ancestors do) to avoid potentially blasting the
+    // player in the face.
+    if (cloud.type == CLOUD_BLASTMOTES)
+        return mons->wont_attack();
+
     // clouds you're immune to are inherently safe.
     if (actor_cloud_immune(*mons, cloud))
         return false;
@@ -1436,16 +1723,6 @@ static bool _mons_avoids_cloud(const monster* mons, const cloud_struct& cloud,
 
     switch (cloud.type)
     {
-    case CLOUD_MIASMA:
-        // Even the dumbest monsters will avoid miasma if they can.
-        return true;
-
-    case CLOUD_BLASTMOTES:
-        // As with traps, make friendly monsters not walk into blastmotes.
-        return mons->attitude == ATT_FRIENDLY
-        // Hack: try to avoid penance.
-            || mons->attitude == ATT_GOOD_NEUTRAL;
-
     case CLOUD_RAIN:
         return !mons->is_fiery() || !extra_careful;
 
@@ -1461,8 +1738,9 @@ static bool _mons_avoids_cloud(const monster* mons, const cloud_struct& cloud,
         const int base_damage = _cloud_damage_calc(dam_info.random,
                                                    max(1, dam_info.random / 9),
                                                    dam_info.base, false);
-        // Add in an arbitrary proxy for poison damage from poison clouds.
-        const int bonus_dam = cloud.type == CLOUD_POISON ? roll_dice(3, 4) : 0;
+        // Add in an arbitrary proxy for poison damage from poison/miasma clouds.
+        const int bonus_dam = cloud.type == CLOUD_POISON ? roll_dice(3, 4)
+                              : cloud.type == CLOUD_MIASMA ? roll_dice(3, 5) : 0;
         const int damage = resist_adjust_damage(mons,
                                                 clouds[cloud.type].beam_effect,
                                                 base_damage + bonus_dam);
@@ -1595,7 +1873,7 @@ kill_category cloud_struct::killer_to_whose(killer_type _killer)
 
         case KILL_MON:
         case KILL_MON_MISSILE:
-        case KILL_MISC:
+        case KILL_NON_ACTOR:
             return KC_OTHER;
 
         default:
@@ -1610,7 +1888,7 @@ killer_type cloud_struct::whose_to_killer(kill_category _whose)
     {
         case KC_YOU:         return KILL_YOU_MISSILE;
         case KC_FRIENDLY:    return KILL_MON_MISSILE;
-        case KC_OTHER:       return KILL_MISC;
+        case KC_OTHER:       return KILL_NON_ACTOR;
         case KC_NCATEGORIES: die("invalid kill category");
     }
     return KILL_NONE;
@@ -1659,7 +1937,21 @@ void cloud_struct::announce_actor_engulfed(const actor *act,
     if (!you.can_see(*act))
         return;
 
-    if (type != CLOUD_RAIN)
+    if (type == CLOUD_RAIN)
+    {
+        mprf("%s %s in the rain.",
+            act->name(DESC_THE).c_str(),
+            act->conj_verb(silenced(act->pos())?
+                        "steam" : "sizzle").c_str());
+    }
+    else if (type == CLOUD_BATS)
+    {
+        mprf("%s %s %s.",
+             act->name(DESC_THE).c_str(),
+             (act->conj_verb("are") + " swarmed by").c_str(),
+             cloud_name().c_str());
+    }
+    else
     {
         mprf("%s %s in %s.",
              act->name(DESC_THE).c_str(),
@@ -1667,12 +1959,8 @@ void cloud_struct::announce_actor_engulfed(const actor *act,
                         : (act->conj_verb("are") + " engulfed").c_str(),
              cloud_name().c_str());
         return;
-    } else {
-        mprf("%s %s in the rain.",
-            act->name(DESC_THE).c_str(),
-            act->conj_verb(silenced(act->pos())?
-                        "steam" : "sizzle").c_str());
     }
+
 }
 
 /**
@@ -1768,6 +2056,10 @@ static void _spread_cloud(coord_def pos, cloud_type type, int radius, int pow,
     coord_def centre(9,9);
     for (distance_iterator di(pos, true, false); di; ++di)
     {
+        // Beam can still return solid cells thanks to wall monsters
+        if (cell_is_solid(*di))
+            continue;
+
         if (di.radius() > radius)
             return;
 
@@ -1793,35 +2085,28 @@ static void _spread_cloud(coord_def pos, cloud_type type, int radius, int pow,
     }
 }
 
-void run_cloud_spreaders(int dur)
+bool map_cloud_spreader_marker::run(int time)
 {
-    if (!dur)
-        return;
+    if (time <= 0)
+        return false;
 
-    for (map_marker *marker : env.markers.get_all(MAT_CLOUD_SPREADER))
+    speed_increment += time;
+    int rad = min(speed_increment / speed, max_rad - 1) + 1;
+    int ratio = (speed_increment - ((rad - 1) * speed)) * 100 / speed;
+
+    if (ratio == 0)
     {
-        map_cloud_spreader_marker * const mark
-            = dynamic_cast<map_cloud_spreader_marker*>(marker);
-
-        mark->speed_increment += dur;
-        int rad = min(mark->speed_increment / mark->speed, mark->max_rad - 1) + 1;
-        int ratio = (mark->speed_increment - ((rad - 1) * mark->speed))
-                    * 100 / mark->speed;
-
-        if (ratio == 0)
-        {
-            rad--;
-            ratio = 100;
-        }
-
-        _spread_cloud(mark->pos, mark->ctype, rad, mark->duration,
-                        mark->remaining, ratio, mark->agent_mid, mark->kcat);
-        if ((rad >= mark->max_rad && ratio >= 100) || mark->remaining == 0)
-        {
-            env.markers.remove(mark);
-            break;
-        }
+        rad--;
+        ratio = 100;
     }
+
+    _spread_cloud(pos, ctype, rad, duration, remaining, ratio, agent_mid, kcat);
+
+    // If the cloud has finished spreading, tell env.markers to remove this.
+    if ((rad >= max_rad && ratio >= 100) || remaining == 0)
+        return true;
+
+    return false;
 }
 
 const cloud_tile_info& cloud_type_tile_info(cloud_type type)
@@ -1856,13 +2141,6 @@ void surround_actor_with_cloud(const actor* a, cloud_type cloud)
         delete_cloud(pos);
     for (adjacent_iterator ai(pos); ai; ++ai)
     {
-        const cloud_struct* existing = cloud_at(*ai);
-        // dprf("surround_actor_with_cloud x:%d y:%d solid:%d cloud_at:%s",
-        //      ai->x, ai->y, cell_is_solid(*ai), existing ? "y" : "n");
-        if (cell_is_solid(*ai))
-            continue;
-        if (existing && existing->type != cloud)
-            continue;
         const monster* mons = monster_at(*ai);
         if (mons && mons->alive() && mons_aligned(a, mons))
             continue;
@@ -1886,23 +2164,15 @@ bool cloud_is_removed(cloud_type cloud)
 
 static bool _is_chaos_polyable(const actor &defender)
 {
-    if (!defender.can_safely_mutate())
-        return false;  // no polymorphing undead
+    if (!defender.can_polymorph())
+        return false;
 
-    const monster* mon = defender.as_monster();
-    if (!mon)
-        return true;
-
-    return !mons_is_firewood(*mon) && !mons_invuln_will(*mon);
+    return !defender.is_firewood();
 }
 
 static bool _is_chaos_slowable(const actor &defender)
 {
-    const monster* mon = defender.as_monster();
-    if (!mon)
-        return true;
-
-    return !mons_is_firewood(*mon);
+    return !defender.is_firewood() && !defender.stasis();
 }
 
 struct chaos_effect
@@ -1930,11 +2200,11 @@ static const vector<chaos_effect> chaos_effects = {
             const bool obvious_effect = you.can_see(*victim) && you.can_see(*clone);
 
             if (one_chance_in(3))
-                clone->attitude = coinflip() ? ATT_FRIENDLY : ATT_NEUTRAL;
+                clone->base_attitude = coinflip() ? ATT_FRIENDLY : ATT_NEUTRAL;
 
             // The player shouldn't get new permanent followers from cloning.
-            if (clone->attitude == ATT_FRIENDLY && !clone->is_summoned())
-                clone->mark_summoned(6, true, MON_SUMM_CLONE);
+            if (clone->base_attitude == ATT_FRIENDLY && !clone->is_summoned())
+                clone->mark_summoned(MON_SUMM_CLONE, summ_dur(6));
             else
                 clone->flags |= (MF_NO_REWARD | MF_HARD_RESET);
 
@@ -1944,7 +2214,15 @@ static const vector<chaos_effect> chaos_effects = {
         },
     },
     {
-        "polymorph", 2, _is_chaos_polyable, BEAM_POLYMORPH,
+        "polymorph", 2, _is_chaos_polyable, BEAM_NONE,
+        [](actor* victim, actor* /*source*/) {
+            if (victim->is_monster())
+                victim->as_monster()->polymorph(PPT_SAME);
+            else
+                you.polymorph(20 + roll_dice(3, 10));
+
+            return true;
+        }
     },
     {
         "rage", 5, [](const actor &victim) {
@@ -1973,10 +2251,11 @@ static const vector<chaos_effect> chaos_effects = {
     { "resistance", 10, [](const actor &victim) {
         return victim.res_fire() < 3 && victim.res_cold() < 3 &&
                victim.res_elec() < 3 && victim.res_poison() < 3 &&
-               victim.res_acid() < 3; }, BEAM_RESISTANCE, },
+               victim.res_corr() < 3; }, BEAM_RESISTANCE, },
     { "slowing", 10, _is_chaos_slowable, BEAM_SLOW },
     { "confusing", 12, [](const actor &victim) {
-        return !(victim.clarity()); }, BEAM_CONFUSION },
+        return !victim.clarity() && !victim.is_peripheral(); },
+               BEAM_CONFUSION },
     { "weakening", 10, [](const actor & victim) {
         return !victim.is_monster()
                || mons_has_attacks(*(victim.as_monster()));
@@ -1987,9 +2266,9 @@ static const vector<chaos_effect> chaos_effects = {
     }, BEAM_VULNERABILITY, },
     { "blinking", 3, nullptr, BEAM_BLINK },
     { "corroding", 5, [](const actor &victim) {
-        return victim.res_acid() < 3; },
-        BEAM_NONE, [](actor* victim, actor* /*source*/) {
-           victim->corrode_equipment();
+        return victim.res_corr() < 3; },
+        BEAM_NONE, [](actor* victim, actor* source) {
+           victim->corrode(source);
            return you.can_see(*victim);
        },
     },
@@ -1997,15 +2276,13 @@ static const vector<chaos_effect> chaos_effects = {
     { "ensnaring", 3, [](const actor &victim) {
         return !victim.is_web_immune(); },
         BEAM_NONE, [](actor* victim, actor* /*source*/) {
-           ensnare(victim);
+           victim->trap_in_web();
            return you.can_see(*victim);
        },
     },
     {
-        "minipara", 3, [](const actor &victim) {
-            return !victim.is_monster()
-                    || !mons_is_firewood(*victim.as_monster());
-        }, BEAM_NONE, [](actor* victim, actor* source) {
+        "minipara", 3, _is_chaos_slowable, BEAM_NONE,
+        [](actor* victim, actor* source) {
             victim->paralyse(source, 1);
             return you.can_see(*victim);
         },
@@ -2019,6 +2296,20 @@ static const vector<chaos_effect> chaos_effects = {
         "petrify", 3, [](const actor &victim) {
             return _is_chaos_slowable(victim) && !victim.res_petrify();
         }, BEAM_PETRIFY,
+    },
+    {
+        "blinding", 5, [](const actor &victim) {
+            return !victim.res_blind();
+        }, BEAM_NONE, [](actor* victim, actor* source) {
+            if (victim->is_player())
+                blind_player(random_range(7, 12), ETC_RANDOM);
+            else
+            {
+                victim->as_monster()->add_ench(mon_enchant(ENCH_BLIND, source,
+                                               random_range(7, 12) * BASELINE_DELAY));
+            }
+            return you.can_see(*victim);
+        },
     },
 };
 
@@ -2062,14 +2353,13 @@ bool chaos_affects_actor(actor* victim, actor* source)
         beam.glyph        = 0;
         beam.range        = 0;
         beam.colour       = BLACK;
-        beam.effect_known = false;
 
         beam.thrower =
             source && source->is_player()                       ? KILL_YOU
             : source && source->as_monster()->confused_by_you() ? KILL_YOU_CONF
                                                                 : KILL_MON;
 
-        if (beam.thrower == KILL_YOU || (source && source->as_monster()->friendly()))
+        if (beam.thrower == KILL_YOU || (source && source->friendly()))
             beam.attitude = ATT_FRIENDLY;
 
         beam.source_id = source ? source->mid : MID_NOBODY;
@@ -2094,4 +2384,19 @@ bool chaos_affects_actor(actor* victim, actor* source)
     }
 
     return obvious_effect;
+}
+
+bool get_vortex_phase(const coord_def& loc)
+{
+    coord_def center = get_cloud_originator(loc);
+    if (center.origin())
+        return ui_random(2); // source died/went away
+    else
+    {
+        int x = loc.x - center.x;
+        int y = loc.y - center.y;
+        double dir = atan2(x, y) / PI;
+        double dist = sqrt(x * x + y * y);
+        return ((int)floor(dir * 2 + dist * 0.33 - (you.frame_no % 54) / 2.7)) & 1;
+    }
 }

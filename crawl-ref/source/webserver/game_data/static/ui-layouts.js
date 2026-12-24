@@ -61,8 +61,8 @@ function ($, comm, client, ui, enums, cr, util, scroller, main, gui, player, opt
                 renderer.draw_from_texture(spell.tile, 0, 0, enums.texture.GUI, 0, 0, 0, false);
                 $item.append($canvas);
 
-                var label = " " + letter + " - "+spell.title;
-                $item.append("<span>" + label + "</span>");
+                var label = " " + letter + " - " + spell.title;
+                $item.append("<span>" + util.formatted_string_to_html(label) + "</span>");
 
                 if (spell.effect !== undefined)
                     $item.append("<span>" + util.formatted_string_to_html(spell.effect) + " </span>");
@@ -73,7 +73,7 @@ function ($, comm, client, ui, enums, cr, util, scroller, main, gui, player, opt
                 if (colour)
                     $item.addClass("fg"+spell.colour);
                 $item.on("click", function () {
-                    comm.send_message("input", { text: letter });
+                    comm.send_message("text_input", { text: letter });
                 });
             });
             $container.append($list);
@@ -119,7 +119,7 @@ function ($, comm, client, ui, enums, cr, util, scroller, main, gui, player, opt
         if (desc.title === "")
             $popup.children(".header").remove();
         else
-            $popup.find(".header > span").html(desc.title);
+            $popup.find(".header > span").text(desc.title);
         $body.html(fmt_body_txt(desc.body + desc.footer));
         var s = scroller($popup.children(".body")[0]);
         s.contentElement.className += " describe-generic-body";
@@ -150,7 +150,7 @@ function ($, comm, client, ui, enums, cr, util, scroller, main, gui, player, opt
         var $feat_tmpl = $(".templates > .describe-generic");
         desc.feats.forEach(function (feat) {
             var $feat = $feat_tmpl.clone().removeClass("hidden").addClass("describe-feature-feat");
-            $feat.find(".header > span").html(feat.title);
+            $feat.find(".header > span").text(feat.title);
             if (feat.body != feat.title)
             {
                 var text = feat.body;
@@ -234,7 +234,7 @@ function ($, comm, client, ui, enums, cr, util, scroller, main, gui, player, opt
     function describe_item(desc)
     {
         var $popup = $(".templates > .describe-item").clone();
-        $popup.find(".header > span").html(desc.title);
+        $popup.find(".header > span").text(desc.title);
         var $body = $popup.find(".body");
         $body.html(_fmt_spellset_html(desc.body));
         _fmt_spells_list($body, desc.spellset, true);
@@ -274,7 +274,7 @@ function ($, comm, client, ui, enums, cr, util, scroller, main, gui, player, opt
     function describe_spell(desc)
     {
         var $popup = $(".templates > .describe-spell").clone();
-        $popup.find(".header > span").html(desc.title);
+        $popup.find(".header > span").text(desc.title);
         $popup.find(".body").html(format_spell_html(desc.desc));
         var s = scroller($popup.find(".body")[0]);
         $popup.on("keydown keypress", function (event) {
@@ -302,7 +302,7 @@ function ($, comm, client, ui, enums, cr, util, scroller, main, gui, player, opt
         var t = gui.NEMELEX_CARD, tex = enums.texture.GUI;
         desc.cards.forEach(function (card) {
             var $card = $card_tmpl.clone().removeClass("hidden").addClass("describe-card");
-            $card.find(".header > span").html(card.name);
+            $card.find(".header > span").text(card.name);
             $card.find(".body").html(fmt_body_txt(card.desc));
 
             var canvas = $card.find(".header > canvas");
@@ -320,59 +320,6 @@ function ($, comm, client, ui, enums, cr, util, scroller, main, gui, player, opt
             scroller_handle_key(s, event);
         });
         return $popup;
-    }
-
-    function mutations(desc)
-    {
-        var $popup = $(".templates > .mutations").clone();
-        var $body = $popup.find(".body");
-        var $footer = $popup.find(".footer");
-        var $muts = $body.children().first(), $vamp = $body.children().last();
-        $muts.html(fmt_body_txt(desc.mutations));
-        var s = scroller($muts[0]);
-        $popup.on("keydown keypress", function (event) {
-            scroller_handle_key(s, event);
-        });
-        paneset_cycle($body);
-
-        if (desc.vampire_alive !== undefined)
-        {
-            var css = ".vamp-attrs th:nth-child(%d) { background: #111; }";
-            css += " .vamp-attrs td:nth-child(%d) { color: white; background: #111; }";
-            css = css.replace(/%d/g, desc.vampire_alive ? 2 : 3);
-            $vamp.children("style").html(css);
-            var vs = scroller($vamp[0]);
-            $popup.on("keydown keypress", function (event) {
-                scroller_handle_key(vs, event);
-            });
-            paneset_cycle($footer);
-        }
-        else
-        {
-            $vamp.remove();
-            $footer.remove();
-        }
-
-        $popup.on("keydown", function (event) {
-            if (event.key === "!" || event.key === "^")
-            {
-                paneset_cycle($body);
-                paneset_cycle($footer);
-            }
-        });
-        return $popup;
-    }
-
-    function mutations_update(msg)
-    {
-        var $popup = ui.top_popup();
-        if (!$popup.hasClass("mutations"))
-            return;
-        if (msg.pane !== undefined && client.is_watching())
-        {
-            paneset_cycle($popup.children(".body"), msg.pane);
-            paneset_cycle($popup.children(".footer"), msg.pane);
-        }
     }
 
     function describe_god(desc)
@@ -412,7 +359,7 @@ function ($, comm, client, ui, enums, cr, util, scroller, main, gui, player, opt
                     .addClass("fg"+desc.colour).html(desc.favour);
         var powers_list = desc.powers_list.split("\n").slice(3, -1);
         var $powers = $panes.eq(0).find(".god-powers");
-        var re = /^(<[a-z]*>)?(.*\.) *( \(.*\))?$/;
+        var re = /^(<[a-z]*>)?(.*\.) *(\(.*\))?$/;
         for (var i = 0; i < powers_list.length; i++)
         {
             var matches = powers_list[i].match(re);
@@ -483,24 +430,69 @@ function ($, comm, client, ui, enums, cr, util, scroller, main, gui, player, opt
             $popup.children(".footer").html(msg.prompt).addClass("fg3");
     }
 
+    function describe_item_spell_success(desc)
+    {
+        var $popup = ui.top_popup();
+        if (desc.body !== undefined)
+        {
+            var $body = $popup.find(".simplebar-content");
+            $body.html(fmt_body_txt(desc.body));
+        }
+    }
+
     function describe_monster(desc)
     {
         var $popup = $(".templates > .describe-monster").clone();
-        $popup.find(".header > span").html(desc.title);
+        $popup.find(".header > span").text(desc.title);
         var $body = $popup.find(".body.paneset");
         var $footer = $popup.find(".footer > .paneset");
         var $panes = $body.find(".pane");
+        var $footer_panes = $footer.find(".pane");
         $panes.eq(0).html(_fmt_spellset_html(desc.body));
         _fmt_spells_list($panes.eq(0), desc.spellset, false);
         var have_quote = desc.quote !== "";
+        var have_status = desc.status !== "";
+
+        var footer0 = "<b class=\"fg15\">Description</b>";
+        if (have_status)
+            footer0 += " | Status";
+        if (have_quote)
+            footer0 += " | Quote";
+
+        var footer1 = "Description";
+        if (have_status)
+            footer1 += " | <b class=\"fg15\">Status</b>";
+        if (have_quote)
+            footer1 += " | Quote";
+
+        var footer2 = "Description";
+        if (have_status)
+            footer2 += " | Status";
+        if (have_quote)
+            footer2 += " | <b class=\"fg15\">Quote</b>";
+
+        $footer_panes.eq(0).html(footer0);
+        $footer_panes.eq(1).html(footer1);
+        $footer_panes.eq(2).html(footer2);
 
         if (have_quote)
-            $panes.eq(1).html(_fmt_spellset_html(desc.quote));
+            $panes.eq(2).html(_fmt_spellset_html(desc.quote));
         else
         {
-            $footer.parent().remove();
-            $panes.eq(1).remove();
+            $panes.eq(2).remove();
+            $footer_panes.eq(2).remove();
         }
+
+        if (have_status)
+            $panes.eq(1).html(fmt_body_txt(desc.status));
+        else
+        {
+            $panes.eq(1).remove();
+            $footer_panes.eq(1).remove();
+        }
+
+        if (!have_status && !have_quote)
+            $footer.parent().remove();
 
         var $canvas = $popup.find(".header > canvas");
         var renderer = new cr.DungeonCellRenderer();
@@ -566,12 +558,12 @@ function ($, comm, client, ui, enums, cr, util, scroller, main, gui, player, opt
             if (event.key === "!")
             {
                 paneset_cycle($body);
-                if (have_quote)
+                if (have_quote || have_status)
                     paneset_cycle($footer);
             }
         });
         paneset_cycle($body);
-        if (have_quote)
+        if (have_quote || have_status)
             paneset_cycle($footer);
 
         return $popup;
@@ -594,7 +586,8 @@ function ($, comm, client, ui, enums, cr, util, scroller, main, gui, player, opt
     function version(desc)
     {
         var $popup = $(".templates > .describe-generic").clone();
-        $popup.find(".header > span").html(desc.information);
+        $popup.find(".header > span").html(
+            util.formatted_string_to_html(desc.information));
         var $body = $popup.find(".body");
         $body.html(fmt_body_txt(desc.features) + fmt_body_txt(desc.changes));
         var s = scroller($body[0]);
@@ -975,7 +968,7 @@ function ($, comm, client, ui, enums, cr, util, scroller, main, gui, player, opt
     function seed_selection(desc)
     {
         var $popup = $(".templates > .seed-selection").clone();
-        $popup.find(".header").html(desc.title);
+        $popup.find(".header").text(desc.title);
         $popup.find(".body-text").html(desc.body);
         $popup.find(".footer").html(desc.footer);
         if (!desc.show_pregen_toggle)
@@ -1001,7 +994,6 @@ function ($, comm, client, ui, enums, cr, util, scroller, main, gui, player, opt
         "describe-item" : describe_item,
         "describe-spell" : describe_spell,
         "describe-cards" : describe_cards,
-        "mutations" : mutations,
         "describe-god" : describe_god,
         "describe-monster" : describe_monster,
         "version" : version,
@@ -1060,12 +1052,12 @@ function ($, comm, client, ui, enums, cr, util, scroller, main, gui, player, opt
     function recv_ui_state(msg)
     {
         var ui_handlers = {
-            "mutations" : mutations_update,
             "describe-god" : describe_god_update,
             "describe-monster" : describe_monster_update,
             "formatted-scroller" : formatted_scroller_update,
             "progress-bar" : progress_bar_update,
             "newgame-choice" : newgame_choice_update,
+            "describe-spell-success" : describe_item_spell_success,
         };
         var handler = ui_handlers[msg.type];
         if (handler)

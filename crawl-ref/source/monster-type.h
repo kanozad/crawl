@@ -18,6 +18,10 @@ enum monster_type                      // env.mons[].type
     MONS_IGUANA,
     MONS_KOMODO_DRAGON,
     MONS_BASILISK,
+#if TAG_MAJOR_VERSION > 34
+    MONS_SEISMOSAURUS,
+    MONS_HYPNOTAIL,
+#endif
     MONS_BAT,
     MONS_FIRE_BAT,
 #if TAG_MAJOR_VERSION > 34
@@ -49,7 +53,6 @@ enum monster_type                      // env.mons[].type
 #endif
 #if TAG_MAJOR_VERSION > 34
     MONS_CRYSTAL_ECHIDNA,
-    MONS_ARMATAUR,
 #endif
     MONS_JACKAL,
     MONS_HOUND,
@@ -64,11 +67,14 @@ enum monster_type                      // env.mons[].type
 #if TAG_MAJOR_VERSION > 34
     MONS_INUGAMI,
     MONS_RAIJU,
-    MONS_DOOM_HOUND,
+    MONS_OBLIVION_HOUND,
 #endif
     MONS_HOG,
     MONS_HELL_HOG,
     MONS_HOLY_SWINE,            // porkalator
+#if TAG_MAJOR_VERSION > 34
+    MONS_SEWAGE_SOVEREIGN,
+#endif
 #if TAG_MAJOR_VERSION == 34
     MONS_GIANT_SLUG,
     MONS_AGATE_SNAIL,
@@ -97,12 +103,13 @@ enum monster_type                      // env.mons[].type
     MONS_DIRE_ELEPHANT,
     MONS_HELLEPHANT,
     MONS_MANTICORE,
-#if TAG_MAJOR_VERSION == 34
     MONS_HIPPOGRIFF,
+#if TAG_MAJOR_VERSION == 34
     MONS_GRIFFON,
 #endif
 #if TAG_MAJOR_VERSION > 34
     MONS_MUTANT_BEAST,
+    MONS_SCRAPSHELL_CHIMERA,
     MONS_FROG,                  // genus
 #endif
     MONS_BULLFROG,
@@ -134,6 +141,8 @@ enum monster_type                      // env.mons[].type
     MONS_DEATH_DRAKE,
 #if TAG_MAJOR_VERSION > 34
     MONS_WIND_DRAKE,
+    MONS_MONGREL_WURM,
+    MONS_WYRMHOLE,
     MONS_DRAGON,                // genus
 #endif
     MONS_STEAM_DRAGON,
@@ -153,10 +162,16 @@ enum monster_type                      // env.mons[].type
     MONS_JELLY,
 #if TAG_MAJOR_VERSION == 34
     MONS_BROWN_OOZE,
-    MONS_GIANT_AMOEBA,
-#else
+#endif
+    MONS_COLOSSAL_AMOEBA,
+#if TAG_MAJOR_VERSION > 34
+    MONS_MORPHOGENIC_OOZE,
+    MONS_SLYMDRA,
     MONS_ROCKSLIME,
-    MONS_QUICKSILVER_OOZE,
+    MONS_VOID_OOZE,
+    MONS_CREEPING_PLASMODIUM,
+    MONS_NASCENT_PLASMODIUM,
+    MONS_STAR_JELLY,
 #endif
     MONS_AZURE_JELLY,
 #if TAG_MAJOR_VERSION == 34
@@ -171,18 +186,21 @@ enum monster_type                      // env.mons[].type
     MONS_FLOATING_EYE,               // genus
 #endif
     MONS_GLASS_EYE,
-#if TAG_MAJOR_VERSION == 34
     MONS_EYE_OF_DRAINING,
-#endif
     MONS_SHINING_EYE,
     MONS_EYE_OF_DEVASTATION,
     MONS_GREAT_ORB_OF_EYES,
     MONS_GLOWING_ORANGE_BRAIN,
+#if TAG_MAJOR_VERSION > 34
+    MONS_TELENCEPHALON,
+#endif
 
     MONS_DANCING_WEAPON,
 #if TAG_MAJOR_VERSION > 34
     MONS_SPECTRAL_WEAPON,
-    MONS_ANIMATED_ARMOUR,
+    MONS_RENDING_BLADE,
+    MONS_ARMOUR_ECHO,
+    MONS_HAUNTED_ARMOUR,
     MONS_LIVING_SPELL,
     MONS_WALKING_TOME,
     MONS_EARTHEN_TOME,
@@ -199,10 +217,9 @@ enum monster_type                      // env.mons[].type
     MONS_RADROACH,
 #endif
     MONS_HARPY,
-#if TAG_MAJOR_VERSION == 34
     MONS_RAVEN,
-#endif
 #if TAG_MAJOR_VERSION > 34
+    MONS_CHONCHON,
     MONS_BENNU,
     MONS_CAUSTIC_SHRIKE,
     MONS_SHARD_SHRIKE,
@@ -231,6 +248,8 @@ enum monster_type                      // env.mons[].type
     MONS_QUEEN_BEE,
 #if TAG_MAJOR_VERSION > 34
     MONS_MELIAI,
+    MONS_CLOCKWORK_BEE,
+    MONS_CLOCKWORK_BEE_INACTIVE,
 #endif
     MONS_VAMPIRE_MOSQUITO,
 #if TAG_MAJOR_VERSION == 34
@@ -241,6 +260,7 @@ enum monster_type                      // env.mons[].type
 #if TAG_MAJOR_VERSION > 34
     MONS_SPARK_WASP,
     MONS_BOMBARDIER_BEETLE,
+    MONS_PHALANX_BEETLE,
 #endif
 #if TAG_MAJOR_VERSION == 34
     MONS_BEETLE,
@@ -250,10 +270,15 @@ enum monster_type                      // env.mons[].type
 #if TAG_MAJOR_VERSION > 34
     MONS_DEATH_SCARAB,
 #endif
-    MONS_GIANT_COCKROACH,
 #if TAG_MAJOR_VERSION == 34
-    MONS_GIANT_CENTIPEDE,
+    MONS_GIANT_COCKROACH,
+#endif
+    MONS_ASSASSIN_CENTIPEDE,
+#if TAG_MAJOR_VERSION == 34
     MONS_GIANT_MITE,
+#endif
+#if TAG_MAJOR_VERSION > 34
+    MONS_CLOCKROACH,
 #endif
     MONS_SPIDER,
     MONS_WOLF_SPIDER,
@@ -275,6 +300,9 @@ enum monster_type                      // env.mons[].type
     MONS_DEMONIC_CRAWLER,
     MONS_SNAPPING_TURTLE,
     MONS_ALLIGATOR_SNAPPING_TURTLE,
+#if TAG_MAJOR_VERSION > 34
+    MONS_MOUNTAINSHELL,
+#endif
 #if TAG_MAJOR_VERSION == 34
     MONS_GNOME,
 #endif
@@ -287,16 +315,21 @@ enum monster_type                      // env.mons[].type
     MONS_DEMONSPAWN_BLOOD_SAINT,
     MONS_DEMONSPAWN_WARMONGER,
     MONS_DEMONSPAWN_CORRUPTER,
-    MONS_DEMONSPAWN_BLACK_SUN,
+    MONS_DEMONSPAWN_SOUL_SCHOLAR,
 #endif
     MONS_GARGOYLE,
     MONS_WAR_GARGOYLE,
     MONS_MOLTEN_GARGOYLE,
     MONS_UGLY_THING,
     MONS_VERY_UGLY_THING,
+#if TAG_MAJOR_VERSION > 34
+    MONS_CRAWLING_FLESH_CAGE,
+#endif
     MONS_ICE_BEAST,
     MONS_SKY_BEAST,
-    MONS_SPHINX,
+#if TAG_MAJOR_VERSION == 34
+    MONS_GUARDIAN_SPHINX,
+#endif
     MONS_ORB_GUARDIAN,
 
     MONS_GOLEM,                 // genus
@@ -305,6 +338,7 @@ enum monster_type                      // env.mons[].type
     MONS_WOOD_GOLEM,
     MONS_STONE_GOLEM,
 #else
+    MONS_RUSTED_INSPECTOR,
     MONS_SALTLING,
     MONS_PEACEKEEPER,
 #endif
@@ -314,31 +348,42 @@ enum monster_type                      // env.mons[].type
     MONS_ELECTRIC_GOLEM, // replacing the guardian robot -- bwr
 #if TAG_MAJOR_VERSION > 34
     MONS_BLAZEHEART_GOLEM,
-    MONS_SPELLFORGED_SERVITOR,
+    MONS_SPELLSPARK_SERVITOR,
     MONS_USHABTI,
     MONS_NARGUN,
+    MONS_UNDERTAKER,
+    MONS_PLATINUM_PARAGON,
+    MONS_WALKING_ALEMBIC,
+    MONS_SOLAR_EMBER,
+    MONS_MANNEQUIN,
 #endif
     MONS_ORB_OF_FIRE,    // Swords renamed to fit -- bwr
 #if TAG_MAJOR_VERSION > 34
+    MONS_ORB_OF_ENTROPY,
+    MONS_ORB_OF_WINTER,
     MONS_ELEMENTAL,             // genus
 #endif
     MONS_EARTH_ELEMENTAL,
     MONS_FIRE_ELEMENTAL,
     MONS_AIR_ELEMENTAL,
 #if TAG_MAJOR_VERSION > 34
+    MONS_ERYTHROSPITE,
     MONS_IRON_ELEMENTAL,
     MONS_QUICKSILVER_ELEMENTAL,
     MONS_ELEMENTAL_WELLSPRING,
+    MONS_SHADOW_PUPPET,
+    MONS_MONARCH_BOMB,
 #endif
     MONS_TWISTER,        // air miscasts
     MONS_GOLDEN_EYE,
     MONS_FIRE_VORTEX,
     MONS_SPATIAL_VORTEX,
+#if TAG_MAJOR_VERSION == 34
     MONS_INSUBSTANTIAL_WISP,
+#endif
 #if TAG_MAJOR_VERSION > 34
     MONS_THERMIC_DYNAMO,
     MONS_WILL_O_THE_WISP,
-    MONS_ELECTROFERRIC_VORTEX,
 #else
     MONS_VAPOUR,
 
@@ -360,6 +405,8 @@ enum monster_type                      // env.mons[].type
 #if TAG_MAJOR_VERSION > 34
     MONS_SLEEPCAP,
     MONS_DEATHCAP,
+    MONS_FUNGAL_SHAMBLER,
+    MONS_BURSTSHROOM,
 #endif
     MONS_PLANT,
     MONS_OKLOB_SAPLING,
@@ -370,10 +417,12 @@ enum monster_type                      // env.mons[].type
     MONS_THORN_HUNTER,
     MONS_BRIAR_PATCH,
     MONS_SHAMBLING_MANGROVE,
+    MONS_ALDERKING,
     MONS_VINE_STALKER,
     MONS_ANIMATED_TREE,
     MONS_DEMONIC_PLANT,
     MONS_WITHERED_PLANT,
+    MONS_PETRIFIED_FLOWER,
     MONS_SACRED_LOTUS,
     MONS_STARFLOWER,
 #endif
@@ -385,6 +434,10 @@ enum monster_type                      // env.mons[].type
 
     MONS_GOBLIN,
     MONS_HOBGOBLIN,
+#if TAG_MAJOR_VERSION > 34
+    MONS_GOBLIN_RIDER,
+    MONS_IRONBOUND_MECHANIST,
+#endif
     MONS_GNOLL,
     MONS_GNOLL_BOUDA,
     MONS_GNOLL_SERGEANT,
@@ -393,7 +446,9 @@ enum monster_type                      // env.mons[].type
     MONS_KOBOLD_BRIGAND,
     MONS_KOBOLD_DEMONOLOGIST,
 #if TAG_MAJOR_VERSION > 34
+    MONS_KOBOLD_GEOMANCER,
     MONS_KOBOLD_BLASTMINER,
+    MONS_KOBOLD_FLESHCRAFTER,
 #endif
     MONS_ORC,
     MONS_ORC_WARRIOR,
@@ -424,9 +479,9 @@ enum monster_type                      // env.mons[].type
     MONS_DEEP_ELF_KNIGHT,
 #if TAG_MAJOR_VERSION > 34
     MONS_DEEP_ELF_ARCHER,
-    MONS_DEEP_ELF_AIR_MAGE,
+    MONS_DEEP_ELF_ZEPHYRMANCER,
 #endif
-    MONS_DEEP_ELF_FIRE_MAGE,
+    MONS_DEEP_ELF_PYROMANCER,
 #if TAG_MAJOR_VERSION == 34
     MONS_DEEP_ELF_SUMMONER,
     MONS_DEEP_ELF_CONJURER,
@@ -460,6 +515,9 @@ enum monster_type                      // env.mons[].type
     MONS_TENGU_CONJURER,
     MONS_TENGU_REAVER,
     MONS_FENSTRIDER_WITCH,
+    MONS_SPHINX,              // genus
+    MONS_SPHINX_MARAUDER,
+    MONS_GUARDIAN_SPHINX,
 #endif
     MONS_MINOTAUR,
     MONS_NAGA,
@@ -477,6 +535,7 @@ enum monster_type                      // env.mons[].type
     MONS_MERFOLK_AVATAR,
 #if TAG_MAJOR_VERSION > 34
     MONS_DROWNED_SOUL,
+    MONS_GLOWMURK_GHAST,
     MONS_SICKLY_MERFOLK_SIREN,
     MONS_MALARIOUS_MERFOLK_AVATAR,
 #endif
@@ -499,6 +558,7 @@ enum monster_type                      // env.mons[].type
     MONS_OGRE_MAGE,
 #if TAG_MAJOR_VERSION > 34
     MONS_ONI,
+    MONS_ONI_INCARCERATOR,
 #endif
     MONS_TROLL,
 #if TAG_MAJOR_VERSION == 34
@@ -552,12 +612,14 @@ enum monster_type                      // env.mons[].type
     MONS_IRONBOUND_PRESERVER,
     MONS_IRONBOUND_FROSTHEART,
     MONS_IRONBOUND_THUNDERHULK,
+    MONS_IRONBOUND_BEASTMASTER,
     MONS_IMPERIAL_MYRMIDON,
     MONS_SERVANT_OF_WHISPERS,
     MONS_RAGGED_HIEROPHANT,
     MONS_HALAZID_WARLOCK,
     MONS_SPECTATOR,
     MONS_METEORAN,
+    MONS_POLTERGEIST,
     MONS_POLTERGUARDIAN,
     MONS_UNDYING_ARMOURY,
 #endif
@@ -611,6 +673,10 @@ enum monster_type                      // env.mons[].type
 #if TAG_MAJOR_VERSION > 34
     MONS_SALAMANDER_MYSTIC,
     MONS_SALAMANDER_TYRANT,
+
+    // Rock fish:
+    MONS_ROCK_FISH,
+
 #endif
 
     // Water monsters:
@@ -622,6 +688,7 @@ enum monster_type                      // env.mons[].type
 #if TAG_MAJOR_VERSION == 34
     MONS_JELLYFISH,
 #else
+    MONS_ROAMING_SLUDGEFISH,
     MONS_FORMLESS_JELLYFISH,
 #endif
     MONS_WATER_ELEMENTAL,
@@ -645,12 +712,16 @@ enum monster_type                      // env.mons[].type
 #if TAG_MAJOR_VERSION > 34
     MONS_DIAMOND_OBELISK,
     MONS_HOARFROST_CANNON,
+    MONS_DIAMOND_SAWBLADE,
     MONS_HELLFIRE_MORTAR,
+    MONS_SPLINTERFROST_BARRICADE,
+    MONS_SHADOW_TURRET,
+    MONS_BOUNDLESS_TESSERACT,
 #endif
 
     // Demons:
     MONS_CRIMSON_IMP,
-    MONS_QUASIT,
+    MONS_DRUDE,
     MONS_WHITE_IMP,
     MONS_LEMURE,
     MONS_UFETUBUS,
@@ -688,6 +759,9 @@ enum monster_type                      // env.mons[].type
     MONS_BLIZZARD_DEMON,
     MONS_BALRUG,
     MONS_CACODEMON,
+#if TAG_MAJOR_VERSION > 34
+    MONS_ZYKZYL,
+#endif
     MONS_SUN_DEMON,
     MONS_SHADOW_DEMON,
     MONS_HELL_SENTINEL,
@@ -705,6 +779,7 @@ enum monster_type                      // env.mons[].type
 #if TAG_MAJOR_VERSION == 34
     MONS_RAKSHASA_FAKE,
 #else
+    MONS_NEKOMATA,
     MONS_DRYAD,
     MONS_ELEIONOMA,
     MONS_WENDIGO,
@@ -726,7 +801,10 @@ enum monster_type                      // env.mons[].type
     MONS_STARSPAWN_TENTACLE_SEGMENT,
     MONS_SPATIAL_MAELSTROM,
     MONS_WORLDBINDER,
+    MONS_SCREAMING_REFRACTION,
     MONS_ENTROPY_WEAVER, // not sure where else to put it
+    MONS_ABYSSAL_ACOLYTE,
+    MONS_HERALD_OF_THE_ABYSS,
     MONS_BUNYIP,
     MONS_CREEPING_INFERNO,
 #endif
@@ -743,7 +821,7 @@ enum monster_type                      // env.mons[].type
     // Undead:
 #if TAG_MAJOR_VERSION > 34
     MONS_ZOMBIE,
-    MONS_SKELETON,
+    MONS_DRAUGR,
     MONS_SIMULACRUM,
 #endif
 #if TAG_MAJOR_VERSION == 34
@@ -755,6 +833,7 @@ enum monster_type                      // env.mons[].type
     MONS_FLAMING_CORPSE,
 #else
     MONS_BLOATED_HUSK,
+    MONS_COGNITOGAUNT,
     MONS_MARROWCUDA,
 #endif
     MONS_MUMMY,
@@ -765,9 +844,15 @@ enum monster_type                      // env.mons[].type
     MONS_VAMPIRE,
     MONS_VAMPIRE_KNIGHT,
     MONS_VAMPIRE_MAGE,
+#if TAG_MAJOR_VERSION > 34
+    MONS_VAMPIRE_BLOODPRINCE,
+#endif
     MONS_GHOST,                 // common genus for monster and player ghosts
     MONS_PHANTOM,
-    MONS_SHADOW,
+#if TAG_MAJOR_VERSION > 34
+    MONS_BES_KEMWAR,
+#endif
+    MONS_SHADOWGHAST,
 #if TAG_MAJOR_VERSION == 34
     MONS_HUNGRY_GHOST,
 #endif
@@ -797,20 +882,26 @@ enum monster_type                      // env.mons[].type
     MONS_ANCIENT_CHAMPION,
     MONS_ANTIQUE_CHAMPION,
     MONS_REVENANT,
+    MONS_REVENANT_SOULMONGER,
     MONS_LOST_SOUL,
+    MONS_SOUL_WISP,
     MONS_MARTYRED_SHADE,
     MONS_JIANGSHI,
     MONS_SEARING_WRETCH,
     MONS_STOKER,
     MONS_PUTRID_MOUTH,
 #endif
+#if TAG_MAJOR_VERSION == 34
     MONS_SKELETON_SMALL,   // recolouring only
     MONS_SKELETON_LARGE,   // recolouring only
     MONS_ZOMBIE_SMALL,     // recolouring only
     MONS_ZOMBIE_LARGE,     // recolouring only
+#endif
     MONS_SPECTRAL_THING,
+#if TAG_MAJOR_VERSION == 34
     MONS_SIMULACRUM_SMALL, // recolouring only
     MONS_SIMULACRUM_LARGE, // recolouring only
+#endif
 #if TAG_MAJOR_VERSION > 34
     MONS_BOUND_SOUL,
 #endif
@@ -820,6 +911,9 @@ enum monster_type                      // env.mons[].type
     MONS_ANGEL,
     MONS_DAEVA,
     MONS_CHERUB,
+#if TAG_MAJOR_VERSION > 34
+    MONS_FRAVASHI,
+#endif
     MONS_SERAPH,
 #if TAG_MAJOR_VERSION == 34
     MONS_PHOENIX,
@@ -841,7 +935,7 @@ enum monster_type                      // env.mons[].type
     MONS_ANTAEUS,
     MONS_ERESHKIGAL,
     MONS_ROYAL_JELLY,
-    MONS_THE_ENCHANTRESS,
+    MONS_ENCHANTRESS,
     // the four Pan lords, order must match runes
     MONS_MNOLEG,
     MONS_LOM_LOBON,
@@ -860,7 +954,9 @@ enum monster_type                      // env.mons[].type
     MONS_TERENCE,
     MONS_BLORKULA_THE_ORCULA,
     MONS_EDMUND,
+#if TAG_MAJOR_VERSION == 34
     MONS_PSYCHE,
+#endif
     MONS_EROLCHA,
     MONS_DONALD,
     MONS_URUG,
@@ -943,6 +1039,12 @@ enum monster_type                      // env.mons[].type
     MONS_GRUNN,
     MONS_JEREMIAH,
     MONS_XAKKRIXIS,
+    MONS_NAMELESS_REVENANT,  // 'Nobody' (except with a less misleading enum name)
+    MONS_SPROZZ,
+    MONS_CASSANDRA,
+    MONS_GOJI,
+    MONS_GOJI_UNMOUNTED,    // 'Fake' monster to handle mount death properly
+    MONS_BOREAS,
 #endif
     // Sprint uniques:
     MONS_CHUCK,
@@ -961,19 +1063,34 @@ enum monster_type                      // env.mons[].type
     MONS_ORB_OF_DESTRUCTION,    // a projectile, not a real mon
 #if TAG_MAJOR_VERSION > 34
     MONS_FULMINANT_PRISM,
+    MONS_SHADOW_PRISM,
     MONS_BATTLESPHERE,
+    MONS_CHAOS_BATTLESHAPE,
     MONS_FOXFIRE,
     MONS_BOULDER,
     MONS_BLAZEHEART_CORE,
+    MONS_BOMBLET,
+    MONS_GLOBE_OF_ANNIHILATION,
     MONS_PILE_OF_DEBRIS,
+    MONS_STACK_OF_SCRAP,
+    MONS_PILE_OF_FLESH,
+    MONS_SHOOTING_STAR,
+    MONS_CAUSTIC_SPORANGIUM,
+    MONS_JADE_CRYSTAL_AIR,
+    MONS_JADE_CRYSTAL_EARTH,
+    MONS_JADE_CRYSTAL_FIRE,
+    MONS_JADE_CRYSTAL_ICE,
 #endif
     MONS_PILLAR_OF_SALT,
 #if TAG_MAJOR_VERSION > 34
     MONS_BLOCK_OF_ICE,
     MONS_PILLAR_OF_RIME,
+    MONS_SEISMOSAURUS_EGG,
 #endif
     MONS_HELL_LORD,             // genus
+#if TAG_MAJOR_VERSION == 34
     MONS_MERGED_SLIME_CREATURE, // used only for recolouring
+#endif
     MONS_SENSED,                // dummy monster for unspecified sensed mons
     MONS_SENSED_TRIVIAL,
     MONS_SENSED_EASY,
@@ -982,10 +1099,10 @@ enum monster_type                      // env.mons[].type
     MONS_SENSED_FRIENDLY,
     MONS_PLAYER,                // a certain ugly creature
 #if TAG_MAJOR_VERSION > 34
-    MONS_PLAYER_SHADOW,         // Dithmenos / god wrath
+    MONS_PLAYER_SHADOW,         // Dithmenos
     MONS_ANCESTOR,              // Hepliaklqana
     MONS_ANCESTOR_KNIGHT,
-    MONS_ANCESTOR_BATTLEMAGE,
+    MONS_ANCESTOR_ELEMENTALIST,
     MONS_ANCESTOR_HEXER,
 #endif
     MONS_TEST_SPAWNER,
@@ -993,6 +1110,7 @@ enum monster_type                      // env.mons[].type
     MONS_TEST_STATUE,
     MONS_TEST_BLOB,
     MONS_NAMELESS,              // summoning miscast
+    MONS_GOD_WRATH_AVATAR,      // some god wrath effects
 #endif
 
     // Add new monsters here:
@@ -1024,7 +1142,7 @@ enum monster_type                      // env.mons[].type
 
     MONS_GIANT_LIZARD,          // genus
     MONS_DRAKE,                 // genus
-    MONS_PLAYER_SHADOW,         // Dithmenos / god wrath
+    MONS_PLAYER_SHADOW,         // Dithmenos
 
     MONS_DEEP_TROLL_EARTH_MAGE,
     MONS_DEEP_TROLL_SHAMAN,
@@ -1036,11 +1154,11 @@ enum monster_type                      // env.mons[].type
     MONS_IRONBOUND_PRESERVER,
 
     MONS_ZOMBIE,
-    MONS_SKELETON,
+    MONS_DRAUGR,
     MONS_SIMULACRUM,
 
     MONS_ANCIENT_CHAMPION,
-    MONS_REVENANT,
+    MONS_REVENANT_SOULMONGER,
     MONS_LOST_SOUL,
     MONS_JIANGSHI,
 
@@ -1098,7 +1216,7 @@ enum monster_type                      // env.mons[].type
     MONS_CHAOS_CHAMPION,        // removed
     MONS_DEMONSPAWN_WARMONGER,
     MONS_DEMONSPAWN_CORRUPTER,
-    MONS_DEMONSPAWN_BLACK_SUN,
+    MONS_DEMONSPAWN_SOUL_SCHOLAR,
 
     MONS_WORLDBINDER,
     MONS_GRAND_AVATAR,
@@ -1120,7 +1238,7 @@ enum monster_type                      // env.mons[].type
 
     MONS_BLOCK_OF_ICE,
     MONS_BLAZEHEART_GOLEM,
-    MONS_SPELLFORGED_SERVITOR,
+    MONS_SPELLSPARK_SERVITOR,
     MONS_OCTOPODE_CRUSHER,
     MONS_CRAB,
     MONS_GHOST_CRAB,
@@ -1143,7 +1261,7 @@ enum monster_type                      // env.mons[].type
     MONS_MUTANT_BEAST,
     MONS_JUGGERNAUT,
     MONS_SPARK_WASP,
-    MONS_DOOM_HOUND,
+    MONS_OBLIVION_HOUND,
     MONS_DEEP_ELF_ELEMENTALIST,
     MONS_DEEP_ELF_ARCHER,
     MONS_DEMONIC_PLANT,
@@ -1152,7 +1270,7 @@ enum monster_type                      // env.mons[].type
     MONS_HOWLER_MONKEY,
     MONS_ANCESTOR,
     MONS_ANCESTOR_KNIGHT,
-    MONS_ANCESTOR_BATTLEMAGE,
+    MONS_ANCESTOR_ELEMENTALIST,
     MONS_ANCESTOR_HEXER,
     MONS_MELIAI,
     MONS_BAI_SUZHEN,
@@ -1180,10 +1298,10 @@ enum monster_type                      // env.mons[].type
     MONS_WILL_O_THE_WISP,
     MONS_TEST_BLOB,
     MONS_DREAD_LICH,
-    MONS_DEEP_ELF_AIR_MAGE,
-    MONS_ANIMATED_ARMOUR,
+    MONS_DEEP_ELF_ZEPHYRMANCER,
+    MONS_ARMOUR_ECHO,
     MONS_ROCKSLIME,
-    MONS_QUICKSILVER_OOZE,
+    MONS_VOID_OOZE,
     MONS_IRONBOUND_FROSTHEART,
     MONS_IRONBOUND_THUNDERHULK,
     MONS_IRONBOUND_BEASTMASTER,
@@ -1253,12 +1371,94 @@ enum monster_type                      // env.mons[].type
     MONS_PILE_OF_DEBRIS,
     MONS_PILLAR_OF_RIME,
     MONS_HOARFROST_CANNON,
-    MONS_ELECTROFERRIC_VORTEX,
+    MONS_ELECTROFERRIC_VORTEX,  // removed
     MONS_POLTERGUARDIAN,
     MONS_MARROWCUDA,
     MONS_UNDYING_ARMOURY,
     MONS_XAKKRIXIS,
     MONS_HELLFIRE_MORTAR,
+    MONS_GOD_WRATH_AVATAR,      // Used as a source for some god wrath effects
+    MONS_SHADOW_PUPPET,
+    MONS_SHADOW_PRISM,
+    MONS_SOUL_WISP,
+    MONS_GLOBE_OF_ANNIHILATION,
+    MONS_FRAVASHI,
+    MONS_NEKOMATA,
+    MONS_CLOCKWORK_BEE,
+    MONS_CLOCKWORK_BEE_INACTIVE,
+    MONS_DIAMOND_SAWBLADE,
+    MONS_PLATINUM_PARAGON,
+    MONS_WALKING_ALEMBIC,
+    MONS_MONARCH_BOMB,
+    MONS_BOMBLET,
+    MONS_SPLINTERFROST_BARRICADE,
+    MONS_SEISMOSAURUS,
+    MONS_SEISMOSAURUS_EGG,
+    MONS_PHALANX_BEETLE,
+    MONS_RENDING_BLADE,
+    MONS_SHADOW_TURRET,
+    MONS_ALDERKING,
+    MONS_ONI_INCARCERATOR,
+    MONS_WYRMHOLE,
+    MONS_SPHINX,                  // genus
+    MONS_SPHINX_MARAUDER,
+    MONS_HAUNTED_ARMOUR,
+    MONS_POLTERGEIST,            // player species dummy
+    MONS_VAMPIRE_BLOODPRINCE,
+    MONS_REVENANT,               // player species dummy
+    MONS_NAMELESS_REVENANT,      // 'Nobody' (except with a less misleading enum name)
+    MONS_PETRIFIED_FLOWER,
+    MONS_SOLAR_EMBER,
+    MONS_GOBLIN_RIDER,
+    MONS_IRONBOUND_MECHANIST,
+    MONS_SPROZZ,
+    MONS_CRAWLING_FLESH_CAGE,
+    MONS_COGNITOGAUNT,
+    MONS_CHONCHON,
+    MONS_KOBOLD_FLESHCRAFTER,
+    MONS_PILE_OF_FLESH,
+    MONS_ZYKZYL,
+    MONS_BOUNDLESS_TESSERACT,
+    MONS_ORB_OF_ENTROPY,
+    MONS_ORB_OF_WINTER,
+    MONS_SCREAMING_REFRACTION,
+    MONS_SHOOTING_STAR,
+    MONS_CASSANDRA,
+    MONS_BES_KEMWAR,
+    MONS_ROCK_FISH,
+    MONS_CLOCKROACH,
+    MONS_KOBOLD_GEOMANCER,
+    MONS_MOUNTAINSHELL,
+    MONS_UNDERTAKER,
+    MONS_ERYTHROSPITE,
+    MONS_MORPHOGENIC_OOZE,
+    MONS_SLYMDRA,
+    MONS_CREEPING_PLASMODIUM,
+    MONS_CAUSTIC_SPORANGIUM,
+    MONS_NASCENT_PLASMODIUM,
+    MONS_STAR_JELLY,
+    MONS_BURSTSHROOM,
+    MONS_STACK_OF_SCRAP,
+    MONS_MONGREL_WURM,
+    MONS_RUSTED_INSPECTOR,
+    MONS_FUNGAL_SHAMBLER,
+    MONS_ROAMING_SLUDGEFISH,
+    MONS_TELENCEPHALON,
+    MONS_SEWAGE_SOVEREIGN,
+    MONS_SCRAPSHELL_CHIMERA,
+    MONS_GLOWMURK_GHAST,
+    MONS_GOJI,
+    MONS_GOJI_UNMOUNTED,    // 'Fake' monster to handle mount death properly
+    MONS_HERALD_OF_THE_ABYSS,
+    MONS_ABYSSAL_ACOLYTE,
+    MONS_JADE_CRYSTAL_AIR,
+    MONS_JADE_CRYSTAL_EARTH,
+    MONS_JADE_CRYSTAL_FIRE,
+    MONS_JADE_CRYSTAL_ICE,
+    MONS_HYPNOTAIL,
+    MONS_MANNEQUIN,
+    MONS_CHAOS_BATTLESHAPE,
+    MONS_BOREAS,
 #endif
 
     NUM_MONSTERS,               // used for polymorph
@@ -1284,6 +1484,8 @@ enum monster_type                      // env.mons[].type
     RANDOM_DEMON_COMMON,               //    1: Class III-IV
     RANDOM_DEMON_GREATER,              //    2: Class I-II
     RANDOM_DEMON,                      //    any of the above
+
+    MONS_ORB_OF_APPROPRIATENESS,    // The orb type chosen to populate Zot on this seed.
 
     RANDOM_MODERATE_OOD, // +5 depth, AKA '9' glyph on maps
     RANDOM_SUPER_OOD, // *2 + 4 depth, AKA '8'

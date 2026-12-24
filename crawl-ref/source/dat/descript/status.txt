@@ -17,6 +17,12 @@ You are about to teleport. While waiting to teleport, attempting to apply the
 status again (such as by using a scroll of teleportation) will cancel the
 teleportation.
 %%%%
+!Tele! status
+
+You are about to teleport towards hostile monsters, if possible. Before this
+happens, attempting to teleport again (such as by using a scroll of
+teleportation) will cancel this teleportation.
+%%%%
 Fly status
 
 You are flying above the ground, and are able to cross water and lava or fight
@@ -30,7 +36,7 @@ You are unnaturally agile, and gain a bonus to your evasion.
 Brill status
 
 You are unnaturally smart, and gain a bonus to the power of your spells as well
-as halving their mana cost (rounding up).
+as halving their magic cost (rounding up).
 %%%%
 Might status
 
@@ -68,9 +74,10 @@ effects.
 Berserk status
 
 You are hasted, deal increased damage in combat, and have increased health, but
-are unable to make most actions other than moving and attacking. The status
-will wear off very quickly unless you are attacking monsters, and when it
-expires you will be slowed and unable to berserk again for a short duration.
+are unable to perform most actions other than moving and attacking in melee.
+The status will wear off very quickly unless you are attacking monsters, and
+when it expires you will be slowed and unable to berserk again for a short
+duration.
 %%%%
 -Berserk status
 
@@ -99,9 +106,17 @@ Confusion can be cured immediately by potions of curing.
 %%%%
 Contam status
 
-You glow with mutagenic radiation. This can mutate you over time, usually with
-a negative outcome. The colour indicates the severity: the first level (grey)
-is only a warning, and no mutation or loss of stealth will occur from it.
+You are glowing with mutagenic radiation. This can inflict mutations over time
+(usually negative) or even cause you to suffer damage as the unstable magic
+explodes violently. In addition, your glow prevents invisibility and reduces
+your stealth.
+{{
+    local dmg = you.contam_max_damage();
+    if dmg > 0 then
+        return "\nAn explosion at your current level of contamination could " ..
+               "inflict up to " .. dmg .. " damage."
+    end
+}}
 %%%%
 Drain status
 
@@ -246,23 +261,10 @@ magic, briefly preventing you from casting any further spells.
 
 You are unable to cast spells.
 %%%%
-Brainless status
+Crippled status
 
-Your intelligence has fallen to 0. You are slowed, cannot cast or memorise
-spells, and cannot read scrolls. The status will persist for a short while even
-after recovering your intelligence.
-%%%%
-Clumsy status
-
-Your dexterity has fallen to 0. You are slowed, cannot sneak or use shields,
-and are almost entirely unable to dodge. The status will persist for a short
-while even after recovering your dexterity.
-%%%%
-Collapse status
-
-Your strength has fallen to 0. You are slowed, and you do not regenerate health
-while monsters are visible. The status will persist for a short while even after
-recovering your strength.
+At least one of your strength, intelligence, or dexterity has fallen to 0 or
+below. You will act slowly until this situation is remedied.
 %%%%
 DChan status
 
@@ -324,27 +326,13 @@ QUAD DAMAGE!
 Sil status
 
 You are silenced. This makes reading scrolls, casting spells, invoking divine
-abilities, or shouting impossible. The oppressive, unnatural effect greatly
-hampers your stealth.
+abilities, or shouting impossible.
 %%%%
-Engulf status
+Flooded status
 
-{{
-    local desc = "You are engulfed by an adjacent creature"
-
-    if not you.res_drowning() then
-        desc = desc .. " and are unable to breathe. You will take increasing"
-                       .. " damage from asphyxiation every turn until you"
-                       .. " escape. This makes reading scrolls, casting"
-                       .. " spells, and invoking divine abilities impossible."
-                       .. " Moving away from the engulfing creature will end"
-                       .. " the effect"
-    else
-        desc = desc .. " but suffer no negative effects"
-    end
-
-    return desc .. "."
-}}
+Your lungs are filled with liquid, preventing you from breathing properly. This
+makes reading scrolls, casting spells, and invoking divine abilities impossible.
+You will also take asphyxiation damage every turn.
 %%%%
 Stealth status
 
@@ -385,9 +373,9 @@ randomly blinked away from you.
 %%%%
 Fugue status
 
-Your weapon is temporarily enhanced by the souls of the damned, providing slaying
-bonuses that increase with every enemy killed. At the maximum bonus, foes adjacent
-to your attacks' targets suffer pain damage.
+Your weapon is temporarily enhanced by the souls of the damned, providing
+slaying bonuses that increase with every enemy killed. At the maximum bonus,
+foes adjacent to your attacks' targets suffer pain damage.
 %%%%
 Debt status
 
@@ -464,9 +452,11 @@ combat as well as the power of your spells.
 
 You are unable to read scrolls.
 %%%%
-Cleave status
+Cleave+ status
 
-Your melee attacks cleave, hitting all adjacent targets.
+You have +5 slaying and your melee attacks cleave. Your weapon also acts as
+though it had the {{return you.xom_bonus_brand()}} brand in addition to its
+normal brand (unless that was already {{return you.xom_bonus_brand()}}).
 %%%%
 Ambros status
 
@@ -488,10 +478,6 @@ Blood status
 Your body is covered in congealed blood, serving as armour for as long as you
 remain seriously injured.
 %%%%
--Cast status
-
-You are unable to cast spells.
-%%%%
 Channel status
 
 You are channelling magical energy.
@@ -500,8 +486,6 @@ Beast status
 
 You have been transformed into a monstrous, furry were-beast. The ferocious
 energy pulsing through your limbs keeps you ready to kill.
-
-Any gloves, cloaks, headgear and boots are melded.
 %%%%
 Flux status
 
@@ -513,22 +497,10 @@ However, this instability makes you unable to use weapons, shields, or
 body armour. You also glow, reducing stealth and preventing invisibility,
 and you do less damage in melee, as your limbs sometimes destabilise mid-swing.
 %%%%
-Blade status
-
-{{
-    local hands = you.hand() .. "s"
-    return "Long, needle-thin blades have grown from your " .. hands
-}}, and smaller fragments of metal have grown inside your body, deforming you
-and reducing the effectiveness of body armour.
-
-Any equipped weapons, shields, and gloves are melded.
-%%%%
 Serpent status
 
 You have been transformed into a giant, cold-blooded, poison-resistant serpent,
 ready to wind your coils around foes and crush them to death.
-
-Any equipped weapons and armour are melded.
 %%%%
 Maw status
 
@@ -536,8 +508,6 @@ Your midsection has transformed into a giant mouth, gnashing and ready to devour
 foes. The mouth may devour slain creatures, healing you to an extent increased
 by your Shapeshifting skill and the power of the creature eaten. Skill also
 increases the damage done by the maw.
-
-While transformed, any body armour is melded.
 %%%%
 Statue status
 
@@ -545,8 +515,6 @@ You have been transformed into a slow but extremely robust stone statue.
 Your melee damage, both unarmed and with weapons, is substantially increased.
 Your stone body is immune to poison and miasma, and gains resistance to
 electricity, negative energy and torment.
-
-Any equipped body armour, gloves and boots are melded.
 %%%%
 Dragon status
 
@@ -581,8 +549,6 @@ Dragon status
     return desc
 }} Your melee attacks deal incredible damage, and you are much more robust but
 less evasive.
-
-Any equipped weapons and armour are melded.
 %%%%
 Storm status
 
@@ -591,8 +557,6 @@ are strengthened and electrified, and strike all adjacent foes. You gain flight,
 increased evasion, immunity to poison, miasma, petrification, and constriction,
 and resistance to electricity. You gain the ability to launch yourself at foes
 as a lightning bolt.
-
-Any equipped weapons and armour are melded.
 %%%%
 Death status
 
@@ -610,13 +574,8 @@ You have been transformed into a swift-moving bat, increasing your evasion but
 substantially weakening your melee attacks.
 
 Any equipped weapons, armour and rings are melded, and you are unable to cast
-spells. {{
-    if you.race() ~= "Vampire" then
-        return "The effectiveness of your melee attacks while " ..
-               "in this form is based on experience level instead of on " ..
-               "Unarmed Combat skill."
-    end
-}}
+spells. The effectiveness of your melee attacks while in this form is based on
+experience level instead of on Unarmed Combat skill.
 %%%%
 Pig status
 
@@ -641,9 +600,10 @@ App status
 %%%%
 Tree status
 
-You have been transformed into a tree and are rooted to the ground, unable to
-move or teleport. You have minimal evasion but increased health and natural
-armour, and are resistant to poison, and immune to torment and drowning.
+You have been transformed into a banyan tree and are rooted to the ground,
+unable to move or teleport. You have minimal evasion but increased health and
+natural armour, and are resistant to poison, and immune to torment, negative
+energy, sleep, blinding, and do not need to breathe.
 
 Any equipped cloak, helmet, gloves, boots and body armour are melded.
 %%%%
@@ -680,12 +640,14 @@ maximum health is further drained when taking damage.
 Orb status
 
 You are near (or perhaps holding) the Orb of Zot, whose energies disrupt
-translocation magic. Teleportation will take longer.
+translocation magic. Teleportation will take longer and scrolls of blinking may
+transport you a short distance away from your intended destination.
 %%%%
 Orb? status
 
 You are holding the Charlatan's Orb, whose energies disrupt translocation
-magic. Teleportation will take longer.
+magic. Teleportation will take longer and scrolls of blinking may transport you
+a short distance away from your intended destination.
 %%%%
 -Hop status
 
@@ -752,7 +714,7 @@ You are bribing the inhabitants of the current branch.
 %%%%
 Cloud status
 
-You are standing in a cloud.
+You are in a cloud.
 %%%%
 -Clouds status
 
@@ -813,11 +775,10 @@ Gem status
 If you spend the indicated number of turns in this branch, its gem will be found
 and shattered by the power of Zot.
 %%%%
-Curl status
+Gem (*) status
 
-After being struck by an attack, you reflexively curled up, protecting yourself
-against subsequent strikes. You are now emerging from that defensive curl and
-will receive no further protection until after you are struck again.
+The power of Zot no longer hunts you, but this branch's gem still remains
+intact.
 %%%%
 rF0 status
 
@@ -837,7 +798,7 @@ for a short duration.
 %%%%
 Charge- status
 
-You are currently channeling electrical charge. Pressing <w>.</w> or <w>s</w>
+You are currently channelling electrical charge. Pressing <w>.</w> or <w>s</w>
 to wait in place will maintain and continue this process until it discharges.
 Any other action, including recasting the spell, will dissipate the charge
 harmlessly.
@@ -856,7 +817,7 @@ Charge| status
 %%%%
 Wave status
 
-You are currently channeling waves of flames. Pressing <w>.</w> or <w>s</w>
+You are currently channelling waves of flames. Pressing <w>.</w> or <w>s</w>
 to wait in place will maintain and intensify the waves, at the cost of 1 MP per
 turn. Any other action, including recasting the spell, will end it.
 %%%%
@@ -982,12 +943,526 @@ Rev* status
 You're limbered up. Your weapon-based and unarmed attacks are at full strength,
 and will remain so as long as you keep swinging and for a short while afterward.
 %%%%
-Stiff status
+-Gavotte status
 
-Your legs have stiffened up from lack of motion, making your next move twice as
-slow as usual. This only affects movement actions.
+Gravity around you is still unstable, and you cannot cast Gell's Gavotte again
+until it settles back down.
 %%%%
 Fusillade status
 
 You are hurling conjured alchemical reagents at nearby monsters.
 %%%%
+Nightfall status
+
+You are channelling the deepest night, greatly reducing your sight range. It
+will gradually return to normal over time.
+%%%%
+Blind status
+
+Your vision is badly impaired. All spells and attacks you perform (which do not
+automatically hit) have an increased chance to miss. This chance is much greater
+the further away you are from your target.
+%%%%
+Ruin status
+
+You are marked with the sign of ruin, causing any melee attacks which damage you
+to heavily drain and randomly slow, weaken, or blind you.
+%%%%
+-GClaw status
+
+You have not yet harvested enough death to cast Grave Claw again.
+%%%%
+Legion status
+
+You are beckoning the legions of chaos; short-lived demons will be periodically
+summoned near you.
+%%%%
+-Bloodrite status
+
+You have recently performed an infernal blood rite and must fully heal before
+being able to perform another.
+%%%%
+Execution status
+
+You are sharing your body with an Executioner, giving you a powerful auxiliary
+attack that also triggers when you dodge attacks, as well as letting you rampage
+towards foes. This will expire quickly if you stop attacking.
+%%%%
+Destr status
+
+Your Unleash Destruction is growing more powerful as you use it consecutively.
+%%%%
+Destr+ status
+
+<Destr status>
+%%%%
+Destr++ status
+
+<Destr status>
+%%%%
+Destr+++ status
+
+<Destr status>
+If you use it again, it will unleash a salvo of additional bolts aimed at random
+targets and this bonus will reset.
+%%%%
+Slaughter status
+
+You are an instrument of Makhleb's destructive will. Your power and defences are
+greatly enhanced, but you must endure the Crucible of Flesh once this effect
+ends.
+%%%%
+Pact status
+
+Makhleb has come to collect on certain promises made to them.
+{{ if you.religion == "Makhleb" then
+        return "Fulfill your oath as their instrument by slaying the terrified " ..
+               "mortals that have been gathered here, and they may grant you " ..
+               "freedom once again."
+   else
+        return "Fight and bleed and you may be granted freedom once again."
+    end}}
+%%%%
+Escape! status
+
+A path out of the Crucible has opened. Find it and claim your freedom again. For
+a time.
+%%%%
+Shield status
+
+You are protected by a divine shield. Enemies that strike it in melee will have
+their attacks completely blocked, and they may also be blinded by its light.
+%%%%
+Blast status
+
+You are preparing to unleash a kinetic shockwave and cannot move or be moved
+until this is complete.
+%%%%
+Blast. status
+
+<Blast status>
+%%%%
+Blast.. status
+
+<Blast status>
+%%%%
+Blast... status
+
+<Blast status>
+%%%%
+Winding status
+
+You are winding up your clockwork bee. It cannot attack its target until it is
+fully wound up.
+%%%%
+Winding. status
+
+<Winding status>
+%%%%
+Winding.. status
+
+<Winding status>
+%%%%
+Winding... status
+
+<Winding status>
+%%%%
+Unstable status
+
+You have become untethered in space, blinking randomly each turn and suffering a
+small amount of damage each time you do so.
+%%%%
+Vainglory status
+
+You have recently announced your regal presence and it simply would not do to
+leave the floor again so soon afterward.
+%%%%
+Protected status
+
+Your platinum paragon is close enough to you to sometimes parry attacks directed
+at you.
+%%%%
+Vexed status
+
+Your mind is clouded by frustration. For the next several turns, you will
+uncontrollably attack random adjacent creatures (whether friendly or enemy) or
+even empty space.
+%%%%
+Drowsy status
+
+You are rapidly growing sleepy and may soon fall asleep completely.
+%%%%
+Vampire status
+
+You are a vampire - a creature that straddles the border between life and
+undeath. You can drink the lifeblood of the living to heal, and even turn those
+you slay stealthily into vampiric thralls, but do not heal in the presence of
+monsters.
+%%%%
+Swarm status
+
+You have transformed into a swarm of vampire bats, allowing you to move quickly
+and evasively. You may trail clouds of bats in your wake.
+%%%%
+Memories status
+
+This indicates how many spells you could cast from accumulated memories if you
+Enkindled now.
+%%%%
+Enkindled status
+
+You are burning accumulated memories for power. Each damage-dealing spell you
+cast will consume a memory. In exchange, their power and spell success are
+increased, encumbrance penalties are ignored, and your spellclaw attacks do
+bonus damage proportional to the spell level and heal you based on the damage
+dealt.
+%%%%
+Cacophony status
+
+You are noisily attacking with all of your armour. Every piece of armour you
+haunt currently moves of its own volition; any damage it takes will not affect
+you, you can freely fire through it, and its attacks may daze, drain, or confuse
+your enemies.
+%%%%
+Catalyst status
+
+You have an explosive catalyst readied. The catalyst will detonate, dealing fire
+damage to the primary target of each of your melee attacks and any enemy
+adjacent to them, with each hit. Attacking will extend the duration of the
+catalyst even if you miss.
+%%%%
+Shroud status
+
+You are covered by a thin shroud of slime that may deflect a melee attack. When
+it does, the shroud will break for a short time, though it will soon repair
+itself naturally.
+%%%%
+Yak status
+
+You are a rime yak, fur encrusted with ice.
+%%%%
+Spider status
+
+You are an agile jumping spider whose attacks can web enemies.
+%%%%
+Quill status
+
+You have spiny quills growing out of your body which may damage melee attackers.
+%%%%
+Hive status
+
+You are a living beehive, abuzz with busy insects.
+%%%%
+-Swarm status
+
+The insects that dwell within you have recently swarmed to your defence. This
+will not happen again until your health fully recovers.
+%%%%
+Aqua status
+
+Your body is composed mostly of elemental water that can reach to attack and
+drown enemies.
+%%%%
+Sphinx status
+
+You are a cunning, riddle-loving sphinx, with the force of a windstorm in your
+paws.
+%%%%
+Werewolf status
+
+You are a vicious werewolf.
+%%%%
+Slay status
+
+The damage and accuracy of your attacks is temporarily increased.
+%%%%
+Scroll status
+
+You are a walking scroll, parchment crisp and full of magic.
+%%%%
+Crab status
+
+You are a heavily-armoured crab with rusting breath.
+%%%%
+Scarab status
+
+You are a sun scarab, with solar fire blazing beside you.
+%%%%
+Medusa status
+
+You have a mane of venomous tendrils for hair.
+%%%%
+-Lithotox status
+
+Your lithotoxin has recently activated and will not do so again until you fully
+heal.
+%%%%
+Doom status
+
+A malevolent fate is gathering around you. If your Doom reaches 100%, you will
+be afflicted by a random bane and your Doom will reset to 0. Banes have diverse
+negative effects that can significantly endanger your character for an extended
+period of time.
+
+Both Doom and Banes are only cured by gaining experience, though Banes typically
+last much longer.
+%%%%
+Ostracised status
+
+Your connection to the divine has been partially cut-off, temporarily reducing
+your effective piety. Gaining experience will eventually recover all piety that
+has been locked away this way.
+%%%%
+Tesseract status
+
+A Boundless Tesseract is drawing in forces from a parallel reality. New monsters
+will steadily appear at random locations across the floor until either of the
+tesseracts is destroyed. If this is allowed to continue for a very long time,
+those monsters may sometimes appear near your location instead.
+%%%%
+-Star status
+
+Your orb of stardust has recently expended its energy. It will recharge once
+several turns pass while your MP is full and there are no enemies in sight.
+%%%%
+-Mesm status
+
+Your orb of mesmerism has recently expended its energy. It will recharge after
+a short length of time (but cannot recharge on turns where you move).
+%%%%
+Phobia status
+
+Your claustrophobia has given you a slaying malus. This is dependent on the
+number of walls surrounding you.
+%%%%
+Dim status
+
+The power of all your spells is reduced by half.
+%%%%
+Sunder status
+
+Your next attack will have increased accuracy, inflict three times its normal
+damage, and cleave at an increased range. This bonus is lost if you perform any
+action besides attacking.
+%%%%
+Devious status
+
+Your evasion and slaying are increased. This stacks up to 3 times and will never
+expire so long as you continue to perform melee attacks.
+%%%%
+Slimifying status
+
+Your body is slowly being turned into slime. Even if a full transformation
+occurs, you have enough force of will to eventually revert back.
+%%%%
+Jelly status
+
+You have been temporarily transformed into a jelly. You have several unusual
+resistances and extra health, but heavily weakened spells.
+
+Any equipped weapons and armour are melded. The effectiveness of your
+newly-acidic melee attacks while in this form is based on your experience level
+rather than Unarmed Combat skill.
+%%%%
+OozeRegen status
+
+You are covered in regenerative ooze from your recent trip down the stairs. For
+a brief time, your wounds will heal rapidly and your reserves of magic will
+recover quickly.
+%%%%
+-Hellfire status
+
+You are unable to cast Hellfire Mortar again until the effect of your last cast
+ends.
+%%%%
+Engorged status
+
+Your maw has just consumed a delicious meal, greatly increasing your
+regeneration until it finishes digesting it.
+%%%%
+Eel status
+
+Your arms are a pair of electric eels.
+%%%%
+Blade status
+
+Multiple vicious blades are growing out of your body.
+%%%%
+Spore status
+
+Your arm is a mass of multicoloured fungus.
+%%%%
+Stampede status
+
+You are stampeding forward. Any movement you take into an enemy will trample
+them backwards, but your stampede will end as soon as you perform any action
+{{
+    if you.mutation("East Wind's embodiment") > 0 then
+        return "besides rampaging, stampeding, or casting spells."
+    else
+        return "besides rampaging or stampeding."
+    end
+}}
+%%%%
+Indom status
+
+You are rapidly regenerating health (at a rate dependent on your max HP) until
+you have healed the specified amount.
+%%%%
+Salvo status
+
+Your next several ranged attacks will cause you to fire a flurry of additional
+shots at other targets in sight.
+%%%%
+Tailwind status
+
+Your next Rampage movement will be instant.
+%%%%
+Exegesis status
+
+You have recently used Divine Exegesis and may repeat the same spell you can
+this way at a greatly reduced piety cost.
+%%%%
+-Jolt status
+
+You have recently discharged a full-power jolt of electricity and cannot do this
+again until you fully heal.
+%%%%
+-Sirocco status
+
+You have recently cast Sirocco and cannot cast it again until you spend several
+turns without moving.
+%%%%
+Vision status
+
+Your third eye is open, allowing you to see the magical energy left over from
+spellcasting and convert it into damaging projectiles.
+%%%%
+Jade status
+
+A mass of elemental crystal shrouds your upper body, granting you increased
+skill with elemental magic and the ability to unleash it in a powerful burst.
+%%%%
+Crystals status
+
+{{ return you.jademantle_crystals_desc()}}
+%%%%
+Gecko status
+
+You are a hypnogecko, a stealthy lizard who can shed their own tail as a decoy
+when badly injured.
+%%%%
+-Tail status
+
+You have recently shed your tail and need to explore more of the dungeon before
+it can grow back again.
+%%%%
+Insubst status
+
+Your body is insubstantial, granting you immunity to constriction, petrification,
+barbs, sticky flame, webs, nets, and being caught by bolas.
+%%%%
+Vapour status
+
+A gaseous mixture from a recently-consumed potion swirls within you. Your next
+melee attack will spew clouds based on the type of potion that was quaffed.
+%%%%
+Mistmane status
+
+Your head is a cloud of swirling mist. Any potions you drink will be metabolised
+into clouds of baleful gas which you can expel with your melee attack.
+%%%%
+Reach+ status
+
+The reach of your melee attacks is increased by 3.
+%%%%
+Lock status
+
+All of the stairs on this floor have been sealed. You must kill a certain number
+of enemies before they will be unlocked again.
+%%%%
+Irate status
+
+You are rapidly losing patience and will soon go berserk.
+%%%%
+Rampage+++ status
+
+When moving towards enemies in a straight line, you cover any distance in a
+single step.
+%%%%
+Plink status
+
+You are hurling pebbles at all foes in your line of fire.
+%%%%
+Eisegesis status
+
+You have been granted temporary knowledge of a single spell, which you can cast
+at the cost of magic contamination (proportional to the spell's level and
+reduced by your own experience level) using the Eisegesis ability.
+%%%%
+Guardian status
+
+Xom has granted you a persistent ally, which will accompany you between floors
+and eventually be revived after dying. It is also immune to your attacks and
+can be freely shot through.
+
+After dying a large number of times, it may lose much of its power.
+%%%%
+Spellstride status
+
+You can rampage quickly towards monsters, and when you do, you spend 1 MP per
+step to create a living beam spell in your trail.
+%%%%
+Troupe status
+
+Slaying corporeal foes will cause Xom to gift you mannequins in their image once
+the battle is ended.
+%%%%
+Troupe+ status
+
+Slaying corporeal foes will cause Xom to gift you mannequins in their image once
+the battle is ended. (The number beside this indicates how many mannequins are
+currently waiting to be gifted.)
+%%%%
+Battleshape status
+
+A chaotic battleshape will appear next to you in combat, firing when you attack
+in melee and detonating when you cast a spell while it is fully charged. If it
+is destroyed, it will rematerialise again after a short time.
+%%%%
+Protean status
+
+When injured below 60% of your max HP, aspiring flesh will burst from your body,
+eventually transforming into short-lived but powerful allies.
+%%%%
+-Flesh status
+
+Aspiring flesh has recently burst from your body and cannot do so again for a
+short while.
+%%%%
+Sneaky status
+
+All of your stab attacks deal damage as though you were wielding a short blade
+and whenever you would be first noticed by an enemy, you will instead disguise
+yourself as an unremarkable object, allowing you to avoid detection for a brief
+while.
+%%%%
+Disguised status
+
+You are cleverly disguised and completely unnoticeable to enemies. You will
+always succeed at distraction stabs, but your disguise will end as soon as you
+attack, cast a spell, use an ability, read a scroll, or evoke an item. It will
+also end on its own after a short duration.
+
+If all enemies who were in sight when you donned the disguise are dead when it
+ends, and there is nobody else around to see you, its cooldown will be skipped.
+%%%%
+-Disguise status
+
+You have recently disguised yourself and must explore some more before being
+able to do so again.
+%%%%
+-2ndWind status
+
+Your Boreal Bulwark must spend some time recharging its power before it can
+regenerate your health.

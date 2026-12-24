@@ -61,6 +61,10 @@ static const branch_type logical_branch_order[] = {
     BRANCH_DESOLATION,
     BRANCH_GAUNTLET,
     BRANCH_ARENA,
+    BRANCH_CRUCIBLE,
+    BRANCH_XOM_ARENA,
+    BRANCH_NECROPOLIS,
+    BRANCH_GULCH,
 };
 COMPILE_CHECK(ARRAYSZ(logical_branch_order) == NUM_BRANCHES);
 
@@ -70,11 +74,13 @@ static const branch_type danger_branch_order[] = {
     BRANCH_BAZAAR,
     BRANCH_TROVE,
     BRANCH_ARENA,
+    BRANCH_XOM_ARENA,
     BRANCH_DUNGEON,
     BRANCH_SEWER,
     BRANCH_OSSUARY,
     BRANCH_BAILEY,
     BRANCH_LAIR,
+    BRANCH_NECROPOLIS,
     BRANCH_GAUNTLET,
     BRANCH_ICE_CAVE,
     BRANCH_VOLCANO,
@@ -88,6 +94,8 @@ static const branch_type danger_branch_order[] = {
     BRANCH_CRYPT,
     BRANCH_DESOLATION,
     BRANCH_ABYSS,
+    BRANCH_CRUCIBLE,
+    BRANCH_GULCH,
     BRANCH_WIZLAB,
     BRANCH_SLIME,
     BRANCH_DEPTHS,
@@ -283,7 +291,7 @@ int ambient_noise(branch_type branch)
 
 branch_type get_branch_at(const coord_def& pos)
 {
-    return level_id::current().get_next_level_id(pos).branch;
+    return level_id::current().next_level_id(pos).branch;
 }
 
 bool branch_is_unfinished(branch_type branch)

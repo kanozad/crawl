@@ -16,6 +16,7 @@
 #include "artefact.h"
 #include "attitude-change.h"
 #include "cleansing-flame-source-type.h"
+#include "colour.h"
 #include "coordit.h"
 #include "corpse.h"
 #include "database.h"
@@ -31,6 +32,7 @@
 #include "items.h"
 #include "losglobal.h"
 #include "makeitem.h"
+#include "map-knowledge.h"
 #include "message.h"
 #include "misc.h"
 #include "mon-behv.h"
@@ -40,6 +42,7 @@
 #include "mon-tentacle.h"
 #include "mutation.h"
 #include "notes.h"
+#include "player-notices.h"
 #include "player-stats.h"
 #include "random.h"
 #include "religion.h"
@@ -48,6 +51,7 @@
 #include "spl-clouds.h"
 #include "spl-goditem.h"
 #include "spl-selfench.h"
+#include "spl-monench.h"
 #include "spl-summoning.h"
 #include "spl-transloc.h"
 #include "spl-util.h"
@@ -122,38 +126,62 @@ static string _god_wrath_name(god_type god)
 static mgen_data _wrath_mon_data(monster_type mtyp, god_type god)
 {
     mgen_data mg = mgen_data::hostile_at(mtyp, true, you.pos())
-                    .set_summoned(nullptr, 0, 0, god)
-                    .set_non_actor_summoner(_god_wrath_name(god));
+                    .set_summoned(nullptr, MON_SUMM_WRATH)
+                    .set_non_actor_summoner(_god_wrath_name(god))
+                    .set_range(2, you.current_vision);
     mg.extra_flags |= (MF_NO_REWARD | MF_HARD_RESET);
+    mg.god = god;
     return mg;
+}
+
+/**
+ * A standardized tension check to make sure wrath effects that have no
+ * effects outside of combat happen in a randomized fashion that also isn't
+ * too horribly lethal to escape.
+ * @param check_hp If requested, also check player HP to be above 66%.
+ */
+static bool wrath_tension_check(bool check_hp)
+{
+    int tens = get_tension(GOD_NO_GOD);
+    bool safe_tense = (tens > random_range(4, 6) && tens < 27);
+
+    if (check_hp)
+        return (you.hp > you.hp_max * 2 / 3) && safe_tense;
+    else
+        return safe_tense;
 }
 
 static const vector<pop_entry> _okawaru_servants =
 { // warriors
-  {  1,  3,   3, FALL, MONS_ORC },
-  {  1,  3,   3, FALL, MONS_GNOLL },
-  {  2,  6,   3, PEAK, MONS_OGRE },
-  {  2,  6,   2, PEAK, MONS_GNOLL_SERGEANT },
-  {  3,  7,   1, FLAT, MONS_TWO_HEADED_OGRE },
-  {  3, 13,   3, PEAK, MONS_ORC_WARRIOR },
-  {  5, 15,   3, PEAK, MONS_ORC_KNIGHT },
-  {  5, 15,   2, PEAK, MONS_CYCLOPS },
-  {  7, 21,   2, PEAK, MONS_CENTAUR_WARRIOR },
-  {  7, 21,   2, PEAK, MONS_NAGA_WARRIOR },
-  {  7, 21,   2, PEAK, MONS_TENGU_WARRIOR },
-  {  7, 21,   1, FLAT, MONS_MERFOLK_IMPALER },
-  {  7, 21,   1, FLAT, MONS_MERFOLK_JAVELINEER },
-  {  7, 21,   1, FLAT, MONS_MINOTAUR },
-  {  9, 27,   2, FLAT, MONS_STONE_GIANT },
-  {  9, 27,   1, FLAT, MONS_DEEP_ELF_KNIGHT },
-  {  9, 27,   1, FLAT, MONS_DEEP_ELF_ARCHER },
-  { 11, 21,   1, FLAT, MONS_ORC_WARLORD },
-  { 11, 27,   2, FLAT, MONS_FIRE_GIANT },
-  { 11, 27,   2, FLAT, MONS_FROST_GIANT },
-  { 13, 27,   1, FLAT, MONS_DEEP_ELF_BLADEMASTER },
-  { 13, 27,   1, FLAT, MONS_DEEP_ELF_MASTER_ARCHER },
-  { 13, 27,   1, FLAT, RANDOM_BASE_DRACONIAN },
-  { 15, 27,   2, FLAT, MONS_TITAN },
+  {  1,  4,  30, FALL, MONS_ORC },
+  {  1,  4,  30, FALL, MONS_GNOLL },
+  {  2,  6,  30, PEAK, MONS_OGRE },
+  {  3,  6,  20, PEAK, MONS_GNOLL_SERGEANT },
+  {  3,  9,  30, PEAK, MONS_ORC_WARRIOR },
+  {  5, 10,  10, FLAT, MONS_TWO_HEADED_OGRE },
+  {  7, 13,  20, PEAK, MONS_CYCLOPS },
+  {  7, 16,  20, PEAK, MONS_TENGU_WARRIOR },
+  {  8, 16,  20, PEAK, MONS_NAGA_WARRIOR },
+  {  9, 16,  20, PEAK, MONS_CENTAUR_WARRIOR },
+  {  9, 18,  30, PEAK, MONS_ORC_KNIGHT },
+  { 10, 20,  10, FLAT, MONS_DEEP_ELF_KNIGHT },
+  { 10, 20,  10, FLAT, MONS_DEEP_ELF_ARCHER },
+  { 11, 21,  10, FLAT, MONS_MINOTAUR },
+  { 11, 22,  10, FLAT, MONS_MERFOLK_IMPALER },
+  { 12, 23,  10, FLAT, MONS_MERFOLK_JAVELINEER },
+  { 13, 24,  10, FLAT, MONS_ORC_WARLORD },
+  { 13, 24,  20, FLAT, MONS_YAKTAUR_CAPTAIN },
+  { 14, 25,  20, FLAT, MONS_STONE_GIANT },
+  { 14, 26,  15, FLAT, MONS_FIRE_GIANT },
+  { 14, 26,  15, FLAT, MONS_FROST_GIANT },
+  { 15, 26,  10, FLAT, RANDOM_BASE_DRACONIAN },
+  { 16, 27,  20, FLAT, MONS_SPRIGGAN_DEFENDER },
+  { 17, 27,  15, FLAT, MONS_TITAN },
+  { 18, 27,  20, FLAT, MONS_WAR_GARGOYLE },
+  { 19, 27,  15, FLAT, MONS_TENGU_REAVER },
+  { 19, 37,  15, SEMI, MONS_DRACONIAN_KNIGHT },
+  { 20, 37,  20, SEMI, MONS_DEEP_ELF_BLADEMASTER },
+  { 20, 37,  20, SEMI, MONS_DEEP_ELF_MASTER_ARCHER },
 };
 
 static bool _okawaru_random_servant()
@@ -163,23 +191,17 @@ static bool _okawaru_random_servant()
 
     mgen_data temp = _wrath_mon_data(mon_type, GOD_OKAWARU);
 
-    // Don't send dream sheep into battle, but otherwise let bands in.
+    // Don't send dream sheep into battle, and exclude most monsters who get
+    // bands with priests of other gods, but otherwise let bands in.
     // This makes sure you get multiple orcs/gnolls early on.
-    if (mon_type != MONS_CYCLOPS)
+    if (mon_type != MONS_CYCLOPS && mon_type != MONS_ORC_WARLORD
+        && mon_type != MONS_SPRIGGAN_DEFENDER
+        && mon_type != MONS_DRACONIAN_KNIGHT)
+    {
         temp.flags |= MG_PERMIT_BANDS;
+    }
 
     return create_monster(temp, false);
-}
-
-static bool _dithmenos_random_shadow(const int count, const int tier)
-{
-    monster_type mon_type = MONS_SHADOW;
-    if (tier >= 2 && count == 0 && coinflip())
-        mon_type = MONS_TZITZIMITL;
-    else if (tier >= 1 && count < 3 && coinflip())
-        mon_type = MONS_SHADOW_DEMON;
-
-    return create_monster(_wrath_mon_data(mon_type, GOD_DITHMENOS), false);
 }
 
 /**
@@ -196,10 +218,16 @@ static void _tso_summon_warriors()
             success = true;
     }
 
-    simple_god_message(success ? " sends the divine host to punish "
-                       "you for your evil ways!"
-                       : "'s divine host fails to appear.", GOD_SHINING_ONE);
-
+    if (success)
+    {
+        simple_god_message(" sends the divine host to punish you for your evil "
+                           "ways!", false, GOD_SHINING_ONE);
+    }
+    else
+    {
+        simple_god_message(" divine host fails to appear.",
+                           true, GOD_SHINING_ONE);
+    }
 }
 
 /**
@@ -207,9 +235,8 @@ static void _tso_summon_warriors()
  */
 static void _tso_shouts()
 {
-    simple_god_message(" booms out: "
-                       "Take the path of righteousness! REPENT!",
-                       GOD_SHINING_ONE);
+    simple_god_message(" booms out: Take the path of righteousness! REPENT!",
+                       false, GOD_SHINING_ONE);
     noisy(25, you.pos()); // same as scroll of noise
 }
 
@@ -261,7 +288,7 @@ static bool _zin_remove_good_mutations()
     const god_type god = GOD_ZIN;
     bool success = false;
 
-    simple_god_message(" draws some chaos from your body!", god);
+    simple_god_message(" draws some chaos from your body!", false, god);
 
     bool failMsg = true;
 
@@ -279,7 +306,7 @@ static bool _zin_remove_good_mutations()
     }
 
     if (success && !you.how_mutated())
-        simple_god_message(" rids your body of chaos!", god);
+        simple_god_message(" rids your body of chaos!", false, god);
     return success;
 }
 
@@ -300,92 +327,79 @@ static bool _zin_retribution()
     case 2:
     case 3:
     case 4: // recital
-        simple_god_message(" recites the Axioms of Law to you!", god);
-        switch (random2(3))
+        simple_god_message(" recites the Axioms of Law to you!", false, god);
+        switch (random2(4))
         {
         case 0:
+            if (you.can_be_paralysed())
+            {
+                you.paralyse(nullptr, random_range(2, 5), _god_wrath_name(god));
+                return false;
+            }
+            // Deliberate fallthrough
+        case 1:
+            if (you.can_sleep())
+            {
+                you.put_to_sleep(nullptr, random_range(5, 10) * BASELINE_DELAY);
+                break;
+            }
+            // Deliberate fallthrough
+        case 2:
             confuse_player(5 + random2(3));
             break;
-        case 1:
-            you.put_to_sleep(nullptr, 30 + random2(20));
-            break;
-        case 2:
-            paralyse_player(_god_wrath_name(god));
+        case 3:
+            blind_player(20 + random2(15), ETC_SILVER);
             return false;
         }
         break;
     case 5: // noisiness
-        simple_god_message(" booms out: Turn to the light! REPENT!", god);
+        simple_god_message(" booms out: Turn to the light! REPENT!", false, god);
         noisy(25, you.pos()); // same as scroll of noise
         break;
     }
     return true;
 }
 
+// 90% chance of a bad action, 80% of which will be explore effects (with the other
+// 20% being random/combat effects)
 static bool _xom_retribution()
 {
-    const int severity = abs(you.piety - HALF_MAX_PIETY);
-    const bool good = one_chance_in(10);
-    return xom_acts(severity, good) != XOM_DID_NOTHING;
+    const int tension = get_tension(GOD_XOM);
+    const xom_event_type action = xom_choose_action(one_chance_in(10), tension, !one_chance_in(5));
+    xom_take_action(action, tension);
+
+    return true;
 }
 
 static bool _cheibriados_retribution()
 {
-    // time god/slowness theme
+    // time god theme
     const god_type god = GOD_CHEIBRIADOS;
 
-    // Chei retribution might only make sense in combat.
-    // We can crib some Xom code for this. {bh}
+    // Several of the main effects should care only about present enemies.
     int tension = get_tension(GOD_CHEIBRIADOS);
-    int wrath_value = random2(tension);
 
-    // Determine the level of wrath
-    int wrath_type = 0;
-    if (wrath_value < 2)
-        wrath_type = 0;
-    else if (wrath_value < 4)
-        wrath_type = 1;
-    else if (wrath_value < 8)
-        wrath_type = 2;
-    else if (wrath_value < 16)
-        wrath_type = 3;
-    else
-        wrath_type = 4;
-
-    // Strip away extra speed
-    dec_haste_player(10000);
-
-    switch (wrath_type)
+    // Almost any tension: sleep if >66% HP, otherwise remove haste and give
+    // slow. Next to / no tension: noise.
+    if (tension > random_range(5, 8))
     {
-    // Very high tension wrath.
-    // Add noise then start sleeping and slow the player with 2/3 chance.
-    case 4:
-        simple_god_message(" strikes the hour.", god);
-        noisy(40, you.pos());
-        dec_penance(god, 1); // and fall-through.
-    // High tension wrath
-    // Sleep the player and slow the player with 50% chance.
-    case 3:
-        mpr("You lose track of time.");
-        you.put_to_sleep(nullptr, 30 + random2(20));
-        if (one_chance_in(wrath_type - 1))
-            break;
+        if (you.hp >= (you.hp_max * 3 / 4))
+        {
+            mprf(MSGCH_DANGER, "You lose track of time!");
+            you.put_to_sleep(nullptr, random_range(5, 10) * BASELINE_DELAY);
+            dec_penance(god, 1);
+        }
         else
-            dec_penance(god, 1); // and fall-through.
-    // Medium tension
-    case 2:
-        mprf(MSGCH_WARN, "You feel the world leave you behind!");
-        slow_player(91 + random2(10));
-        break;
-    // Low/no tension; lose stats.
-    case 1:
-    case 0:
-        mpr("Time shudders.");
-        lose_stat(STAT_RANDOM, 1 + random2avg(5, 2));
-        break;
-
-    default:
-        break;
+        {
+            mprf(MSGCH_DANGER, "The world leaves you behind!");
+            dec_haste_player(10000);
+            slow_player(81 + random2(10));
+        }
+    }
+    else
+    {
+        simple_god_message(" strikes the hour, and time shudders.", false, god);
+        noisy(40, you.pos());
     }
 
     return true;
@@ -398,17 +412,9 @@ void lucy_check_meddling()
 
     vector<monster*> potential_banishees;
     for (monster_near_iterator mi(you.pos(), LOS_NO_TRANS); mi; ++mi)
-    {
-        monster *mon = *mi;
-        if (!mon
-            || mon->attitude != ATT_HOSTILE
-            || mons_is_conjured(mon->type)
-            || mons_is_firewood(*mon))
-        {
-            continue;
-        }
-        potential_banishees.push_back(mon);
-    }
+        if (mi->hostile() && !mi->is_peripheral())
+            potential_banishees.push_back(*mi);
+
     if (potential_banishees.empty())
         return;
 
@@ -417,12 +423,11 @@ void lucy_check_meddling()
     for (monster *mon : potential_banishees)
     {
         // We might have banished a summoner and poofed its summons, etc.
-        if (invalid_monster(mon) || !mon->alive())
+        if (!mon->alive())
             continue;
         // 80% chance of banishing god wrath summons, 30% chance of banishing
-        // other creatures nearby. Lazily assume that any perma summoned mons
-        // is a god wrath summon.
-        if (x_chance_in_y(mon->is_perm_summoned() ? 8 : 3, 10))
+        // other creatures nearby.
+        if (x_chance_in_y(mon->was_created_by(MON_SUMM_WRATH) ? 8 : 3, 10))
         {
             if (!banished)
             {
@@ -438,7 +443,7 @@ static void _spell_retribution(monster* avatar, spell_type spell, god_type god,
                                const char* message = nullptr)
 {
     simple_god_message(message ? message : " rains destruction down upon you!",
-                       god);
+                       false, god);
     bolt beam;
     beam.source = you.pos();
     beam.target = you.pos();
@@ -494,22 +499,25 @@ static spell_type _makhleb_destruction_type()
  * @param god           The god doing the wrath-hurling.
  * @return              An avatar monster, or nullptr if none could be set up.
  */
-static monster* get_avatar(god_type god)
+static monster* _get_wrath_avatar(god_type god)
 {
-    // TODO: it would be better to abstract the fake monster code from both
-    // this and shadow monster and possibly use different monster types --
-    // doing it this way makes it easier for bugs where the two are conflated
-    // to creep in
-    monster* avatar = shadow_monster(false);
+    if (monster_at(you.pos()))
+        return nullptr;
+
+    monster* avatar = get_free_monster();
     if (!avatar)
         return nullptr;
 
-    // shadow_monster() has the player's mid, which is no good here.
+    avatar->type            = MONS_GOD_WRATH_AVATAR;
+    avatar->behaviour       = BEH_SEEK;
+    avatar->base_attitude   = ATT_HOSTILE;
+    avatar->flags           = MF_NO_REWARD | MF_JUST_SUMMONED | MF_SEEN
+                            | MF_WAS_IN_VIEW | MF_HARD_RESET | MF_NAME_REPLACE;
+    avatar->god             = god;
+    avatar->set_position(you.pos());
     avatar->set_new_monster_id();
-
+    env.mgrid(you.pos()) = avatar->mindex();
     avatar->mname = _god_wrath_name(god);
-    avatar->flags |= MF_NAME_REPLACE;
-    avatar->attitude = ATT_HOSTILE;
     avatar->set_hit_dice(you.experience_level);
 
     return avatar;
@@ -519,7 +527,7 @@ static monster* get_avatar(god_type god)
 static void _reset_avatar(monster &avatar)
 {
     env.mid_cache.erase(avatar.mid);
-    shadow_monster_reset(&avatar);
+    avatar.reset();
 }
 
 /**
@@ -531,12 +539,13 @@ static bool _makhleb_call_down_destruction()
 {
     const god_type god = GOD_MAKHLEB;
 
-    monster* avatar = get_avatar(god);
+    monster* avatar = _get_wrath_avatar(god);
     // can't be const because mons_cast() doesn't accept const monster*
 
     if (avatar == nullptr)
     {
-        simple_god_message(" has no time to deal with you just now.", god);
+        simple_god_message(" has no time to deal with you just now.", false,
+                           god);
         return false; // not a very dazzling divine experience...
     }
 
@@ -613,9 +622,14 @@ static bool _makhleb_summon_servants()
             summoned++;
     }
 
-    simple_god_message(summoned > 1 ? " sends minions to punish you." :
-                       summoned > 0 ? " sends a minion to punish you."
-                       : "'s minions fail to arrive.", GOD_MAKHLEB);
+    if (summoned > 0)
+    {
+        simple_god_message(summoned > 1 ? " sends minions to punish you." :
+                                          " sends a minion to punish you.",
+                           false, GOD_MAKHLEB);
+    }
+    else
+        simple_god_message(" minions fail to arrive.", true, GOD_MAKHLEB);
 
     return true;
 
@@ -636,59 +650,36 @@ static bool _makhleb_retribution()
         return _makhleb_summon_servants();
 }
 
-static int _count_corpses_in_los(vector<stack_iterator> *positions)
-{
-    int count = 0;
-
-    for (radius_iterator rad(you.pos(), LOS_NO_TRANS, true); rad;
-         ++rad)
-    {
-        if (actor_at(*rad))
-            continue;
-
-        for (stack_iterator stack_it(*rad); stack_it; ++stack_it)
-        {
-            if (stack_it->is_type(OBJ_CORPSES, CORPSE_BODY))
-            {
-                if (positions)
-                    positions->push_back(stack_it);
-                count++;
-                break;
-            }
-        }
-    }
-
-    return count;
-}
-
 static bool _kikubaaqudgha_retribution()
 {
     // death/necromancy theme
     const god_type god = GOD_KIKUBAAQUDGHA;
-
     god_speaks(god, coinflip() ? "You hear Kikubaaqudgha cackling."
                                : "Kikubaaqudgha's malice focuses upon you.");
 
-    const bool sil = silenced(you.pos());
-    const bool rtorm = you.res_torment();
-    if (one_chance_in(3) && (!sil || !rtorm))
+    if (wrath_tension_check(true))
     {
-        if (!rtorm)
-            torment(nullptr, TORMENT_KIKUBAAQUDGHA, you.pos());
-        if (!sil)
-        {
-            mprf(MSGCH_GOD, god, "Wails of torment echo through the air!");
-            noisy(25, you.pos());
-        }
-        return true;
+        int xl = you.experience_level;
+        int length = min(5, random_range(xl * 3, xl * 5));
+        monster* avatar = _get_wrath_avatar(god);
+        cast_sign_of_ruin(*avatar, you.pos(), length * BASELINE_DELAY);
+        _reset_avatar(*avatar);
+    }
+    else
+    {
+        // Drain for ~16.6% to ~26.6% if you're not below 50% drained hp.
+        if (-you.hp_max_adj_temp < you.hp_max / 2)
+            drain_player(random_range(75, 150), false, true, false);
+
+        // Regardless of draining, apply some Doom.
+        int doom_pow = random_range(35, 50);
+
+        if (!(you.attribute[ATTR_DOOM] + doom_pow >= 100))
+            mprf(MSGCH_DANGER, "Your doom draws closer.");
+
+        you.doom(doom_pow);
     }
 
-    if (coinflip())
-    {
-        lose_stat(STAT_RANDOM, 2 + random2avg(you.experience_level / 3, 2));
-        return true;
-    }
-    you.drain(nullptr, false, random_range(225, 375));
     return true;
 }
 
@@ -704,13 +695,18 @@ static bool _yredelemnul_retribution()
             ++count;
     }
 
-    simple_god_message(count > 1 ? " sends servants to punish you." :
-                        count > 0 ? " sends a servant to punish you."
-                                    : "'s servants fail to arrive.", god);
+    if (count > 0)
+    {
+        simple_god_message(count > 1 ? " sends servants to punish you." :
+                                       " sends a servant to punish you.",
+                           false, god);
+    }
+    else
+        simple_god_message(" servants fail to arrive.", true, god);
 
     if (coinflip())
     {
-        simple_god_message(" binds you in chains!", god);
+        simple_god_message(" binds you in chains!", false, god);
         you.increase_duration(DUR_NO_MOMENTUM, random_range(3, 8));
     }
 
@@ -719,34 +715,33 @@ static bool _yredelemnul_retribution()
 
 static bool _trog_retribution()
 {
-    // physical/berserk theme
+    // berserk theme
     const god_type god = GOD_TROG;
-
-    if (coinflip())
+    if (wrath_tension_check(true))
     {
+        // If the player is healthy and in a reasonable tension range,
+        // make the player do a cruel mockery of berserk:
+        // weakly thrashing in place, regularly hitting walls and floors.
+        simple_god_message(" tears away your strength and self-control!", false, god);
+        int vex_max = max(4, you.experience_level / 4);
+        you.weaken(nullptr, 25);
+        you.vex(nullptr, random_range(3, vex_max), "Trog's wrath");
+    }
+    else
+    {
+        // If the other effect could kill you, tension is low enough we can
+        // safely interrupt you, or tension's so high they're not making things
+        // much worse, summon berserkers from the Brothers In Arms monster set.
         int count = 0;
-        int points = 3 + you.experience_level * 3;
-
         {
             msg::suppress msg;
 
-            while (points > 0)
+            const int wanted = random_range(3, 6);
+
+            for (int i = 0; i < wanted; ++i)
             {
-                int cost =
-                    min(min(random2avg((1 + you.experience_level / 3), 2) + 3,
-                            10),
-                        points);
-
-                // quick reduction for large values
-                if (points > 20 && coinflip())
-                {
-                    points -= 10;
-                    cost = min(1 + div_rand_round(you.experience_level, 2), 10);
-                }
-
-                points -= cost;
-
-                if (summon_berserker(cost * 20, 0))
+                const int pow = random_range(you.experience_level - 3, you.experience_level + 5);
+                if (summon_berserker(nullptr, trog_get_brother_type(pow)))
                     count++;
             }
         }
@@ -754,60 +749,8 @@ static bool _trog_retribution()
         simple_god_message(count > 1 ? " sends monsters to punish you." :
                            count > 0 ? " sends a monster to punish you."
                                      : " has no time to punish you... now.",
-                           god);
+                           false, god);
     }
-    else if (!one_chance_in(3))
-    {
-        simple_god_message("'s voice booms out: Feel my wrath!", god);
-
-        // A collection of physical effects that might be better
-        // suited to Trog than wild fire magic... messages could
-        // be better here... something more along the lines of apathy
-        // or loss of rage to go with the anti-berserk effect-- bwr
-        switch (random2(6))
-        {
-        case 0:
-        case 1:
-        case 2:
-            lose_stat(STAT_STR, 1 + random2(you.strength() / 5));
-            break;
-
-        case 3:
-            if (!you.duration[DUR_PARALYSIS])
-            {
-                mprf(MSGCH_WARN, "You suddenly pass out!");
-                const int turns = 2 + random2(6);
-                take_note(Note(NOTE_PARALYSIS, min(turns, 13), 0, "Trog"));
-                you.increase_duration(DUR_PARALYSIS, turns, 13);
-            }
-            return false;
-
-        case 4:
-        case 5:
-            mprf(MSGCH_WARN, "You suddenly feel lethargic!");
-            slow_player(91 + random2(10));
-            break;
-        }
-    }
-    else
-    {
-        // A fireball is magic when used by a mortal but just a manifestation
-        // of pure rage when used by a god. --ebering
-
-        monster* avatar = get_avatar(god);
-        // can't be const because mons_cast() doesn't accept const monster*
-
-        if (avatar == nullptr)
-        {
-            simple_god_message(" has no time to deal with you just now.", god);
-            return false; // not a very dazzling divine experience...
-        }
-
-        _spell_retribution(avatar, SPELL_FIREBALL,
-                           god, " hurls fiery rage upon you!");
-        _reset_avatar(*avatar);
-    }
-
     return true;
 }
 
@@ -849,7 +792,7 @@ static bool _beogh_retribution()
                 wpn.plus  = random2(3);
                 wpn.sub_type = wpn_type;
 
-                set_ident_flags(wpn, ISFLAG_KNOW_TYPE);
+                identify_item(wpn);
 
                 item_colour(wpn);
 
@@ -870,7 +813,7 @@ static bool _beogh_retribution()
             msg << " throws "
                 << (num_created == 1 ? "an implement" : "implements")
                 << " of electrocution at you.";
-            simple_god_message(msg.str().c_str(), god);
+            simple_god_message(msg.str().c_str(), false, god);
             break;
         } // else fall through
     }
@@ -903,7 +846,7 @@ static bool _beogh_retribution()
 
         simple_god_message(
             mons ? " sends forth an army of orcs."
-                 : " is still gathering forces against you.", god);
+                 : " is still gathering forces against you.", false, god);
     }
     }
 
@@ -921,8 +864,10 @@ static bool _okawaru_retribution()
     for (; how_many > 0; --how_many)
         count += _okawaru_random_servant();
 
-    simple_god_message(count > 0 ? " sends forces against you!"
-                                 : "'s forces are busy with other wars.", god);
+    if (count > 0)
+        simple_god_message(" sends forces against you!", false, god);
+    else
+        simple_god_message(" forces are busy with other wars.", true, god);
 
     return true;
 }
@@ -932,22 +877,19 @@ static bool _sif_muna_retribution()
     // magic/intelligence theme
     const god_type god = GOD_SIF_MUNA;
 
-    simple_god_message("'s wrath finds you.", god);
+    simple_god_message(" wrath finds you.", true, god);
 
     switch (random2(10))
     {
     case 0:
     case 1:
     case 2:
-        lose_stat(STAT_INT, 1 + random2(you.intel() / 5));
-        break;
-
     case 3:
     case 4:
-    case 5:
         confuse_player(5 + random2(3));
         break;
 
+    case 5:
     case 6:
     case 7:
     case 8:
@@ -981,13 +923,14 @@ static void _lugonu_transloc_retribution()
     if (coinflip())
     {
         // Give extra opportunities for embarrassing teleports.
-        simple_god_message("'s wrath scatters you!", god);
-        you_teleport_now(false, true, "Space warps around you!");
+        simple_god_message(" wrath scatters you!", true, god);
+        you.props[TELEPORTITIS_SOURCE].get_int() = MID_NOBODY;
+        you_teleport_now("Space warps around you!");
     }
     else if (coinflip())
     {
-        simple_god_message(" draws you home!", god);
-        you.banish(nullptr, "Lugonu's touch", you.get_experience_level(), true);
+        simple_god_message(" draws you home!", false, god);
+        you.banish(nullptr, "Lugonu's touch", true);
     }
 }
 
@@ -1045,8 +988,10 @@ static void _lugonu_minion_retribution()
             success = true;
     }
 
-    simple_god_message(success ? " sends minions to punish you."
-                               : "'s minions fail to arrive.", god);
+    if (success)
+        simple_god_message(" sends minions to punish you.", false, god);
+    else
+        simple_god_message(" minions fail to arrive.", true, god);
 }
 
 /**
@@ -1097,7 +1042,7 @@ static spell_type _vehumet_wrath_type()
                                  SPELL_BOLT_OF_DRAINING,
                                  SPELL_BOLT_OF_DEVASTATION,
                                  SPELL_QUICKSILVER_BOLT,
-                                 SPELL_FREEZING_CLOUD,
+                                 SPELL_FREEZING_GUST,
                                  SPELL_POISONOUS_CLOUD,
                                  SPELL_METAL_SPLINTERS);
         case 6:
@@ -1130,17 +1075,19 @@ static bool _vehumet_retribution()
 {
     const god_type god = GOD_VEHUMET;
 
-    monster* avatar = get_avatar(god);
+    monster* avatar = _get_wrath_avatar(god);
     if (!avatar)
     {
-        simple_god_message(" has no time to deal with you just now.", god);
+        simple_god_message(" has no time to deal with you just now.", false,
+                           god);
         return false;
     }
 
     const spell_type spell = _vehumet_wrath_type();
     if (spell == SPELL_NO_SPELL)
     {
-        simple_god_message(" has no time to deal with you just now.", god);
+        simple_god_message(" has no time to deal with you just now.", false,
+                           god);
         _reset_avatar(*avatar);
         return false;
     }
@@ -1155,7 +1102,8 @@ static bool _nemelex_retribution()
     // card theme
     const god_type god = GOD_NEMELEX_XOBEH;
 
-    simple_god_message(" makes you draw from the deck of Punishment.", god);
+    simple_god_message(" makes you draw from the deck of Punishment.", false,
+                       god);
     draw_from_deck_of_punishment();
     return true;
 }
@@ -1173,44 +1121,6 @@ static void _jiyva_mutate_player()
         mutate(RANDOM_BAD_MUTATION, _god_wrath_name(god), true, false, true);
 }
 
-static void _jiyva_remove_slime_mutation()
-{
-    bool slimy = false;
-    for (int i = 0; i < NUM_MUTATIONS; ++i)
-    {
-        if (is_slime_mutation(static_cast<mutation_type>(i))
-            && you.has_mutation(static_cast<mutation_type>(i)))
-        {
-            slimy = true;
-        }
-    }
-
-    if (!slimy)
-        return;
-
-    const god_type god = GOD_JIYVA;
-    simple_god_message("'s gift of slime is revoked.", god);
-    delete_mutation(RANDOM_SLIME_MUTATION, _god_wrath_name(god),
-                    true, false, true);
-}
-
-/**
- * Make Jiyva polymorph the player into a bad form.
- */
-static void _jiyva_transform()
-{
-    const god_type god = GOD_JIYVA;
-    god_speaks(god, "Mutagenic energy floods into your body!");
-
-    const transformation form = random_choose(transformation::bat,
-                                              transformation::fungus,
-                                              transformation::pig,
-                                              transformation::tree,
-                                              transformation::wisp);
-
-    if (transform(random2(you.penance[god]) * 2, form, true))
-        you.transform_uncancellable = true;
-}
 /**
  * Make Jiyva contaminate that player.
  */
@@ -1218,7 +1128,7 @@ static void _jiyva_contaminate()
 {
     const god_type god = GOD_JIYVA;
     god_speaks(god, "Mutagenic energy floods into your body!");
-    contaminate_player(random2(you.penance[god] * 500));
+    contaminate_player(random2(you.penance[god] * 100));
 }
 
 static void _jiyva_summon_slimes()
@@ -1233,10 +1143,12 @@ static void _jiyva_summon_slimes()
         MONS_SHINING_EYE,
         MONS_GLOWING_ORANGE_BRAIN,
         MONS_ROCKSLIME,
-        MONS_QUICKSILVER_OOZE,
+        MONS_VOID_OOZE,
         MONS_ACID_BLOB,
         MONS_AZURE_JELLY,
+        MONS_STAR_JELLY,
         MONS_SLIME_CREATURE,
+        MONS_MORPHOGENIC_OOZE,
     };
 
     const int how_many = 1 + (you.experience_level / 10) + random2(3);
@@ -1267,393 +1179,90 @@ static bool _jiyva_retribution()
 
     if (you.can_safely_mutate() && one_chance_in(7))
         _jiyva_mutate_player();
-    else if (one_chance_in(3) && !you.transform_uncancellable)
-        _jiyva_transform();
     else if (!one_chance_in(3) || you_worship(god))
         _jiyva_contaminate();
     else
         _jiyva_summon_slimes();
 
-    if (coinflip())
-        _jiyva_remove_slime_mutation();
-
     return true;
 }
 
 /**
- * Let Fedhas call down the enmity of nature upon the player!
- * Equal chance corrosive bolt, primal wave (a throwback to rain),
- * or thorn volley
+ * Make Fedhas polymorph the player into the trees and fungi they betrayed.
  */
-static void _fedhas_nature_retribution()
+static void _fedhas_transform()
 {
-    const god_type god = GOD_FEDHAS;
+    god_speaks(GOD_FEDHAS, "Fedhas booms out: Become one with the cycle of life!");
 
-    monster* avatar = get_avatar(god);
-    // can't be const because mons_cast() doesn't accept const monster*
+    const transformation form = random_choose(transformation::fungus,
+                                              transformation::tree);
 
-    if (avatar == nullptr)
-    {
-        simple_god_message(" has no time to deal with you just now.", god);
-        return;
-    }
-
-    spell_type spell = random_choose(SPELL_CORROSIVE_BOLT,
-                                     SPELL_PRIMAL_WAVE,
-                                     SPELL_THORN_VOLLEY);
-
-    _spell_retribution(avatar, spell, god, " invokes nature against you.");
-    _reset_avatar(*avatar);
-}
-
-// Collect lists of points that are within LOS (under the given env map),
-// unoccupied, and not solid (walls/statues).
-static void _collect_radius_points(vector<vector<coord_def> > &radius_points,
-                                   const coord_def &origin, los_type los)
-{
-    radius_points.clear();
-    radius_points.resize(LOS_RADIUS);
-
-    // Just want to associate a point with a distance here for convenience.
-    typedef pair<coord_def, int> coord_dist;
-
-    // Using a priority queue because squares don't make very good circles at
-    // larger radii. We will visit points in order of increasing euclidean
-    // distance from the origin (not path distance). We want a min queue
-    // based on the distance, so we use greater_second as the comparator.
-    priority_queue<coord_dist, vector<coord_dist>,
-                   greater_second<coord_dist> > fringe;
-
-    fringe.push(coord_dist(origin, 0));
-
-    set<int> visited_indices;
-
-    int current_r = 1;
-    int current_thresh = current_r * (current_r + 1);
-
-    int max_distance = LOS_RADIUS * LOS_RADIUS + 1;
-
-    while (!fringe.empty())
-    {
-        coord_dist current = fringe.top();
-        // We're done here once we hit a point that is farther away from the
-        // origin than our maximum permissible radius.
-        if (current.second > max_distance)
-            break;
-
-        fringe.pop();
-
-        int idx = current.first.x + current.first.y * X_WIDTH;
-        if (!visited_indices.insert(idx).second)
-            continue;
-
-        while (current.second > current_thresh)
-        {
-            current_r++;
-            current_thresh = current_r * (current_r + 1);
-        }
-
-        // We don't include radius 0. This is also a good place to check if
-        // the squares are already occupied since we want to search past
-        // occupied squares but don't want to consider them valid targets.
-        if (current.second && !actor_at(current.first))
-            radius_points[current_r - 1].push_back(current.first);
-
-        for (adjacent_iterator i(current.first); i; ++i)
-        {
-            coord_dist temp(*i, current.second);
-
-            // If the grid is out of LOS, skip it.
-            if (!cell_see_cell(origin, temp.first, los))
-                continue;
-
-            coord_def local = temp.first - origin;
-
-            temp.second = local.abs();
-
-            idx = temp.first.x + temp.first.y * X_WIDTH;
-
-            if (!visited_indices.count(idx)
-                && in_bounds(temp.first)
-                && !cell_is_solid(temp.first))
-            {
-                fringe.push(temp);
-            }
-        }
-
-    }
-}
-
-// Basically we want to break a circle into n_arcs equal sized arcs and find
-// out which arc the input point pos falls on.
-static int _arc_decomposition(const coord_def & pos, int n_arcs)
-{
-    float theta = atan2((float)pos.y, (float)pos.x);
-
-    if (pos.x == 0 && pos.y != 0)
-        theta = pos.y > 0 ? PI / 2 : -PI / 2;
-
-    if (theta < 0)
-        theta += 2 * PI;
-
-    float arc_angle = 2 * PI / n_arcs;
-
-    theta += arc_angle / 2.0f;
-
-    if (theta >= 2 * PI)
-        theta -= 2 * PI;
-
-    return static_cast<int> (theta / arc_angle);
-}
-
-static int _place_ring(vector<coord_def> &ring_points,
-                       const coord_def &origin, mgen_data prototype,
-                       int n_arcs, int arc_occupancy, int &seen_count)
-{
-    shuffle_array(ring_points);
-
-    int target_amount = ring_points.size();
-    int spawned_count = 0;
-    seen_count = 0;
-
-    vector<int> arc_counts(n_arcs, arc_occupancy);
-
-    for (unsigned i = 0;
-         spawned_count < target_amount && i < ring_points.size();
-         i++)
-    {
-        int direction = _arc_decomposition(ring_points.at(i)
-                                           - origin, n_arcs);
-
-        if (arc_counts[direction]-- <= 0)
-            continue;
-
-        prototype.pos = ring_points.at(i);
-
-        if (create_monster(prototype, false))
-        {
-            spawned_count++;
-            if (you.see_cell(ring_points.at(i)))
-                seen_count++;
-        }
-    }
-
-    return spawned_count;
-}
-
-template<typename T>
-static bool less_second(const T & left, const T & right)
-{
-    return left.second < right.second;
-}
-
-typedef pair<coord_def, int> point_distance;
-
-// Find the distance from origin to each of the targets, those results
-// are stored in distances (which is the same size as targets). Exclusion
-// is a set of points which are considered disconnected for the search.
-static void _path_distance(const coord_def& origin,
-                           const vector<coord_def>& targets,
-                           set<int> exclusion,
-                           vector<int>& distances)
-{
-    queue<point_distance> fringe;
-    fringe.push(point_distance(origin,0));
-    distances.clear();
-    distances.resize(targets.size(), INT_MAX);
-
-    while (!fringe.empty())
-    {
-        point_distance current = fringe.front();
-        fringe.pop();
-
-        // did we hit a target?
-        for (unsigned i = 0; i < targets.size(); ++i)
-        {
-            if (current.first == targets[i])
-            {
-                distances[i] = current.second;
-                break;
-            }
-        }
-
-        for (adjacent_iterator adj_it(current.first); adj_it; ++adj_it)
-        {
-            int idx = adj_it->x + adj_it->y * X_WIDTH;
-            if (you.see_cell(*adj_it)
-                && !feat_is_solid(env.grid(*adj_it))
-                && *adj_it != you.pos()
-                && exclusion.insert(idx).second)
-            {
-                monster* temp = monster_at(*adj_it);
-                if (!temp || (temp->attitude == ATT_HOSTILE
-                              && !temp->is_stationary()))
-                {
-                    fringe.push(point_distance(*adj_it, current.second+1));
-                }
-            }
-        }
-    }
-}
-
-// Find the minimum distance from each point of origin to one of the targets
-// The distance is stored in 'distances', which is the same size as origins.
-static void _point_point_distance(const vector<coord_def>& origins,
-                                  const vector<coord_def>& targets,
-                                  vector<int>& distances)
-{
-    distances.clear();
-    distances.resize(origins.size(), INT_MAX);
-
-    // Consider all points of origin as blocked (you can search outward
-    // from one, but you can't form a path across a different one).
-    set<int> base_exclusions;
-    for (coord_def c : origins)
-    {
-        int idx = c.x + c.y * X_WIDTH;
-        base_exclusions.insert(idx);
-    }
-
-    vector<int> current_distances;
-    for (unsigned i = 0; i < origins.size(); ++i)
-    {
-        // Find the distance from the point of origin to each of the targets.
-        _path_distance(origins[i], targets, base_exclusions,
-                       current_distances);
-
-        // Find the smallest of those distances
-        int min_dist = current_distances[0];
-        for (unsigned j = 1; j < current_distances.size(); ++j)
-            if (current_distances[j] < min_dist)
-                min_dist = current_distances[j];
-
-        distances[i] = min_dist;
-    }
-}
-
-// So the idea is we want to decide which adjacent tiles are in the most
-// 'danger' We claim danger is proportional to the minimum distances from the
-// point to a (hostile) monster. This function carries out at most 7 searches
-// to calculate the distances in question.
-static bool _prioritise_adjacent(const coord_def &target,
-                                 vector<coord_def>& candidates)
-{
-    radius_iterator los_it(target, LOS_NO_TRANS, true);
-
-    vector<coord_def> mons_positions;
-    // collect hostile monster positions in LOS
-    for (; los_it; ++los_it)
-    {
-        monster* hostile = monster_at(*los_it);
-
-        if (hostile && hostile->attitude == ATT_HOSTILE
-            && you.can_see(*hostile))
-        {
-            mons_positions.push_back(hostile->pos());
-        }
-    }
-
-    if (mons_positions.empty())
-    {
-        shuffle_array(candidates);
-        return true;
-    }
-
-    vector<int> distances;
-
-    _point_point_distance(candidates, mons_positions, distances);
-
-    vector<point_distance> possible_moves(candidates.size());
-
-    for (unsigned i = 0; i < possible_moves.size(); ++i)
-    {
-        possible_moves[i].first  = candidates[i];
-        possible_moves[i].second = distances[i];
-    }
-
-    sort(possible_moves.begin(), possible_moves.end(),
-              less_second<point_distance>);
-
-    for (unsigned i = 0; i < candidates.size(); ++i)
-        candidates[i] = possible_moves[i].first;
-
-    return true;
+    if (transform(random_range(40, 60), form, true))
+        you.transform_uncancellable = true;
 }
 
 /**
- * Summon Fedhas's oklobs & mushrooms around the player.
- *
+ * Summon Fedhas's oklobs around the player, plus some surrounding briars.
  * @return Whether to take further divine wrath actions afterward.
  */
 static bool _fedhas_summon_plants()
 {
     const god_type god = GOD_FEDHAS;
-    bool success = false;
+    int xl = you.experience_level;
+    int oklob_count = 0;
+    int oklob_cap = random_range(1 + div_rand_round(xl, 9),
+                                 2 + div_rand_round(xl, 4));
+    int radius = random_choose_weighted(54 - you.experience_level, 2,
+                                        13, 3);
 
-    // We are going to spawn some oklobs but first we need to find
-    // out a little about the situation.
-    vector<vector<coord_def> > radius_points;
-    _collect_radius_points(radius_points, you.pos(), LOS_NO_TRANS);
-
-    int max_idx = 3;
-    unsigned max_points = radius_points[max_idx].size();
-
-    for (unsigned i = max_idx + 1; i < radius_points.size(); i++)
+    // First, find places to place oklobs- not adjacent, but not on the edge
+    // of LOS either to let people decide whether or not to kill the oklobs.
+    vector<coord_def> oklob_pos;
+    for (radius_iterator ri(you.pos(), 5, C_SQUARE, LOS_NO_TRANS); ri; ++ri)
     {
-        if (radius_points[i].size() > max_points)
+        if (grid_distance(you.pos(), *ri) < radius)
+            continue;
+
+        if (!actor_at(*ri) && monster_habitable_grid(MONS_OKLOB_PLANT, *ri))
+            oklob_pos.push_back(*ri);
+    }
+
+    if (oklob_pos.empty())
+        return false;
+
+    // Place them randomly in the spaces viable to place oklobs.
+    shuffle_array(oklob_pos);
+    for (int i = 0; i < (int)oklob_pos.size() && oklob_count <= oklob_cap; ++i)
+    {
+        mgen_data mg(MONS_OKLOB_PLANT, BEH_HOSTILE, oklob_pos[i], MHITYOU,
+                     MG_FORCE_BEH | MG_FORCE_PLACE, GOD_FEDHAS);
+        mg.set_summoned(nullptr, MON_SUMM_WRATH);
+        mg.hd = mons_class_hit_dice(MONS_OKLOB_PLANT) + you.experience_level;
+        mg.non_actor_summoner = "Fedhas Madash";
+        mg.extra_flags |= (MF_NO_REWARD | MF_HARD_RESET);
+
+        if (create_monster(mg))
+            oklob_count++;
+    }
+
+    // Place briars around the player after we've placed oklobs,
+    // guaranteed if adjacent but randomly otherwise.
+    for (radius_iterator ri(you.pos(), radius, C_SQUARE, LOS_NO_TRANS); ri; ++ri)
+    {
+        if (!actor_at(*ri) && monster_habitable_grid(MONS_BRIAR_PATCH, *ri))
         {
-            max_points = radius_points[i].size();
-            max_idx = i;
+            mgen_data mg(MONS_BRIAR_PATCH, BEH_HOSTILE, *ri, MHITYOU,
+                         MG_FORCE_BEH | MG_FORCE_PLACE, GOD_FEDHAS);
+            mg.set_summoned(nullptr, MON_SUMM_WRATH);
+            mg.non_actor_summoner = "Fedhas Madash";
+            mg.extra_flags |= (MF_NO_REWARD | MF_HARD_RESET);
+
+            if (grid_distance(*ri, you.pos()) == 1 || x_chance_in_y(2, 3))
+                create_monster(mg);
         }
     }
 
-    mgen_data temp = _wrath_mon_data(MONS_OKLOB_PLANT, god);
-
-    // If we have a lot of space to work with we can do something
-    // flashy.
-    if (radius_points[max_idx].size() > 24)
-    {
-        int seen_count;
-
-        temp.cls = MONS_PLANT;
-
-        _place_ring(radius_points[0], you.pos(), temp, 1,
-                radius_points[0].size(), seen_count);
-
-        if (seen_count > 0)
-            success = true;
-
-        temp.cls = MONS_OKLOB_PLANT;
-
-        _place_ring(radius_points[max_idx], you.pos(), temp,
-                random_range(3, 8), 1, seen_count);
-
-        if (seen_count > 0)
-            success = true;
-    }
-    // Otherwise we do something with the nearest neighbors
-    // (assuming the player isn't already surrounded).
-    else if (!radius_points[0].empty())
-    {
-        unsigned target_count = random_range(2, 8);
-        if (target_count < radius_points[0].size())
-            _prioritise_adjacent(you.pos(), radius_points[0]);
-        else
-            target_count = radius_points[0].size();
-
-        for (unsigned i = radius_points[0].size() - target_count;
-             i < radius_points[0].size(); ++i)
-        {
-            temp.pos = radius_points[0].at(i);
-            temp.cls = coinflip() ? MONS_WANDERING_MUSHROOM
-                                  : MONS_OKLOB_PLANT;
-
-            if (create_monster(temp, false))
-                success = true;
-        }
-    }
-
-    if (success)
+    if (oklob_count > 1)
     {
         god_speaks(god, "Plants grow around you in an ominous manner.");
         return false;
@@ -1662,89 +1271,51 @@ static bool _fedhas_summon_plants()
     return true;
 }
 
-static int _fedhas_corpse_spores(beh_type attitude)
-{
-    vector<stack_iterator> positions;
-    int count = _count_corpses_in_los(&positions);
-    ASSERT(attitude != BEH_FRIENDLY || count > 0);
-
-    if (count == 0)
-        return count;
-
-    for (const stack_iterator &si : positions)
-    {
-        count++;
-
-        if (monster *plant = create_monster(mgen_data(MONS_BALLISTOMYCETE_SPORE,
-                                               attitude,
-                                               si->pos,
-                                               MHITNOT,
-                                               MG_FORCE_PLACE,
-                                               GOD_FEDHAS)
-                                            .set_summoned(&you, 0, 0)))
-        {
-            plant->flags |= MF_NO_REWARD;
-
-            if (attitude == BEH_FRIENDLY)
-            {
-                plant->flags |= MF_ATT_CHANGE_ATTEMPT;
-
-                mons_make_god_gift(*plant, GOD_FEDHAS);
-
-                plant->behaviour = BEH_WANDER;
-                plant->foe = MHITNOT;
-            }
-        }
-
-        if (mons_skeleton(si->mon_type))
-            turn_corpse_into_skeleton(*si);
-        else
-        {
-            item_was_destroyed(*si);
-            destroy_item(si->index());
-        }
-    }
-
-    viewwindow(false);
-    update_screen();
-
-    return count;
-}
-
 /**
  * Call down the wrath of Fedhas upon the player!
- *
  * Plants and plant/nature themed attacks.
  *
  * @return Whether to take further divine wrath actions afterward.
  */
 static bool _fedhas_retribution()
 {
-    const god_type god = GOD_FEDHAS;
-
-    // We have 3 forms of retribution, but players under penance will be
-    // spared the 'you are now surrounded by oklob plants, please die' one.
-    const int retribution_options = you_worship(god) ? 2 : 3;
-
-    switch (random2(retribution_options))
+    if (wrath_tension_check(true) && !you.transform_uncancellable)
     {
-    case 0:
-        // Try and spawn some hostile ballistomycete spores, if none are created
-        // fall through to the elemental miscast effects.
-        if (_fedhas_corpse_spores(BEH_HOSTILE))
-        {
-            simple_god_message(" produces spores.", god);
-            return true;
-        }
-
-    case 1:
-    default:
-        _fedhas_nature_retribution();
+        _fedhas_transform();
         return true;
-
-    case 2:
-        return _fedhas_summon_plants();
     }
+    else
+        return _fedhas_summon_plants();
+}
+
+static spell_type _get_hostile_shadow_spell()
+{
+    vector<spell_type> spells;
+
+    for (spell_type player_spell : you.spells)
+    {
+        const spschools_type schools = get_spell_disciplines(player_spell);
+
+        // Including only the spells that would work fine for an independent
+        // player shadow for now.
+        if (schools & spschool::fire)
+            spells.push_back(SPELL_SHADOW_BALL);
+        if (schools & spschool::ice)
+            spells.push_back(SPELL_CREEPING_SHADOW);
+        if (schools & spschool::earth)
+            spells.push_back(SPELL_SHADOW_SHARD);
+        if (schools & spschool::conjuration)
+            spells.push_back(SPELL_SHADOW_BEAM);
+        if (schools & spschool::hexes)
+            spells.push_back(SPELL_SHADOW_TORPOR);
+        if (schools & spschool::summoning)
+            spells.push_back(SPELL_SHADOW_PUPPET);
+    }
+
+    if (spells.empty())
+        return SPELL_NO_SPELL;
+    else
+        return spells[random2(spells.size())];
 }
 
 static bool _dithmenos_retribution()
@@ -1757,53 +1328,51 @@ static bool _dithmenos_retribution()
     case 0:
     {
         int count = 0;
-        int how_many = 3 + random2avg(div_rand_round(you.experience_level, 3),
-                                      2);
-        const int tier = div_rand_round(you.experience_level, 9);
+        int how_many = random_range(3, 5);
+        mgen_data mg = _wrath_mon_data(MONS_SHADOW_PUPPET, GOD_DITHMENOS);
+        mg.hd = 3 + div_rand_round(you.experience_level * 2, 3);
         while (how_many-- > 0)
         {
-            if (_dithmenos_random_shadow(count, tier))
+            if (create_monster(mg, false))
                 count++;
         }
-        simple_god_message(count ? " calls forth shadows to punish you."
+        simple_god_message(count ? " weaves the shadows around you into monsters."
                                  : " fails to incite the shadows against you.",
-                           god);
+                           false, god);
+
+        if (coinflip())
+        {
+            mpr("You feel lethargic.");
+            you.increase_duration(DUR_SLOW, random_range(10, 20), 100);
+        }
+
         break;
     }
     case 1:
     {
-        int count = 0;
-        int how_many = 2 + random2avg(div_rand_round(you.experience_level, 4),
-                                      4);
-        for (int i = 0; i < how_many; ++i)
+        spell_type spell = _get_hostile_shadow_spell();
+        coord_def pos = find_newmons_square(MONS_PLAYER_SHADOW, you.pos());
+        if (!pos.origin())
         {
-            if (create_monster(
-                    mgen_data(
-                        RANDOM_MOBILE_MONSTER, BEH_HOSTILE, you.pos(), MHITYOU,
-                              MG_NONE, god)
-                            .set_place(level_id(BRANCH_DUNGEON,
-                                                min(27,
-                                                    you.experience_level + 5)))
-                            .set_summoned(nullptr, 4, MON_SUMM_WRATH)
-                            .set_non_actor_summoner(_god_wrath_name(god))))
-            {
-                count++;
-            }
+            monster* shadow = create_player_shadow(pos, false, spell);
+            simple_god_message(shadow ? " turns your own shadow against you."
+                                      : " fails to turn your shadow against you.",
+                               false, god);
+            if (shadow)
+                mons_add_blame(shadow, "animated by the will of Dithmenos.");
         }
-        simple_god_message(count ? " weaves monsters from the shadows."
-                                 : " fails to weave monsters from the shadows.",
-                           god);
+
         break;
     }
     case 2:
     {
         // This is possibly kind of underwhelming?
         god_speaks(god, "You feel overwhelmed by the shadows around you.");
-        you.put_to_sleep(nullptr, 30 + random2(20));
+        you.put_to_sleep(nullptr, random_range(5, 10) * BASELINE_DELAY);
         break;
     }
     case 3:
-        simple_god_message(" tears the shadows away from you.", god);
+        simple_god_message(" tears the darkness away from you.", false, god);
         you.sentinel_mark();
         break;
     }
@@ -1853,9 +1422,15 @@ static void _qazlal_summon_elementals()
     }
 
     if (success)
-        simple_god_message(" incites the elements against you!", god);
+    {
+        simple_god_message(" incites the elements against you!", false,
+                           god);
+    }
     else
-        simple_god_message(" fails to incite the elements against you.", god);
+    {
+        simple_god_message(" fails to incite the elements against you.", false,
+                           god);
+    }
 }
 
 /**
@@ -1863,19 +1438,27 @@ static void _qazlal_summon_elementals()
  */
 static void _qazlal_elemental_vulnerability()
 {
-    const god_type god = GOD_QAZLAL;
+    simple_god_message(" strips away your elemental protection.", false, GOD_QAZLAL);
 
-    if (mutate(RANDOM_QAZLAL_MUTATION, _god_wrath_name(god), false,
-               false, true, false, MUTCLASS_TEMPORARY))
+    // Pick a random elemental bane the player doesn't aready have.
+    vector<bane_type> banes;
+    if (!you.has_bane(BANE_HEATSTROKE))
+        banes.push_back(BANE_HEATSTROKE);
+    if (!you.has_bane(BANE_SNOW_BLINDNESS))
+        banes.push_back(BANE_SNOW_BLINDNESS);
+    if (!you.has_bane(BANE_ELECTROSPASM))
+        banes.push_back(BANE_ELECTROSPASM);
+
+    // If the player already has all 3, randomly increase the duration of one
+    // of them.
+    if (banes.empty())
     {
-        simple_god_message(" strips away your elemental protection.",
-                           god);
+        bane_type bane = random_choose(BANE_HEATSTROKE, BANE_SNOW_BLINDNESS, BANE_ELECTROSPASM);
+        mprf(MSGCH_WARN, "Your %s grows more durable.", bane_name(bane).c_str());
+        you.banes[bane] += 1000;
     }
     else
-    {
-        simple_god_message(" fails to strip away your elemental protection.",
-                           god);
-    }
+        add_bane(banes[random2(banes.size())], "The Wrath of Qazlal");
 }
 
 /**
@@ -1889,7 +1472,7 @@ static bool _qazlal_retribution()
 {
     if (coinflip())
     {
-        simple_god_message(" causes a mighty clap of thunder!",
+        simple_god_message(" causes a mighty clap of thunder!", false,
                            GOD_QAZLAL);
         noisy(25, you.pos());
     }
@@ -1904,7 +1487,7 @@ static bool _qazlal_retribution()
 
 static bool _choose_hostile_monster(const monster& mon)
 {
-    return mon.attitude == ATT_HOSTILE;
+    return mon.base_attitude == ATT_HOSTILE;
 }
 
 static int _wu_jian_summon_weapons()
@@ -1933,7 +1516,7 @@ static int _wu_jian_summon_weapons()
             wpn.plus = random2(5);
             wpn.sub_type = subtype;
 
-            set_ident_flags(wpn, ISFLAG_KNOW_TYPE);
+            identify_item(wpn);
 
             item_colour(wpn);
 
@@ -1969,16 +1552,16 @@ static bool _wu_jian_retribution()
         case 2:
             wu_jian_sifu_message(" whispers: These will loosen your tongue!");
             you.increase_duration(DUR_SILENCE, 5 + random2(11), 50);
-            invalidate_agrid(true);
+            invalidate_agrid();
             break;
         case 3:
             wu_jian_sifu_message(" says: Suffer, mortal!");
-            you.corrode_equipment(_god_wrath_name(god).c_str(), 2);
+            you.corrode(nullptr, _god_wrath_name(god).c_str(), 8);
             break;
         }
     }
     else
-        simple_god_message("'s divine weapons fail to arrive.", god);
+        simple_god_message(" divine weapons fail to arrive.", true, god);
 
     return true;
 }
@@ -1998,7 +1581,7 @@ static void _summon_ignis_elementals()
         god_speaks(god, msg.c_str());
     }
     else
-        simple_god_message("' divine wrath fails to arrive.", god);
+        simple_god_message(" divine wrath fails to arrive.", true, god);
 }
 
 static bool _ignis_shaft()
@@ -2008,7 +1591,8 @@ static bool _ignis_shaft()
     if (!you.shaftable())
         return false;
 
-    simple_god_message(" burns the ground from beneath your feet!", GOD_IGNIS);
+    simple_god_message(" burns the ground from beneath your feet!", false,
+                       GOD_IGNIS);
 
     // player::do_shaft() already checks resist_dislodge, but the message is a
     // bit worse.
@@ -2021,81 +1605,83 @@ static bool _ignis_shaft()
  *  Finds the highest HD monster in sight that would make a suitable vessel
  *  for Ignis's vengeance.
 */
-static monster* _ignis_champion_target()
+static vector<monster*> _ignis_champion_targets()
 {
-    monster* best_mon = nullptr;
+    vector<monster*> eligible;
+
     // Never pick monsters that are incredibly weak. That's just sad.
     int min_xl = you.get_experience_level() / 2;
-    int seen = 0;
     for (radius_iterator ri(you.pos(), LOS_NO_TRANS, true); ri; ++ri)
     {
         monster* mon = monster_at(*ri);
         // Some of these cases are redundant. TODO: cleanup
         if (!mon
-            || mons_is_firewood(*mon)
+            || mon->is_peripheral()
             || !mons_can_use_stairs(*mon, DNGN_STONE_STAIRS_DOWN_I)
-            || mons_is_tentacle_or_tentacle_segment(mon->type)
             || mon->is_stationary()
-            || mons_is_conjured(mon->type)
-            || mon->is_perm_summoned()
             || mon->wont_attack()
             // no stealing another god's pals :P
-            || mon->is_priest())
+            || mon->is_priest()
+            || mon->god != GOD_NO_GOD
+            || !mons_has_attacks(*mon)
+            || mon->has_ench(ENCH_FIRE_CHAMPION))
         {
             continue;
         }
-
-        // Don't anoint monsters with no melee attacks or with an
-        // existing attack flavour.
-        const mon_attack_def atk = mons_attack_spec(*mon, 0, true);
-        if (atk.type == AT_NONE || atk.flavour != AF_PLAIN)
-            continue;
 
         // Don't pick something weaker than a different mon we've already seen.
         const int hd = mon->get_experience_level();
         if (hd < min_xl)
             continue;
 
-        // Is this the new strongest thing we've seen? If so, reset the
-        // HD floor & the seen count.
-        if (hd > min_xl)
-        {
-            min_xl = hd;
-            seen = 0;
-        }
-
-        // Reservoir sampling among monsters of this HD.
-        ++seen;
-        if (one_chance_in(seen))
-            best_mon = mon;
+        eligible.push_back(mon);
     }
 
-    return best_mon;
+    // Annoint the strongest 1-3 eligible monsters
+    const int num = min((int)eligible.size(), random_range(1, 3));
+
+    // If all eligable monsters should be chosen, return early.
+    if ((int)eligible.size() == num)
+        return eligible;
+
+    // Otherwise sort by XP and return the best X.
+    sort(eligible.begin(), eligible.end(),
+        [](const monster* a, const monster* b)
+                {return exp_value(*a) > exp_value(*b);});
+
+    vector<monster*> chosen(eligible.begin(), eligible.begin() + num);
+    return chosen;
 }
 
 static bool _ignis_champion()
 {
-    monster *mon = _ignis_champion_target();
-    if (!mon)
+    vector<monster*> mons = _ignis_champion_targets();
+    if (mons.empty())
         return false;
+
     // Message ordering is a bit touchy here.
     // First, we say what we're doing. TODO: more fun messages
-    simple_god_message(make_stringf(" anoints %s as an instrument of vengeance!",
-                                    mon->name(DESC_THE).c_str()).c_str(), GOD_IGNIS);
-    // Then, we add the ench. This makes it visible if it wasn't, since it's both
-    // confusing and unfun for players otherwise.
-    mon->add_ench(mon_enchant(ENCH_FIRE_CHAMPION, 1));
-    // Then we fire off update_monsters_in_view() to make the next messages make more
-    // sense. This triggers 'comes into view' if needed.
-    update_monsters_in_view();
-    // Then we explain what 'fire champion' does, for those who don't go through xv
-    // with a fine-toothed comb afterward.
-    simple_monster_message(*mon, " is coated in flames, covering ground quickly"
-                                 " and attacking fiercely!");
-    // Then we alert it last. It's just reacting, after all.
-    behaviour_event(mon, ME_ALERT, &you);
-    // Assign blame (so we can look up funny deaths)
-    mons_add_blame(mon, "anointed by " + god_name(GOD_IGNIS));
+    simple_god_message(make_stringf(" anoints %s as %s of "
+                                    "vengeance!", multimonster_name_string(mons).c_str(),
+                                    mons.size() > 1 ? "instruments" : "an instrument").c_str(),
+                                    false, GOD_IGNIS);
+
+    // Describe the effect on the monsters.
+    mprf("%s %s shrouded in protective flame, covering ground quickly, and attacking fiercely!",
+         mons.size() == 1 ? mons[0]->name(DESC_THE).c_str() : "The monsters",
+         mons.size() == 1 ? "is" : "are");
+
+    for (monster* mon : mons)
+    {
+        // Then, we add the ench. This makes it visible if it wasn't, since it's
+        // both confusing and unfun for players otherwise.
+        mon->add_ench(mon_enchant(ENCH_FIRE_CHAMPION));
+        // Then we alert it last. It's just reacting, after all.
+        behaviour_event(mon, ME_ALERT, &you);
+        // Assign blame (so we can look up funny deaths)
+        mons_add_blame(mon, "anointed by " + god_name(GOD_IGNIS));
+    }
+
     return true;
 }
 
@@ -2124,7 +1710,8 @@ static bool _uskayaw_retribution()
         if (mon && mon->can_go_berserk())
         {
             simple_god_message(make_stringf(" drives %s into a dance frenzy!",
-                                     mon->name(DESC_THE).c_str()).c_str(), god);
+                                     mon->name(DESC_THE).c_str()).c_str(),
+                                     false, god);
             mon->go_berserk(true);
             return true;
         }
@@ -2132,18 +1719,19 @@ static bool _uskayaw_retribution()
 
     case 2:
     case 3:
-        if (mon)
+        if (mon && you.can_be_paralysed())
         {
-            simple_god_message(" booms out: Time for someone else to take a solo!",
-                                    god);
-            paralyse_player(_god_wrath_name(god));
+            simple_god_message(" booms out: Time for someone else to take a "
+                               "solo!", false, god);
+            you.paralyse(nullptr, random_range(2, 5), _god_wrath_name(god));
             dec_penance(god, 1);
             return false;
         }
         // else we intentionally fall through
 
     case 4:
-        simple_god_message(" booms out: Revellers, it's time to dance!", god);
+        simple_god_message(" booms out: Revellers, it's time to dance!",
+                           false, god);
         noisy(35, you.pos());
         break;
     }
@@ -2237,6 +1825,8 @@ bool divine_retribution(god_type god, bool no_bonus, bool force)
 
     // Just the thought of retribution mollifies the god by at least a
     // point...the punishment might have reduced penance further.
+    // TODO: reverse this philosophy entirely: refactor this all to actually
+    // check if the wrath actually did anything.
     dec_penance(god, 1 + random2(3));
 
     return true;
@@ -2248,7 +1838,7 @@ static void _tso_blasts_cleansing_flame(const char *message)
     if (message)
         god_speaks(GOD_SHINING_ONE, message);
 
-    simple_god_message(" blasts you with cleansing flame!",
+    simple_god_message(" blasts you with cleansing flame!", false,
                        GOD_SHINING_ONE);
 
     // damage is 2d(pow), *3/2 for undead and demonspawn
@@ -2288,7 +1878,7 @@ static void _god_smites_you(god_type god, const char *message,
     for (int i = 0; i < 5; ++i)
         divine_hurt += random2(you.experience_level);
 
-    simple_god_message(" smites you!", god);
+    simple_god_message(" smites you!", false, god);
     ouch(divine_hurt, death_type, MID_NOBODY, aux.c_str());
 }
 
@@ -2307,6 +1897,29 @@ void reduce_xp_penance(god_type god, int amount)
         dec_penance(god, you.penance[god] - new_pen);
 }
 
+void gozag_abandon_shops_on_level()
+{
+    vector<map_marker *> markers = env.markers.get_all(MAT_FEATURE);
+    for (const auto marker : markers)
+    {
+        map_feature_marker *feat =
+            dynamic_cast<map_feature_marker *>(marker);
+        ASSERT(feat);
+        if (feat->feat == DNGN_ABANDONED_SHOP)
+        {
+            const coord_def pos = feat->pos;
+            // TODO: clear shop data out?
+            dungeon_change_base_terrain(pos, DNGN_ABANDONED_SHOP);
+            if (env.map_knowledge(pos).feat() == DNGN_ENTER_SHOP)
+            {
+                update_terrain_knowledge(pos, !env.map_knowledge(pos).seen());
+                redraw_view_at(pos);
+            }
+            env.markers.remove(feat);
+        }
+    }
+}
+
 void gozag_incite(monster *mon)
 {
     ASSERT(!mon->wont_attack());
@@ -2320,9 +1933,21 @@ void gozag_incite(monster *mon)
         mon->go_berserk(true);
         success = true;
     }
-    else if (!mon->has_ench(ENCH_HASTE))
+    else
     {
-        enchant_actor_with_flavour(mon, mon, BEAM_HASTE);
+        if (!mon->has_ench(ENCH_HASTE))
+        {
+            enchant_actor_with_flavour(mon, mon, BEAM_HASTE);
+            success = true;
+        }
+        if (!mon->has_ench(ENCH_EMPOWERED_SPELLS)
+            && mon->antimagic_susceptible())
+        {
+            mon->add_ench(ENCH_EMPOWERED_SPELLS);
+            simple_monster_message(*mon, " spells are empowered.", true);
+            success = true;
+        }
+
         success = true;
     }
 
@@ -2330,6 +1955,6 @@ void gozag_incite(monster *mon)
     {
         mon->add_ench(ENCH_GOZAG_INCITE);
         view_update_at(mon->pos());
-        lugonu_meddle_fineff::schedule();
+        schedule_lugonu_meddle_fineff();
     }
 }

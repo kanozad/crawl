@@ -60,10 +60,11 @@ void place_transiting_monsters();
 void place_followers();
 void handle_followers(const coord_def &from,
                       bool (*handler)(const coord_def &pos,
-                                      const coord_def &from, bool &real));
+                                      const coord_def &from));
 void tag_followers();
 void untag_followers();
 void transport_followers_from(const coord_def &from);
 
 void apply_daction_to_transit(daction_type act);
 int count_daction_in_transit(daction_type act);
+bool far_from_origin(bool used_stairs, level_id origin, level_id current = level_id::current());

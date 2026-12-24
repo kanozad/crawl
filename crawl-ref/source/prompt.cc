@@ -4,6 +4,7 @@
  **/
 
 #include "AppHdr.h"
+#include <climits> // UCHAR_MAX
 #include <cmath> // isnan
 
 #include "prompt.h"
@@ -105,7 +106,7 @@ namespace ui
 // Like yesno, but requires a full typed answer.
 // Unlike yesno, prompt should have no trailing space.
 // Returns true if the user typed "yes", false if something else or cancel.
-bool yes_or_no(const char* fmt, ...)
+bool confirm_prompt(const char* require, const char* fmt, ...)
 {
     char buf[200];
     va_list args;
@@ -114,11 +115,11 @@ bool yes_or_no(const char* fmt, ...)
     va_end(args);
     buf[sizeof(buf)-1] = 0;
 
-    mprf(MSGCH_PROMPT, "%s (Confirm with \"yes\".) ", buf);
+    mprf(MSGCH_PROMPT, "%s (Confirm with \"%s\".) ", buf, require);
 
     if (cancellable_get_line(buf, sizeof buf))
         return false;
-    if (strcasecmp(buf, "yes") != 0)
+    if (strcasecmp(buf, require) != 0)
         return false;
 
     return true;
@@ -135,9 +136,14 @@ int yesno(const char *str, bool allow_lowercase, int default_answer, bool clear_
 
     // Allow players to answer prompts via clua.
     // XXX: always not currently supported
-    maybe_bool res = clua.callmaybefn("c_answer_prompt", "s", str);
-    if (res.is_bool())
-        return bool(res);
+    static bool doing_c_answer_prompt_hook = false;
+    if (!doing_c_answer_prompt_hook)
+    {
+        unwind_bool no_reentry(doing_c_answer_prompt_hook, true);
+        maybe_bool res = clua.callmaybefn("c_answer_prompt", "s", str);
+        if (res.is_bool())
+            return bool(res);
+    }
 
     string prompt = make_stringf("%s ", str ? str : "Buggy prompt?");
 
@@ -230,8 +236,14 @@ int yesno(const char *str, bool allow_lowercase, int default_answer, bool clear_
 
                 // sub in any alpha char if that's what the player typed, for
                 // error messaging
-                const int actual_key = pop.getkey();
-                if (isalpha(actual_key) && actual_key != tmp)
+                int actual_key = pop.getkey();
+
+                // if the typed key is out of alpha char range, leave it as
+                // ESCAPE to avoid a crash
+                if (actual_key != EOF && actual_key > UCHAR_MAX)
+                    actual_key = tmp;
+
+                if (isaalpha(actual_key) && actual_key != tmp)
                     tmp = actual_key;
                 // otherwise, leave as ESCAPE
             }
@@ -249,7 +261,7 @@ int yesno(const char *str, bool allow_lowercase, int default_answer, bool clear_
         // If no safe answer exists, we still need to abort when a HUP happens.
         // The caller must handle this case, preferably by issuing an uncancel
         // event that can restart when the game restarts -- and ignore the
-        // the return value here.
+        // return value here.
         if (crawl_state.seen_hups && !default_answer)
             return false;
 

@@ -2,9 +2,10 @@ enum: SP_TENGU
 monster: MONS_TENGU
 name: Tengu
 difficulty: Intermediate
-difficulty_priority: 40
+difficulty_priority: 15
 species_flags:
-  - SPF_NO_HAIR
+  - no_hair
+  - no_ears
 aptitudes:
   xp: 0
   hp: -2
@@ -25,6 +26,7 @@ aptitudes:
   conjurations: 3
   hexes: -3
   summoning: 2
+  forgecraft: -2
   necromancy: 1
   translocations: -2
   shapeshifting: -2
@@ -46,20 +48,22 @@ mutations:
   7:
     MUT_TENGU_FLIGHT: 1
 recommended_jobs:
-  - JOB_BERSERKER
-  - JOB_REAVER
-  - JOB_HEDGE_WIZARD
-  - JOB_CONJURER
-  - JOB_SUMMONER
-  - JOB_FIRE_ELEMENTALIST
-  - JOB_AIR_ELEMENTALIST
+  - berserker
+  - reaver
+  - hedge wizard
+  - conjurer
+  - summoner
+  - fire elementalist
+  - air elementalist
+  - mystic
 recommended_weapons:
-  - SK_MACES_FLAILS
-  - SK_AXES
-  - SK_POLEARMS
-  - SK_LONG_BLADES
-  - SK_STAVES
+  - maces and flails
+  - axes
+  - polearms
+  - long blades
+  - staves
 
 walking_verb: Glid
 child_name: Chick
 orc_name: Tengorc
+orcification_msg: Your beak becomes more hooked, and the plumage around your ears grows tufted.

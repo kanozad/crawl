@@ -32,12 +32,6 @@ puissants magiciens peuvent lever une véritable armée de stupides
 morts-vivants. Notez que les zombies sont incapables de quitter le niveau où
 ils ont été créés.
 %%%%
-Animate Skeleton spell
-
-Ce sort insuffle la non-vie dans un squelette inerte, même si ce squelette est
-encore enfermé dans la chair ! Notez que les squelettes sont incapables de
-quitter le niveau où ils ont été créés.
-%%%%
 Apportation spell
 
 Ce sort permet au sorcier déplacer instantanément un objet, ou un groupe
@@ -800,7 +794,7 @@ Summon Swarm spell
 
 Ce sort convoque un essaim pestilentiel.
 %%%%
-Summon Ufetubus spell
+Ufetubi Swarm spell
 
 Ce sort convoque plein d'ufetubi, petits démons ennuyeux se pressant autour de
 vous.
@@ -826,12 +820,6 @@ Ce sort téléporte le lanceur à un endroit aléatoire.
 Thunderbolt spell
 
 Ce sort crée un arc électrique.
-%%%%
-Twisted Resurrection spell
-
-Ce sort amène les cadavres environnant à ramper et à fusionner en une
-agglomération horrible de chairs. Plus les corps sont grands et puissants, plus
-la création le sera aussi.
 %%%%
 Volley of Thorns spell
 

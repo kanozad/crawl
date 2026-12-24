@@ -9,12 +9,15 @@
 #include "spl-other.h"
 
 #include "act-iter.h"
+#include "beam.h"
 #include "coordit.h"
 #include "delay.h"
 #include "env.h"
+#include "fight.h"
 #include "god-companions.h"
 #include "libutil.h"
 #include "message.h"
+#include "mon-death.h"
 #include "mon-place.h"
 #include "mon-util.h"
 #include "movement.h" // passwall
@@ -22,8 +25,10 @@
 #include "potion.h"
 #include "religion.h"
 #include "spl-util.h"
+#include "target.h"
 #include "terrain.h"
 #include "timed-effects.h"
+#include "view.h"
 
 spret cast_sublimation_of_blood(int pow, bool fail)
 {
@@ -31,13 +36,8 @@ spret cast_sublimation_of_blood(int pow, bool fail)
 
     if (you.duration[DUR_DEATHS_DOOR])
         mpr("You can't draw power from your own body while in death's door.");
-    else if (!you.can_bleed())
-    {
-        if (you.has_mutation(MUT_VAMPIRISM))
-            mpr("You don't have enough blood to draw power from your own body.");
-        else
-            mpr("Your body is bloodless.");
-    }
+    else if (!you.has_blood())
+        mpr("Your body is bloodless.");
     else if (!enough_hp(2, true))
         mpr("Your attempt to draw power from your own body fails.");
     else
@@ -92,20 +92,11 @@ static bool _dismiss_dead()
             continue;
 
         monster &mon = **mi;
-        if (!mon.alive()
-            || !mon.friendly()
-            || mon.type != MONS_ZOMBIE
-            || mon.is_summoned()
-            || is_yred_undead_follower(mon))
-        {
+        if (!mon.was_created_by(you, SPELL_ANIMATE_DEAD))
             continue;
-        }
 
         // crumble into dust...
-        mon_enchant abj(ENCH_FAKE_ABJURATION, 0, 0, 1);
-        mon.add_ench(abj);
-        abj.duration = 0;
-        mon.update_ench(abj);
+        monster_die(mon, KILL_TIMEOUT, NON_MONSTER);
         found = true;
     }
     return found;
@@ -177,12 +168,13 @@ void recall_orders(monster *mons)
     mons->patrol_point = coord_def(0, 0);
     mons->travel_path.clear();
 
-    // Don't wander
-    mons->behaviour = BEH_SEEK;
+    // Don't wander (but don't automatically break fear, either).
+    if (!mons->has_ench(ENCH_FEAR))
+        mons->behaviour = BEH_SEEK;
 
     // Don't pursue distant enemies
     const actor *foe = mons->get_foe();
-    if (foe && !you.can_see(*foe))
+    if (foe && !you.aware_of(*foe))
         mons->foe = MHITYOU;
 }
 
@@ -196,22 +188,16 @@ bool try_recall(mid_t mid)
         return recall_offlevel_ally(mid);
     if (!mons->alive())
         return false;
-    // Don't recall monsters that are already close to the player
-    if (mons->pos().distance_from(you.pos()) < 3
-        && mons->see_cell_no_trans(you.pos()))
-    {
-        recall_orders(mons);
-        return false;
-    }
-    coord_def empty;
-    if (!find_habitable_spot_near(you.pos(), mons->type, 3, false, empty)
-        || !mons->move_to_pos(empty))
+
+    coord_def spot = find_newmons_square(mons->type, you.pos(), 1, 3);
+    if (spot.origin()
+        || !mons->move_to(spot, MV_TRANSLOCATION, true))
     {
         return false;
     }
     recall_orders(mons);
     simple_monster_message(*mons, " is recalled.");
-    mons->apply_location_effects(mons->pos());
+    mons->finalise_movement();
     // mons may have been killed, shafted, etc,
     // but they were still recalled!
     return true;
@@ -232,10 +218,16 @@ static bool _feat_is_passwallable(dungeon_feature_type feat)
     }
 }
 
+static bool _grid_is_passwallable(coord_def pos)
+{
+    return _feat_is_passwallable(env.grid(pos))
+            && !is_temp_terrain(pos);
+}
+
 bool passwall_simplified_check(const actor &act)
 {
     for (adjacent_iterator ai(act.pos(), true); ai; ++ai)
-        if (_feat_is_passwallable(env.grid(*ai)))
+        if (_grid_is_passwallable(*ai))
             return true;
     return false;
 }
@@ -257,7 +249,7 @@ passwall_path::passwall_path(const actor &act, const coord_def& dir, int max_ran
         path.emplace_back(pos);
         if (in_bounds(pos))
         {
-            if (!_feat_is_passwallable(env.grid(pos)))
+            if (!_grid_is_passwallable(pos))
             {
                 if (!dest_found)
                 {
@@ -377,6 +369,11 @@ bool passwall_path::check_moveto() const
 
 }
 
+int passwall_ac(int pow)
+{
+    return 500 + pow * 10;
+}
+
 spret cast_passwall(const coord_def& c, int pow, bool fail)
 {
     // prompt player to end position-based ice spells
@@ -388,7 +385,7 @@ spret cast_passwall(const coord_def& c, int pow, bool fail)
         return spret::abort;
 
     coord_def delta = c - you.pos();
-    passwall_path p(you, delta, spell_range(SPELL_PASSWALL, pow));
+    passwall_path p(you, delta, spell_range(SPELL_PASSWALL, &you));
     string fail_msg;
     bool valid = p.is_valid(&fail_msg);
     if (!p.spell_succeeds())
@@ -410,7 +407,7 @@ spret cast_passwall(const coord_def& c, int pow, bool fail)
         start_delay<PasswallDelay>(p.actual_walls() + 1, p.actual_dest);
 
         // Give bonus AC while moving through the wall.
-        you.props[PASSWALL_ARMOUR_KEY].get_int() = 5 + div_rand_round(pow, 10);
+        you.props[PASSWALL_ARMOUR_KEY].get_int() = passwall_ac(pow);
         you.redraw_armour_class = true;
 
         return spret::success;
@@ -432,18 +429,22 @@ spret cast_passwall(const coord_def& c, int pow, bool fail)
     return spret::success;
 }
 
+static int _intoxicate_can_affect(const actor *actor)
+{
+    const monster *mons = actor->as_monster();
+    return mons
+           && mons_intel(*mons) >= I_HUMAN
+           && !mons->clarity()
+           && mons->res_poison() < 3;
+}
+
 static int _intoxicate_monsters(coord_def where, int pow, bool tracer)
 {
     monster* mons = monster_at(where);
-    if (mons == nullptr
-        || mons_intel(*mons) < I_HUMAN
-        || mons->clarity()
-        || mons->res_poison() >= 3)
-    {
+    if (!mons || !_intoxicate_can_affect(mons))
         return 0;
-    }
 
-    if (tracer && !you.can_see(*mons))
+    if (tracer && (!you.aware_of(*mons) || mons_aligned(mons, &you)))
         return 0;
 
     if (!tracer && monster_resists_this_poison(*mons))
@@ -451,7 +452,10 @@ static int _intoxicate_monsters(coord_def where, int pow, bool tracer)
 
     if (!tracer && x_chance_in_y(40 + div_rand_round(pow, 3), 100))
     {
-        mons->add_ench(mon_enchant(ENCH_CONFUSION, 0, &you));
+        int dur = max(div_rand_round(90, mons->get_hit_dice() + 5) + random2(5),
+                      5);
+        dur *= BASELINE_DELAY;
+        mons->add_ench(mon_enchant(ENCH_CONFUSION, &you, dur));
         simple_monster_message(*mons, " looks rather confused.");
         return 1;
     }
@@ -469,6 +473,10 @@ spret cast_intoxicate(int pow, bool fail, bool tracer)
 
         return work > 0 ? spret::success : spret::abort;
     }
+
+    targeter_radius hitfunc(&you, LOS_NO_TRANS);
+    if (stop_attack_prompt(hitfunc, "intoxicate", _intoxicate_can_affect))
+        return spret::abort;
 
     fail_check();
     mpr("You attempt to intoxicate your foes!");
@@ -492,9 +500,9 @@ vector<coord_def> find_sigil_locations(bool tracer)
     vector<coord_def> positions;
     for (radius_iterator ri(you.pos(), 2, C_SQUARE); ri; ++ri)
     {
-        if (you.see_cell(*ri) && env.grid(*ri) == DNGN_FLOOR
+        if (you.see_cell(*ri) && feat_is_floor(env.grid(*ri))
             && (!actor_at(*ri) || (actor_at(*ri) && tracer
-                                   && !you.can_see(*actor_at(*ri)))))
+                                   && !you.aware_of(*actor_at(*ri)))))
         {
             positions.push_back(*ri);
         }
@@ -533,7 +541,7 @@ spret cast_sigil_of_binding(int pow, bool fail, bool tracer)
     }
 
     // Remove any old sigil that may still be active.
-    timeout_binding_sigils();
+    end_terrain_changes(you, TERRAIN_CHANGE_BINDING_SIGIL);
 
     int dur = BASELINE_DELAY * random_range(5 + div_rand_round(pow, 4),
                                             8 + div_rand_round(pow, 2));
@@ -590,8 +598,13 @@ void trigger_binding_sigil(actor& actor)
 {
     if (actor.is_binding_sigil_immune())
     {
-        mprf("%s cannot be bound by the sigil due to %s high momentum!",
-             actor.name(DESC_THE).c_str(), actor.pronoun(PRONOUN_POSSESSIVE).c_str());
+        if (actor.is_player())
+            mpr("You slip past the binding sigil.");
+        else
+        {
+            mprf("%s cannot be bound by the sigil due to %s high momentum!",
+                actor.name(DESC_THE).c_str(), actor.pronoun(PRONOUN_POSSESSIVE).c_str());
+        }
         return;
     }
 
@@ -610,15 +623,150 @@ void trigger_binding_sigil(actor& actor)
                         - div_rand_round(m->get_hit_dice(), 4))
                     * BASELINE_DELAY;
 
-    if (m->add_ench(mon_enchant(ENCH_BOUND, 0, &you, dur)))
+    if (m->add_ench(mon_enchant(ENCH_BOUND, &you, dur)))
     {
         simple_monster_message(*m,
             " moves over the binding sigil and is bound in place!",
-            MSGCH_FRIEND_SPELL);
+            false, MSGCH_FRIEND_SPELL);
 
         // The enemy will gain swift for twice as long as it was bound
         m->props[BINDING_SIGIL_DURATION_KEY] = dur * 2;
     }
 
     revert_terrain_change(actor.pos(), TERRAIN_CHANGE_BINDING_SIGIL);
+}
+
+spret cast_spike_launcher(const actor& agent, int pow, bool fail)
+{
+    fail_check();
+
+    // Allow monsters to cheat slightly with positioning, and choose a useful
+    // wall when possible (since they will otherwise never move into a place to
+    // make it useful and might waste time recasting)
+    vector<coord_def> spots = find_spike_launcher_walls(agent.pos(),
+                                                        !agent.is_player() ? &agent : nullptr);
+
+    // Targeter should prevent this from happening.
+    if (spots.empty())
+        return spret::abort;
+
+    coord_def spot = spots[random2(spots.size())];
+
+    // Remove any existing spike launcher, if the agent has one.
+    for (map_active_feature_marker* marker : env.markers.get_active_features(DNGN_SPIKE_LAUNCHER, agent.mid))
+    {
+        end_terrain_changes(agent, TERRAIN_CHANGE_SPIKE_LAUNCHER);
+        env.markers.remove(marker);
+    }
+
+    const int dur = random_range(50, 90) + pow;
+    const int timer = agent.is_player() ? 10 : 0;   // Don't delay monster launchers a second turn.
+    temp_change_terrain(spot, DNGN_SPIKE_LAUNCHER, dur, TERRAIN_CHANGE_SPIKE_LAUNCHER, agent.mid);
+    env.markers.add(new map_active_feature_marker(spot, DNGN_SPIKE_LAUNCHER, agent.mid,
+                    agent.attitude(), pow, dur, timer, true));
+
+    if (you.see_cell(spot))
+    {
+        mprf("%s shape%s a spike launcher from a nearby wall.",
+             agent.name(DESC_THE).c_str(), agent.is_player() ? "" : "s");
+    }
+
+    return spret::success;
+}
+
+vector<coord_def> find_spike_launcher_walls(const coord_def& origin, const actor* only_useful_to)
+{
+    vector<coord_def> wall_locs;
+    for (adjacent_iterator ai(origin); ai; ++ai)
+    {
+        if (feat_is_wall(env.grid(*ai)) && env.grid(*ai) != DNGN_SPIKE_LAUNCHER
+            && (!only_useful_to || has_adjacent_enemy(*ai, *only_useful_to)))
+        {
+            wall_locs.push_back(*ai);
+        }
+    }
+    return wall_locs;
+}
+
+bool has_adjacent_enemy(const coord_def& pos, const actor& viewer)
+{
+    for (adjacent_iterator ai(pos); ai; ++ai)
+        if (actor* act = actor_at(*ai))
+            if (viewer.can_see(*act) && !mons_aligned(&viewer, act) && !act->is_firewood())
+                return true;
+
+    return false;
+}
+
+static bool _can_place_dragon_vein(const coord_def& pos)
+{
+    return in_bounds(pos) && feat_is_floor(env.grid(pos));
+}
+
+vector<coord_def> dragon_vein_locations()
+{
+    vector<coord_def> result;
+    for (orth_adjacent_iterator ai(you.pos()); ai; ++ai)
+    {
+        if (_can_place_dragon_vein(*ai))
+            result.push_back(*ai);
+    }
+    return result;
+}
+
+static void _place_dragon_vein(const coord_def& pos, dungeon_feature_type type, int dur)
+{
+    if (!_can_place_dragon_vein(pos))
+        return;
+
+    temp_change_terrain(pos, type, dur, TERRAIN_CHANGE_DRAGON_VEINS, MID_PLAYER);
+}
+
+spret cast_dragon_veins(bool fail)
+{
+    vector<coord_def> locations = dragon_vein_locations();
+    if (locations.empty())
+    {
+        mpr("You cannot tap into any power from your present location.");
+        return spret::abort;
+    }
+
+    fail_check();
+
+    const int dur = random_range(40, 60);
+
+    end_terrain_changes(you, TERRAIN_CHANGE_DRAGON_VEINS);
+
+    _place_dragon_vein(you.pos() + coord_def(0, -1), DNGN_DRAGON_VEIN_AIR, dur);
+    _place_dragon_vein(you.pos() + coord_def(0, 1), DNGN_DRAGON_VEIN_EARTH, dur);
+    _place_dragon_vein(you.pos() + coord_def(1, 0), DNGN_DRAGON_VEIN_ICE, dur);
+    _place_dragon_vein(you.pos() + coord_def(-1, 0), DNGN_DRAGON_VEIN_FIRE, dur);
+
+    mprf("You tap into the flow of magic beneath your %s.", you.foot_name(true).c_str());
+
+    you.props.erase(DRAGON_VEIN_USED_KEY);
+
+    return spret::success;
+}
+
+spret cast_ice_thorns(const actor& agent, const coord_def& pos, int pow, bool fail)
+{
+    fail_check();
+
+    bool saw_work = false;
+    for (adjacent_iterator ai(pos); ai; ++ai)
+    {
+        if (feat_is_floor(env.grid(*ai)))
+        {
+            temp_change_terrain(*ai, DNGN_ICE_THORNS, random_range(50, 80),
+                                TERRAIN_CHANGE_ICE_THORNS, agent.mid, pow);
+            if (!saw_work && you.see_cell(*ai))
+                saw_work = true;
+        }
+    }
+
+    if (saw_work)
+        mprf("Thorns of ice sprout around %s.", actor_at(pos)->name(DESC_THE).c_str());
+
+    return spret::success;
 }

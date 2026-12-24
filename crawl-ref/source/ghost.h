@@ -25,6 +25,8 @@ using std::vector;
 #define APOSTLE_POWER_KEY "apostle_power"
 #define APOSTLE_BAND_POWER_KEY "apostle_band_power"
 
+#define MAX_GHOST_EVASION    50
+
 enum apostle_type
 {
     // Basic generation types
@@ -60,7 +62,7 @@ public:
     short best_skill_level;
     short xl;
 
-    short max_hp, ev, ac, damage, speed, move_energy;
+    short max_hp, ev, ac, willpower, damage, speed, move_energy;
     bool see_invis, flies;
     brand_type brand;
     attack_type att_type;
@@ -68,6 +70,7 @@ public:
     resists_t resists;
     enchant_type cloud_ring_ench;
     int umbra_rad;
+    string title;
 
     colour_t colour;
 
@@ -77,7 +80,9 @@ public:
     ghost_demon();
     bool has_spells() const;
     void reset();
+    void barebones_init();
     void init_pandemonium_lord(bool friendly = false);
+    void init_xom_pandemonium_lord(int xl);
     void init_player_ghost();
     void init_ugly_thing(bool very_ugly, bool only_mutate = false,
                          colour_t force_colour = BLACK);
@@ -88,6 +93,8 @@ public:
     void ugly_thing_to_very_ugly_thing();
 
     void init_inugami_from_player(int power);
+
+    void init_platinum_paragon(int power);
 
 
 public:
@@ -110,7 +117,7 @@ private:
     void pick_apostle_spells(apostle_type type, int pow);
 };
 
-bool debug_check_ghosts(vector<ghost_demon> &ghosts);
-bool debug_check_ghost(const ghost_demon &ghost);
+bool debug_check_ghosts(vector<ghost_demon> &ghosts, string &err);
+bool debug_check_ghost(const ghost_demon &ghost, string &err);
 int ghost_level_to_rank(const int xl);
 int ghost_rank_to_level(const int rank);

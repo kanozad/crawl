@@ -101,13 +101,14 @@ function ($, exports, comm, client, key_conversion, dungeon_renderer, display,
         set_ui_state(enums.ui.NORMAL);
 
         // Determine width of stats area
-        var old_html = $("#stats").html();
+
+        var old_stats = $("#stats").contents().detach();
         var s = "";
         for (var i = 0; i < enums.stat_width; i++)
             s = s + "&nbsp;";
         $("#stats").html(s);
         var stat_width_px = $("#stats").outerWidth();
-        $("#stats").html(old_html);
+        $("#stats").empty().append(old_stats);
 
         // Determine height of messages area
 
@@ -194,6 +195,7 @@ function ($, exports, comm, client, key_conversion, dungeon_renderer, display,
         display.invalidate(true);
         display.display();
         glyph_mode_font_init();
+        init_custom_text_colours();
     });
 
     function toggle_full_window_dungeon_view(full)
@@ -359,6 +361,25 @@ function ($, exports, comm, client, key_conversion, dungeon_renderer, display,
         $.extend(dungeon_renderer, renderer_settings);
     }
 
+    function init_custom_text_colours()
+    {
+        const root = document.querySelector(':root');
+
+        // Reset colours first
+        for (let i = 0; i < 16; i++)
+            root.style.removeProperty('--color-' + i);
+
+        // Load custom replacements
+        var colours = options.get("custom_text_colours");
+        for (var i in colours)
+        {
+            root.style.setProperty('--color-' + colours[i].index,
+                "rgba(" + colours[i].r + ", "
+                        + colours[i].g + ", "
+                        + colours[i].b + ", 255)");
+        }
+    }
+
     function is_mobile()
     {
         return ('ontouchstart' in document.documentElement);
@@ -367,7 +388,7 @@ function ($, exports, comm, client, key_conversion, dungeon_renderer, display,
     function handle_mobile_input(e)
     {
         e.target.value = e.target.defaultValue;
-        comm.send_message("input", { text: e.originalEvent.data });
+        comm.send_message("text_input", { text: e.originalEvent.data });
     }
 
     function handle_mobile_keydown(e)

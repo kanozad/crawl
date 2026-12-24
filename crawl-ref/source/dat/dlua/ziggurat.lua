@@ -185,15 +185,15 @@ local function mset(...)
 end
 
 local function mset_if(condition, ...)
-  mset(unpack(util.map(util.curry(spec_if, condition), { ... })))
+  mset(table.unpack(util.map(util.curry(spec_if, condition), { ... })))
 end
 
 -- Monster sets, in order:
 -- Lair, Snake, Swamp, Shoals, Spider, Slime,
 -- Orc, Elf, Vaults, Crypt, Tomb,
 -- Abyss, Gehenna, Cocytus, Dis, Tartarus,
--- Fire, Ice, Air, Earth, Negative Energy, Holy, Chaos,
--- Giants, Dragons, Draconians, Archers, Conjurers,
+-- Fire, Ice, Air, Earth, Negative Energy, Acid, Holy, Chaos,
+-- Giants, Dragons, Draconians, Archers, Conjurers, Summoners,
 -- Pan, Lair Roulette, Vestibule / all Hells
 -- By using spec_fn to wrap monster-spec functions, monster weights
 -- are adjusted per-set, sometimes scaling by depth and always by zig completion.
@@ -204,7 +204,7 @@ mset(with_props(spec_fn(function ()
   local f = 5 + you.zigs_completed() * 9
   local g = 10 + you.zigs_completed() * 12
   return "place:Lair:$ w:" .. d .. " / dire elephant w:" .. e .. " / " ..
-         "skyshark w:" .. e .. " /  catoblepas w:" .. e - 5 .. " / " ..
+         "sewage sovereign w:" .. e .. " /  catoblepas w:" .. e - 5 .. " / " ..
          "spriggan druid w:" .. e - 5 .. " / torpor snail w:" .. f + 5 .. " / " ..
          "hellephant w:" .. g .. " / caustic shrike w:" .. g
 end), { weight = 5 }))
@@ -233,6 +233,7 @@ mset(with_props(spec_fn(function ()
   local e = 10 + you.zigs_completed() * 12
   return "place:Shoals:$ w:" .. d .. " / merfolk impaler w:5 / " ..
          "merfolk javelineer / merfolk aquamancer / " ..
+         "sphinx marauder / formless jellyfish / " ..
          "water nymph w:" .. e
 end), { weight = 5 }))
 
@@ -247,19 +248,20 @@ end))
 
 mset(spec_fn(function ()
   local d = 5 + 5 * (you.zigs_completed() * 3)
+  local e = math.min(20, you.zigs_completed() + 4)
   return "place:Slime:$ w:1500 / glass eye w:" .. d .. " / " ..
-         "azure jelly w:" .. d .. " / quicksilver ooze w:" .. d .. " / " ..
-         "rockslime w:" .. d * 3 .. " / acid blob w:" .. d * 14
+         "star jelly w:" .. d .. " / void ooze w:" .. d .. " / " ..
+         e .. "-headed slymdra w:" .. d * 3 .. " / acid blob w:" .. d * 9
 end))
 
 mset(spec_fn(function ()
-  local d = math.max(2, 290 - 10 * you.depth() - you.zigs_completed() * 3)
-  local e = 10 + you.zigs_completed() * 3
-  local f = math.max(0, math.floor(you.depth() + you.zigs_completed() * 2 - 20))
+  local d = math.max(2, 380 - 20 * you.depth() - you.zigs_completed() * 6)
+  local e = 25 + you.zigs_completed() * 6
+  local f = math.max(0, math.floor(you.depth() * 1.5 + you.zigs_completed() * 3 - 35))
   return "place:Orc:$ w:" .. d .. " / orc warlord w:" .. e .. " / " ..
-         "orc high priest w:" .. e .. " / orc sorcerer w:5 / " ..
-         "stone giant w:5 / iron troll w:5 / " ..
-         "moth of wrath w:" .. f .. " / juggernaut w:" .. e - 10
+         "orc high priest w:" .. e .. " / orc sorcerer / " ..
+         "stone giant / ettin / juggernaut w:" .. e - 24 .. " / " ..
+         "moth of wrath w:" .. f .. " / undying armoury w:" .. f
 end))
 
 mset(spec_fn(function ()
@@ -274,16 +276,18 @@ mset(spec_fn(function ()
   local d = math.max(5, 30 - you.zigs_completed() * 3)
   local e = math.max(1, you.zigs_completed() * 6 + you.depth() / 2 - 11)
   return "place:Vaults:$ w:" .. d * 2 .. " / place:Vaults:$ 9 w:" .. d .. " / " ..
-         "sphinx w:5 / titan w:" .. e .. " / golden dragon w:" .. e .. " / " ..
+         "guardian sphinx w:5 / titan w:" .. e .. " / golden dragon w:" .. e .. " / " ..
          "ancient lich w:" .. e / 3 .. " / dread lich w:" .. e / 3
 end))
 
 mset(spec_fn(function ()
-  local d = 10 + you.zigs_completed() * 6
-  local e = 10 + you.zigs_completed() * 9
-  return "place:Crypt:$ 9 w:260 / " ..
-         "curse skull w:" .. d .. " / revenant w:" .. e .. " / " ..
-         "ancient lich w:" .. d .. " / dread lich w:" .. e
+  local d = 10 + you.zigs_completed() * 3
+  local e = 10 + you.zigs_completed() * 6
+  local f = 10 + you.zigs_completed() * 9
+  return "place:Crypt:$ 9 w:270 / vampire bloodprince w:" .. d .. " / " ..
+         "ancient champion w:" .. d .. " / cognitogaunt w:" .. d .. " / " ..
+         "curse skull w:" .. e .. " / ancient lich w:" .. e .. " / " ..
+         "revenant soulmonger w:" .. f .. " / dread lich w:" .. f
 end))
 
 mset(spec_fn(function ()
@@ -296,10 +300,12 @@ mset(spec_fn(function ()
 end))
 
 mset(spec_fn(function ()
-  local d = 10 + you.zigs_completed() * 30
-  return "place:Abyss:$ w:1920 / demonspawn corrupter w:" .. d * 2 .. " / " ..
-         "starcursed mass w:" .. d * 2 .. " / wretched star w:" .. d * 2 .. " / " ..
-         "bone dragon w:" .. d .. " / lich w:" .. d
+  local d = 10 + you.zigs_completed() * 60
+  local e = 10 + you.zigs_completed() * you.zigs_completed() * 2
+  return "place:Abyss:$ w:1910 / demonspawn corrupter w:" .. d .. " / " ..
+         "starcursed mass w:" .. d .. " / wretched star w:" .. d .. " / " ..
+         "bone dragon w:" .. d / 2 .. " / wyrmhole w:" .. d / 2 .. " / " ..
+         "daeva w:" .. d .. " / " .. "silent spectre w:" .. e
 end))
 
 mset(with_props(spec_fn(function ()
@@ -307,7 +313,7 @@ mset(with_props(spec_fn(function ()
   local e = 5 + you.zigs_completed() * 6
   local f = 10 + you.zigs_completed() * 15
   return "place:Geh:$ w:" .. d .. " / hellion w:" .. e .. " / " ..
-         "hellephant w:" .. e .. " / brimstone fiend w:" .. f
+         "oni incarcerator w:" .. e .. " / brimstone fiend w:" .. f
 end), { weight = 5 }))
 
 mset(with_props(spec_fn(function ()
@@ -321,7 +327,7 @@ end), { weight = 5 }))
 mset(with_props(spec_fn(function ()
   local d = math.max(10, 455 - you.zigs_completed() * 9)
   local e = 5 + you.zigs_completed() * 6
-  local f = 10 + you.zigs_completed() * 15
+  local f = 10 + you.zigs_completed() * you.zigs_completed() * 10
   return "place:Dis:$ w:" .. d .. " / quicksilver elemental w:" .. e .. " / " ..
          "iron giant w:" .. e .. " / hell sentinel w:" .. f
 end), { weight = 5 }))
@@ -329,16 +335,16 @@ end), { weight = 5 }))
 mset(with_props(spec_fn(function ()
   local d = math.max(20, 1840 - you.zigs_completed() * 36)
   local e = 5 + you.zigs_completed() * 6
-  local f = 10 + you.zigs_completed() * 15
-  local g = 0 + you.zigs_completed() * 2
+  local f = 10 + you.zigs_completed() * you.zigs_completed() * 10
+  local g = 0 + you.zigs_completed() * you.zigs_completed() * 2
   return "place:Tar:$ w:" .. d .. " / curse toe w:" .. e .. " / " ..
-         "doom hound w:" .. e .. " / tzitzimitl w:" .. f .. " / " ..
+         "oblivion hound w:" .. e .. " / tzitzimitl w:" .. f .. " / " ..
          "silent spectre w:" .. g
-end), { weight = 2 }))
+end), { weight = 5 }))
 
 mset(with_props(spec_fn(function ()
   local d = 10 + you.zigs_completed() * 7
-  local e = 10 + you.zigs_completed() * 15
+  local e = 10 + you.zigs_completed() * you.zigs_completed() * 10
   return "efreet / fire crab / hell knight / will-o-the-wisp / " ..
          "salamander tyrant w:" .. d .. " / balrug w:" .. d .. " / " ..
          "red draconian scorcher w:" .. d .. " / orb of fire w:" .. e
@@ -346,22 +352,23 @@ end), { weight = 2 }))
 
 mset(with_props(spec_fn(function ()
   local d = 10 + you.zigs_completed() * 6
-  local e = 10 + you.zigs_completed() * 12
+  local e = 10 + you.zigs_completed() * 18
+  local f = 10 + you.zigs_completed() * you.zigs_completed() * 10
   return "ice devil w:5 / rime drake w:5 / azure jelly / " ..
          "caustic shrike simulacrum w:5 / spriggan defender simulacrum w:5 / " ..
          "juggernaut simulacrum w:5 / ironbound frostheart w:5 / " ..
          "walking frostbound tome w:" .. d .. " / frost giant w:" .. d .. " / " ..
          "blizzard demon w:" .. d .. " / white draconian knight w:" .. e .. " / " ..
-         "shard shrike w:" .. e .. " / ice fiend w:" .. e
+         "shard shrike w:" .. e .. " / orb of winter w:" .. f
 end), { weight = 2 }))
 
 mset(with_props(spec_fn(function ()
   local d = 10 + you.zigs_completed() * 5
   local e = 10 + you.zigs_completed() * 8
-  local f = 10 + you.zigs_completed() * you.zigs_completed() * 3
+  local f = 10 + you.zigs_completed() * you.zigs_completed() * 4
   return "raiju w:5 / wind drake w:5 / air elemental / " ..
          "shock serpent w:" .. d .. " / spark wasp w:" .. d .. " / " ..
-         "ironbound thunderhulk w:" .. d .. " / " ..
+         "ironbound thunderhulk w:" .. d .. " / chonchon w:" .. d - 5 .. " / " ..
          "spriggan air mage w:" .. e .. " / storm dragon w:" .. e .. " / " ..
          "electric golem w:" .. e .. " / titan w:" .. f
 end), { weight = 2 }))
@@ -370,33 +377,49 @@ mset(with_props(spec_fn(function ()
   local d = 20 + you.zigs_completed() * 5
   local e = 20 + you.zigs_completed() * 8
   local f = 20 + you.zigs_completed() * you.zigs_completed() * 3
-  return "gargoyle w:20 / earth elemental w:20 / boulder beetle w:20 / " ..
+  return "gargoyle w:20 / earth elemental w:20 / mountainshell w:20 / " ..
          "torpor snail w:" .. d .. " / iron golem w:" .. d .. " / " ..
          "war gargoyle w:" .. d .. " / stone giant w:" .. d .. " / " ..
-         "caustic shrike w:" .. d .. " / entropy weaver w:" .. d .. " / " ..
-         "iron dragon w:" .. d .. " / crystal guardian w:" .. e .. " / " ..
-         "undying armoury w:" .. e .. " / iron giant w:" .. f .. " / " ..
-         "hell sentinel w:" .. f
+         "iron dragon w:" .. d .. " / iron troll w:" .. d .. " / " ..
+         "walking crystal tome w:" .. d .. " / walking earthen tome w:" .. d - 10 .. " / " ..
+         "crystal guardian w:" .. e .. " / undying armoury w:" .. e .. " / " ..
+         "iron giant w:" .. f .. " / hell sentinel w:" .. f
+end), { weight = 2 }))
+
+mset(with_props(spec_fn(function ()
+  local d = 10 + you.zigs_completed() * 5
+  local e = math.min(20, you.zigs_completed() + 4)
+  local f = 5 + you.zigs_completed() * you.zigs_completed() * 10
+  return "jelly w:1 / rust devil w:15 / entropy weaver w:15 / " ..
+         "yellow draconian w:15 / deep elf sorcerer w:5 / ancient lich w:1 / " ..
+         "yellow draconian annihilator w:" .. d .. " / " ..
+         "caustic shrike w:" .. d .. " / acid blob w:" .. d + 5 .. " / " ..
+         e .. "-headed slymdra w:" .. -5 + d * 3 .. " / orb of entropy w:" .. f
 end), { weight = 2 }))
 
 mset(with_props(spec_fn(function ()
   local d = math.max(2, math.floor((32 - you.depth()) / 5))
-  local e = math.min(8, math.floor((you.depth()) / 5) + 4)
-  local f = math.max(1, you.depth() + you.zigs_completed() * 2 - 5)
-  return "soul eater w:" .. d .. " / phantasmal warrior w:" .. d .. " / " ..
-         "deep elf death mage w:2 / shadow dragon w:4 / ghost crab w:4 / " ..
-         "eidolon w:" .. e .. " / revenant w:" .. e .. " / " ..
-         "demonspawn black sun w:4 / curse skull w:4 / curse toe w:2 / " ..
-         "player ghost w:" .. f
+  local e = math.max(1, 4 - you.zigs_completed())
+  local f = math.min(8, math.floor((you.depth()) / 5) + 4 + you.zigs_completed())
+  local g = math.max(1, you.depth() + you.zigs_completed() * 2 - 4)
+  local h = math.max(4, you.zigs_completed() * 2 - 4)
+  return "soul eater w:" .. d .. " / laughing skull w:" .. d .. " / " ..
+         "eye of draining w:" .. e .. " / deep elf death mage w:2 / " ..
+         "shadow dragon w:8 / ghost crab w:4 / eidolon w:4 / " ..
+         "revenant soulmonger w:" .. f .. " / " ..
+         "demonspawn soul scholar w:4 / curse skull w:4 / curse toe w:2 / " ..
+         "halazid warlock w:" .. g .. " / player ghost w:" .. g .. " / " ..
+         "orb of entropy w:" .. h
 end), { weight = 2 }))
 
 mset(with_props(spec_fn(function ()
   local d = 30 + you.zigs_completed() * 6
   local e = 0
   if you.depth() > (13 - you.zigs_completed()) then
-    e = math.max(1, math.floor(you.depth() / 3) + you.zigs_completed() * 8 - 16)
+    e = math.max(1, math.floor(you.depth() / 3) +
+        you.zigs_completed() * you.zigs_completed() * 8 - 16)
   end
-  return "ophan w:30 / apis w:30 / cherub w:30 / angel w:30 / " ..
+  return "ophan w:30 / apis w:30 / cherub w:30 / angel w:30 / fravashi w:30 / " ..
          "daeva w:" .. d .. " / pearl dragon w:" .. d .. " / seraph w:" .. e
 end), { weight = 2 }))
 
@@ -405,38 +428,42 @@ mset(spec_fn(function ()
   local e = math.min(8, math.floor((you.depth()) / 5) + 4)
   local f = math.max(1, you.depth() + you.zigs_completed() * 2 - 4)
   return "chaos spawn w:" .. d .. " / very ugly thing w:" .. d .. " / " ..
-         "apocalypse crab w:4 / killer klown w:8 / " ..
+         "crawling flesh cage w:2 / kobold fleshcrafter w:4 / " ..
+         "apocalypse crab w:4 / demonspawn blood saint w:4 / " ..
+         "zykzyl w:4 / killer klown w:8 / chonchon w:8 / " ..
          "shapeshifter hd:16 w:" .. e .. " / " ..
          "glowing shapeshifter w:" .. e / 3 .. " / " ..
          "protean progenitor w:" .. e .. " / " ..
-         "greater demon w:2 / pandemonium lord w:" .. f
+         "pandemonium lord w:" .. f
 end))
 
 mset(with_props(spec_fn(function ()
   local d = 20 + you.zigs_completed() * 9
   local e = 20 + you.zigs_completed() * 12
-  local f = 20 + you.zigs_completed() * 15
+  local f = 20 + you.zigs_completed() * 16
   return "cyclops w:20 / ettin w:20 / " ..
          "stone giant w:" .. d .. " / " .. "fire giant w:" .. d .. " / " ..
          "frost giant w:" .. d .. " / titan w:" .. f .. " / " ..
-         "juggernaut w:" .. e .. " / iron giant w:" .. e
+         "juggernaut w:" .. e .. " / iron giant w:" .. e .. " / " ..
+         "protean progenitor w:" .. d
 end), { weight = 2 }))
 
 mset(with_props(spec_fn(function ()
   local d = 20 + you.zigs_completed() * 6
   local e = 20 + you.zigs_completed() * 9
   return "swamp drake / rime drake / wind drake w:20 / death drake w:20 / " ..
-         "wyvern / hydra / steam dragon w:20 / acid dragon w:20 / " ..
-         "swamp dragon w:" .. d .. " / fire dragon w:" .. d .. " / " ..
-         "ice dragon w:" .. d .. " / storm dragon w:" .. d .. " / " ..
-         "shadow dragon w:" .. d .. " / iron dragon w:" .. e .. " / " ..
-         "quicksilver dragon w:" .. e .. " / golden dragon w:" .. e
+         "mongrel wurm / wyvern / hydra / steam dragon w:20 / " ..
+         "acid dragon w:20 / swamp dragon w:" .. d .. " / " ..
+         "fire dragon w:" .. d .. " / ice dragon w:" .. d .. " / storm dragon w:" .. d .. " / " ..
+         "shadow dragon w:" .. d .. " / iron dragon w:" .. d .. " / " ..
+         "quicksilver dragon w:" .. e .. " / golden dragon w:" .. e .. " / " ..
+         "wyrmhole w:" .. e
 end), { weight = 2 }))
 
 mset(spec_fn(function ()
   local d = 41 - you.depth()
   local e = 40 + you.zigs_completed() * 3
-  local f = you.zigs_completed() * 4
+  local f = you.zigs_completed() * you.zigs_completed() * 4
   return "base draconian w:" .. d .. " / nonbase draconian w:" .. e .. " / " ..
          "draconian stormcaller w:" .. f .. " / draconian scorcher w:" .. f
 end))
@@ -447,8 +474,9 @@ mset(with_props(spec_fn(function ()
   return "centaur w:5 / centaur warrior / yaktaur w:15 / cyclops w:15 / " ..
          "kobold blastminer w:" .. d .. " / faun w:" .. d .. " / " ..
          "yaktaur captain w:" .. d .. " / satyr w:" .. d .. " / " ..
-         "stone giant w:" .. e .. " / naga sharpshooter w:" .. e .. " / " ..
-         "merfolk javelineer w:" .. e .. " / deep elf master archer w:" .. e
+         "cherub w:" .. d .. " / naga sharpshooter w:" .. e .. " / " ..
+         "merfolk javelineer w:" .. e .. " / stone giant w:" .. e .. " / " ..
+         "deep elf master archer w:" .. e .. " / nekomata w:" .. e
 end), { weight = 2 }))
 
 mset(with_props(spec_fn(function ()
@@ -466,19 +494,32 @@ mset(with_props(spec_fn(function ()
          "draconian annihilator w:" .. e
 end), { weight = 2 }))
 
+mset(with_props(spec_fn(function ()
+  local d = math.max(2, 20 - you.zigs_completed() * 2)
+  local e = 10 + you.zigs_completed() * 3
+  local f = 5 + you.zigs_completed() * 5
+  return "kobold demonologist w:" .. d .. " / ynoxinul w:" .. d .. " / " ..
+         "boggart w:" .. d .. " / worldbinder w:" .. d .. " / " ..
+         "rakshasa / broodmother / shadow demon / deep elf demonologist w:5 / " ..
+         "dread lich w:5 / fravashi w:5 / oblivion hound w:5 / " ..
+         "glowing orange brain w:" .. e .. " / " ..
+         "demonspawn corrupter w:" .. e .. " / " ..
+         "halazid warlock w:" .. f .. " / nekomata w:" .. f
+end), { weight = 2 }))
+
 local pan_lord_fn = zig_monster_fn("pandemonium lord")
 local pan_critter_fn = zig_monster_fn(
          "place:Pan w:" .. math.max(1, 105 - you.zigs_completed() * 12) .. " / " ..
          "greater demon w:" .. math.max(1, 75 - you.zigs_completed() * 7) .. " / " ..
          "brimstone fiend w:5 / ice fiend w:5 / tzitzimitl w:5 / " ..
-         "hell sentinel w:5 / demonspawn black sun / " ..
+         "hell sentinel w:5 / nekomata w:2 / demonspawn soul scholar / " ..
          "demonspawn blood saint / demonspawn corrupter / " ..
          "demonspawn warmonger w:" .. 10 + you.zigs_completed())
 
 local function mons_panlord_gen(x, y, nth)
   if nth == 1 then
     dgn.set_random_mon_list("place:Pan w:100 / greater demon w:90 / " ..
-         "demonspawn black sun / demonspawn blood saint / " ..
+         "demonspawn soul scholar / demonspawn blood saint / " ..
          "demonspawn corrupter / demonspawn warmonger")
     return pan_lord_fn(x, y)
   else
@@ -502,13 +543,13 @@ end), { weight = 5 }))
 mset_if(depth_ge(14), with_props(spec_fn(function ()
   local d = 10 + you.zigs_completed() * 6
   local e = 66 - (you.depth() * 3)
-  local f = math.min(16, you.zigs_completed() * 6 + 5)
-  local g = 0 + you.zigs_completed() * 2
+  local f = math.min(16, you.zigs_completed() * 7 + 5)
+  local g = 0 + you.zigs_completed() * you.zigs_completed()
   return "place:Coc:$ w:" .. d .. " / place:Dis:$ w:" .. d .. " / " ..
          "place:Geh:$ w:" .. d .. " / place:Tar:$ w:" .. d .. " / " ..
          "place:Hell w:100 / sin beast w:" .. e .. " / " ..
          "hellion w:5 / tormentor w:5 / greater demon w:" .. f .. " / " ..
-         "shard shrike w:" .. g .. " / quicksilver elemental w:" .. g .. " / " ..
+         "nargun w:" .. g .. " / quicksilver elemental w:" .. g .. " / " ..
          "searing wretch w:" .. g .. " / silent spectre w:" .. g
 end), { weight = 2 }))
 
@@ -614,14 +655,19 @@ local function ziggurat_create_loot_at(c)
   -- dgn.good_scrolls is a list of items with total weight 1000
   local good_loot = dgn.item_spec("* no_pickup w:7000 /" ..
                                   dgn.good_scrolls)
+
+  -- Potions of experience can still do something in the first Zig, but will do
+  -- very little afterwards. As such, the weight shifts over to more potions of
+  -- mutation when doing multiple zigs.
+  local xpw = math.max(10, 190 - you.zigs_completed() * 30)
+  local mtw = math.min(470, 290 + you.zigs_completed() * 30)
   local super_loot = dgn.item_spec("| no_pickup w:7000 /" ..
-                                   "potion of experience no_pickup w:190 q:1 /" ..
-                                   "potion of mutation no_pickup w:290 /" ..
-                                   "potion of cancellation q:5 no_pickup / " ..
-                                   "potion of heal wounds q:5 no_pickup / " ..
-                                   "potion of magic q:5 no_pickup / " ..
-                                   "potion of haste q:5 no_pickup / " ..
-                                   dgn.good_scrolls)
+                    "potion of experience no_pickup q:1 w:" .. xpw .. " / " ..
+                    "potion of mutation no_pickup w:" .. mtw .. " / " ..
+                    "potion of cancellation q:5 no_pickup / " ..
+                    "potion of heal wounds q:5 no_pickup / " ..
+                    "potion of magic q:5 no_pickup / " ..
+                    "potion of haste q:5 no_pickup / " ..  dgn.good_scrolls)
 
   local loot_spots = find_free_space(nloot * 4)
 

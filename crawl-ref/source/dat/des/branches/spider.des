@@ -9,6 +9,8 @@
 ###############################################################################
 ###############################################################################
 
+: crawl_require('dlua/vault.lua')
+
 # Functions for the spider trap and endvault loot
 {{
 function callback.spider_nest_trap(data, triggerable, triggerer, marker, ev)
@@ -33,7 +35,7 @@ function callback.spider_trap_warn(data, triggerable, triggerer, marker, ev)
 end
 
 function setup_endvault_loot(e)
-  e.item("potion of ambrosia ident:all")
+  e.item("potion of ambrosia pre_id")
   e.item(dgn.loot_potions)
   e.item("hat good_item w:20 / pair of gloves good_item / " ..
          "pair of boots good_item / scarf w:40 / orb w:40")
@@ -113,11 +115,11 @@ xx^^^^^xx
 @@x
 ENDMAP
 
-NAME:   spider_nest_entry_web_field
+NAME:   spider_nest_entry_trap_web_field
 TAGS:   spider_entry patrolling no_monster_gen transparent
 KFEAT:  O = enter_spider_nest
-KFEAT:  ^ = web trap / floor
-KFEAT:  ~ = web trap / w:20 floor
+KFEAT:  ^ = web / floor
+KFEAT:  ~ = web / w:20 floor
 MAP
 ...~~~~~...
 .~~~~~~~~~.
@@ -177,7 +179,7 @@ ENDMAP
 
 NAME:   nicolae_spider_entry_non_spiders
 TAGS:   spider_entry ruin_lair transparent
-MONS:   scorpion w:20 / ribbon worm / giant cockroach
+MONS:   scorpion w:20 / ribbon worm / clockroach
 MONS:   demonic crawler / boulder beetle / torpor snail
 KFEAT:  O = enter_spider_nest
 NSUBST: 1 = 1:21 / *:1
@@ -469,7 +471,7 @@ NAME:    nicolae_spider_stair_cavern
 DEPTH:   Spider:2-
 SHUFFLE: {[(
 SUBST:   D = .x, . = .:100 ^:5
-KFEAT:   ^ = web trap
+KFEAT:   ^ = web
 MAP
   xxxxxxxxxx
  xxDDDDDDDDxxx
@@ -697,48 +699,53 @@ TAGS:   no_item_gen no_monster_gen
 DEPTH:  Spider:3-
 MONS:   patrolling ghost moth
 SUBST:  | = %%d, * = ..%%d
-ITEM:   potion of ambrosia ident:type
+ITEM:   potion of ambrosia pre_id
+FTILE:  .$%d1 = floor_mystic_chasm
 MAP
-     ........
-    ..xxxxxx..
-   ..xx$$$$xx..
-  ..xx......xx..
- ..xx........xx..
- .xx..........xx.
-..x*...........x.
-.xx|1..........=.
-.xx|1..........=.
-..x*...........x.
- .xx..........xx.
- ..xx........xx..
-  ..xx......xx..
-   ..xx$$$$xx..
-    ..xxxxxx..
-     ........
+     ''''''''
+    ''xxxxxx''
+   ''xx$$$$xx''
+  ''xx......xx''
+ ''xx........xx''
+ 'xx..........xx'
+''x*...........x'
+'xx|1..........='
+'xx|1..........='
+''x*...........x'
+ 'xx..........xx'
+ ''xx........xx''
+  ''xx......xx''
+   ''xx$$$$xx''
+    ''xxxxxx''
+     ''''''''
 ENDMAP
 
 NAME:   spiders_nest_ghost_moth_duel
 TAGS:   no_item_gen no_monster_gen
 DEPTH:  Spider:3-
 MONS:   ghost moth, tarantella
-ITEM:   potion of ambrosia ident:type
+ITEM:   potion of ambrosia pre_id q:1 / \
+        potion of ambrosia pre_id q:2 w:5
+KFEAT:  ^ = web
+FTILE:  ` = floor_pebble_magenta
+FTILE:  .12d^ = floor_mystic_chasm
 MAP
-    ........
-   ..xx..xx..
-  ..xx....xx..
- ..xx......xx..
-..xx........xx..
-.xx....WW....xx.
-.x....WxxW....x.
-.x...WxxxxW...x.
-.x.2.WxxxxW.2.x.
-.x.22.WxxW.22.x.
-.xx....WW....xx.
-..xx...1....xx..
- ..xx......xx..
-  ..xxddddxx..
-   ..xxxxxx..
-    ........
+    ''''''''
+   ''xx``xx''
+  ''xx....xx''
+ ''xx......xx''
+''xx........xx''
+'xx....^^....xx'
+'x....^xx^....x'
+'x...^xxxx^...x'
+'x.2.^xxxx^.2.x'
+'x.22.^xx^.22.x'
+'xx....^^....xx'
+''xx...1....xx''
+ ''xx......xx''
+  ''xxddddxx''
+   ''xxxxxx''
+    ''''''''
 ENDMAP
 
 # Spider Web by Mumra
@@ -766,7 +773,7 @@ SUBST:   6 = 6 *:2
 KMONS:   6 = redback / wolf spider w:4 / jumping spider w:1
 SUBST:   7 = 7 .:75
 KMONS:   7 = redback
-KITEM:   t = potion of ambrosia ident:type
+KITEM:   t = potion of ambrosia pre_id
 MAP
      ..........   ......  ........
      .xwxxxxxx3....xxxx....xxxxwx..
@@ -805,12 +812,12 @@ KMONS:  1 = tarantella
 KMONS:  2* = jumping spider / orb spider w:5
 KMONS:  3| = ghost moth / moth of wrath
 KITEM:  | = any good_item
-KFEAT:  ` = zot trap
-KFEAT:  ^ = web trap w:8 / any trap w:1 / . w:7
+KFEAT:  ` = trap_zot
+KFEAT:  ^ = web w:8 / any trap w:1 / . w:7
 :   if you.depth() == dgn.br_depth("Zot") - 1 then
-KFEAT:  ~ = zot trap w:20 / web trap / . w:5
+KFEAT:  ~ = trap_zot w:20 / web / . w:5
 :   else
-KFEAT:  ~ = zot trap w:15 / shaft trap / web trap w:5 / . w:5
+KFEAT:  ~ = trap_zot w:15 / shaft / web w:5 / . w:5
 :   end
 NSUBST: 4 = 1:122 / 1:112
 SUBST:  X = c
@@ -818,9 +825,9 @@ SUBST:  X = c
 KMONS:  2 = tarantella
 KMONS:  3 = orb spider
 KITEM:  | = superb_item / any good_item w:5
-KFEAT:  ` = shaft trap
-KFEAT:  ^ = web w:9 / web trap w:1 / . w:6
-KFEAT:  ~ = shaft trap w:15 / web / . w:5
+KFEAT:  ` = shaft
+KFEAT:  ^ = web w:9 / web w:1 / . w:6
+KFEAT:  ~ = shaft w:15 / web / . w:5
 NSUBST: 4 = 1:2 / *:W
 SUBST:  X = x
 : end
@@ -1377,27 +1384,29 @@ xxxxx^....xxxxxxxxh...^..xx
 xxxxxxxxxxxxxxxxxxxxxxxxxxx
 ENDMAP
 
-NAME: nicolae_spider_hall_of_the_moth_king
-ORIENT: west
-TAGS: transparent
-KMONS: M = moth of wrath / ghost moth / sun moth / butterfly w:1
+NAME:    nicolae_spider_hall_of_the_moth_king
+TAGS:    transparent
+ORIENT:  west
+KMONS:   M = moth of wrath / ghost moth / sun moth / butterfly w:1
 SHUFFLE: AB, CD
-SUBST: B : ....c, D : ....c, AC : ., G : GGGc, G = GGGG., c : ccccx, \
-       & = @...., 0 = 00., 0 = 0009
+SUBST:   B : ....c, D : ....c, AC : ., G : GGGc, G = GGGG., c : ccccx
+SUBST:   & = @'''', 0 = 0009..
+FTILE:   + = floor_pebble_magenta
+FTILE:   .$09MG = floor_mystic_chasm
 MAP
-xxxxxxxxxxxxxxxxxxxxxxxxx.&.xx
+xxxxxxxxxxxxxxxxxxxxxxxxx'&'xx
 xxxxcccccccccccccccccccccc+ccx
-xxxxcG.GccG.GccG.GccG.GccG.Gcx
+xxxxcG$GccG$GccG$GccG$GccG.Gcx
 xcccc.0.cc.0.cc.0.cc.0.cc.0.cx
-xc..9...AA...CC...AA...CC...cx
-xc.G..G....G....G....G....G.cx
-xc.M..0.BB.0.DD.0.BB.0.DD.0.cx
-xc.G..G....G....G....G....G.cx
-xc..9...AA...CC...AA...CC...cx
+xc$.9...AA...CC...AA...CC...cx
+xc$G..G....G....G....G....G.cx
+xc$M..0.BB.0.DD.0.BB.0.DD.0.cx
+xc$G..G....G....G....G....G.cx
+xc$.9...AA...CC...AA...CC...cx
 xcccc.0.cc.0.cc.0.cc.0.cc.0.cx
-xxxxcG.GccG.GccG.GccG.GccG.Gcx
+xxxxcG$GccG$GccG$GccG$GccG.Gcx
 xxxxcccccccccccccccccccccc+ccx
-xxxxxxxxxxxxxxxxxxxxxxxxx.@.xx
+xxxxxxxxxxxxxxxxxxxxxxxxx'@'xx
 ENDMAP
 
 
@@ -1461,7 +1470,7 @@ MONS: redback / tarantella / jumping spider / culicivora
 ITEM: robe good_item / cloak good_item, robe / cloak
 NSUBST: " = 2:1 / 2:2 / 1=2., ' = 1:2 / 1:3 / 6:4 / 4=234.. / 8:^
 NSUBST: - = 2=e% / 4=e%. / 3=%.
-KFEAT: ^ = web trap
+KFEAT: ^ = web
 MAP
     ..........
    ..xxxxxxxx..
@@ -1484,40 +1493,30 @@ MAP
     ...........
 ENDMAP
 
-NAME: cheibrodos_spider_deadly_dance
-TAGS: no_item_gen no_monster_gen
+NAME:   cheibrodos_spider_deadly_dance
+TAGS:   no_item_gen no_monster_gen
 ORIENT: float
-MONS: dancing weapon ; short sword / dancing weapon ; mace \
-      / dancing weapon ; war axe / dancing weapon ; trident \
-      / dancing weapon ; mace
-MONS: tarantella / redback w:3
-KMONS: - = dancing weapon ; short sword / dancing weapon ; mace \
-           / dancing weapon ; war axe / dancing weapon ; trident \
-           / dancing weapon ; mace
-KMONS: " = dancing weapon ; rapier / dancing weapon ; scimitar \
-           / dancing weapon ; broad axe / dancing weapon ; halberd \
-           / dancing weapon ; morningstar
-KITEM: - = plate armour / plate armour good_item w:1 / chain mail \
-           / chain mail good_item w:1 / scale mail / scale mail good_item w:1 \
-           / ring mail / ring mail good_item w:1
-KITEM: " = plate armour / plate armour good_item w:1 / chain mail \
-           / chain mail good_item w:1 / scale mail / scale mail good_item w:1 \
-           / ring mail / ring mail good_item w:1
-KFEAT: ^ = web trap
+KMONS:  01 = dancing weapon ; short sword | mace w:15 | war axe | trident
+KMONS:  2 = tarantella / redback w:3
+KMONS:  3 = dancing weapon ; rapier | scimitar | broad axe | \
+                             partisan | morningstar
+KITEM:  03 = plate armour / plate armour good_item w:1 / chain mail / \
+             chain mail good_item w:1 / scale mail / scale mail good_item w:1
+KFEAT:  ^ = web
 NSUBST: ` = 4:2 / 4=2., ' = 2=*% / 5=%., . = 2:^ / 4=^.
 MAP
     ccccccccccccc
-    cm"mc'''cm"mc
+    cm3mc'''cm3mc
     c2...'''...2c
     c2...'''...2c
 cccccc+cccGccc+cccccc
 cm`.....c2.2c.....`mc
-c-......+.1.+......-c
+c0......+.1.+......0c
 cm`.....c...c.....`mc
 ccccc...cc=cc...ccccc
     c...c...c...c
     c`.`c...c`.`c
-    cm-mc...cm-mc
+    cm0mc...cm0mc
     ccccc.@.ccccc
 ENDMAP
 
@@ -1732,21 +1731,22 @@ ENDMAP
 
 NAME:  nicolae_spider_moth_buddies
 TAGS:  transparent
-SUBST: D = x.
-MONS:  moth of wrath
-MONS:  ghost moth
+MONS:  moth of wrath, ghost moth
 MONS:  wolf spider / redback / tarantella / jumping spider / orb spider
+SUBST: C = c., D = x.
+FTILE: ' = floor_pebble_magenta
+FTILE: .%123 = floor_mystic_chasm
 MAP
-  xxxxx...xxxxx
- xx3.xx...xx.3xx
-xxD..D.....D..Dxx
+  xxxxx'''xxxxx
+ xx3%xx...xx.3xx
+xxD..C.....D..Dxx
 xD....3...3....Dx
-xD.1...DDD.....Dx
-xD.....DDD...2.Dx
+xD.1...CCC.....Dx
+xD.....CCC...2.Dx
 xD....3...3....Dx
-xxD..D.....D..Dxx
- xx3.xx...xx.3xx
-  xxxxx...xxxxx
+xxD..D.....C..Dxx
+ xx3.xx...xx%3xx
+  xxxxx'''xxxxx
 ENDMAP
 
 NAME:    nicolae_spider_not_touching_you
@@ -1776,16 +1776,16 @@ ENDMAP
 
 NAME:  nicolae_spider_orb_run
 TAGS:  no_pool_fixup transparent
-KMASK: '1 = opaque
-KMASK: '1 = no_monster_gen
-KMASK: '1 = no_item_gen
-KMASK: '1 = no_trap_gen
-KPROP: '1 = no_tele_into
-MONS:  orb spider
+KMONS: 1 = orb spider
 SUBST: D = x., 0 = 000.
+KMASK: '1> = opaque
+KMASK: '1> = no_monster_gen
+KMASK: '1> = no_item_gen
+KMASK: '1> = no_trap_gen
+KPROP: '1> = no_tele_into
 MAP
      xxxxxxxxxxx
-  xxxx'1'''''1'xxxx
+  xxxx'1''>''1'xxxx
  xxxxxwwwxxxwwwxxxxx
 ....xx....0....xx....
 xD.DxxD0DxxxD0DxxD.Dx
@@ -1797,7 +1797,7 @@ xxD.xD.D.DxD.D.Dx.Dxx
 xD.DxxD0DxxxD0DxxD.Dx
 xxD0.....xxx.....0Dxx
  xxxxxwwwxxxwwwxxxxx
-  xxxx'1'''''1'xxxx
+  xxxx'1''>''1'xxxx
      xxxxxxxxxxx
 ENDMAP
 
@@ -1948,7 +1948,7 @@ DEPTH:  Spider, !Spider:$
 WEIGHT: 5
 TAGS:   no_trap_gen no_item_gen no_monster_gen
 MONS:   boulder beetle, jumping spider
-KFEAT:  ^ = shaft trap
+KFEAT:  ^ = shaft
 MAP
     xxxxx
     x1.2x
@@ -2235,7 +2235,7 @@ MONS:   redback
 MONS:   orb spider
 MONS:   moth of wrath / ghost moth / sun moth
 KITEM:  R = milky-white gem
-KITEM:  O = potion of ambrosia ident:type, gossamer rune of Zot
+KITEM:  O = potion of ambrosia pre_id, gossamer rune of Zot
 NSUBST: 1 = 2:1 / 1:41 / *:4
 SUBST:  4 = 444.., 5 = 55..., 6 = 6.
 NSUBST: ' = 3:3 / 4:2 / 4=32'' / 2:d / 4 = dee / 4 = ff' / *:'
@@ -2297,7 +2297,7 @@ NSUBST: d = 1:R / 3:d / 3:e / *:f
 SUBST:  5 = 5., 6 = 66...
 SUBST:  W = W..
 SUBST:  - = ....WWW^
-KFEAT:  ^ = web trap
+KFEAT:  ^ = web
 : setup_endvault_loot(_G)
 MAP
     4 xxx        xx       x
@@ -2309,7 +2309,7 @@ wW.xcccW666....W5.W....WWWWW..cccxx
  4Wxcc66..wwwwcccccccc..444....cccxx
 @WxxcW-..wwcccc--575dccccc..-.-.cccxx
   xxcW-4.wccdd575dwww4d--ccc.-..cccxx
-  WxcW-..5cd4wwwww3Oww474-3c..W5cccxxx
+   xcW-..5cd4wwwww3Oww474-3c..W5cccxxx
   xxccW.4.c-74.wwwwwww4ddccc6-.Wcccxx
    xxccW4Wcccc..74.dd4---6-6-6ccccxx
     xxcW45..-cccc-3cc-66-6-ccccxxxx
@@ -2332,7 +2332,7 @@ MONS:    redback
 MONS:    orb spider
 KMONS:   * = emperor scorpion
 KMONS:   O = ghost moth
-KITEM:   * = potion of ambrosia ident:type
+KITEM:   * = potion of ambrosia pre_id
 KITEM:   P = milky-white gem
 KITEM:   O = gossamer rune of Zot
 KFEAT:   C = c
@@ -2340,8 +2340,8 @@ SHUFFLE: OP / 1p / 2Q / *q
 NSUBST:  8 = 2:c / *:7, " = 1:. / 1:c. / *:c
 NSUBST:  d = 1:e / * = def
 SUBST:   3 = 3., 4 = 4., 5 = 55., 6 = 66..., 7 = 777.
-SUBST:   - = .....WWW^, pQq = .
-KFEAT:   ^ = web trap
+SUBST:   - = .....WW^^, pQq = .
+KFEAT:   ^ = web
 TILE:    C = wall_brick_gray
 : setup_endvault_loot(_G)
 MAP
@@ -2387,7 +2387,7 @@ NSUBST: 1 = 2:1 / 1:1.. / *:4
 NSUBST: O = 1:O / *:d, d = 3:d / 3:e / *:f
 SUBST:  2 = 12, 4 = 44..., 5 = 55. " = ^^...6, - = .....w^^
 SUBST:  6 = 6.
-KFEAT:  ^ = web trap
+KFEAT:  ^ = web
 SUBST:  C : cx
 KMASK:  w = no_monster_gen
 : setup_endvault_loot(_G)
@@ -2428,7 +2428,6 @@ NAME:    grunt_spider_rune_island
 TAGS:    no_monster_gen
 PLACE:   Spider:$
 ORIENT:  west
-NSUBST:  d = 1:O / 3:d / 3:e / *:f
 MONS:    ghost moth, moth of wrath, sun moth
 MONS:    emperor scorpion / w:5 spark wasp / w:5 jorogumo
 MONS:    orb spider
@@ -2436,18 +2435,18 @@ MONS:    wolf spider / redback / tarantella / culicivora / jumping spider
 MONS:    demonic crawler / steelbarb worm / torpor snail / meliai
 KITEM:   R = milky-white gem
 KITEM:   O = gossamer rune of Zot
+KFEAT:   ^ = web
+KFEAT:   _ = .
+NSUBST:  d = 1:O / 3:d / 3:e / *:f
 NSUBST:  h = 2:9 / 2 = 4. / *= 6667....
-NSUBST:  9 = 3:13 / 1:2 / * = 6..
+NSUBST:  9 = 3:13 / 1:2 / * = 6.., ? = 1:_ / *:"
 SUBST:   5 = 5.., g = 6667....
 SUBST:   0 = 667...
 SUBST:   + = ^^^+
 SUBST:   " = ...xxW^
 SUBST:   - = ...cWW^^^
 SUBST:   . = .:20 x:2 ^:1
-KFEAT:   ^ = web trap
-KFEAT:   _ = .
-SUBST:   c : cx
-SUBST:   C : c
+SUBST:   c : cx, C : c
 : setup_endvault_loot(_G)
 MAP
   xxxxc--"""""@"""x""@5""""""--ccc
@@ -2462,9 +2461,9 @@ xcc....h..WWwwwCCCCCCwwwwwW...g-"-
 xcch.5...hWwwwCC----CCCwwwW...g-"-
 xc-......_WwwCC--0R---CwwwW....-"-
 xc-..h.._-WwwC--409__-CCwwW..0.-"-
-xc-.h.h_-"-"wC-0ddd0_--CwwW.5..-"-
+xc-.h.h_-"-?wC-0ddd0_--CwwW.5..-"-
 xc-..._-"---_+49dddd9-CCwwW...g-"-
-xc-.h.h_-"-"wC-0ddd0--CwwwW...g-"-
+xc-.h.h_-"-?wC-0ddd0--CwwwW...g-"-
 xc-..h.._"WwwC--409--CCwwwW..g.-"@
 xcc..5..._WwwCC--0_-CCwwwWW....-"-
 xcc.......WwwwCC----CwwwwW....5-"-
@@ -2587,7 +2586,7 @@ MONS:   emperor scorpion / jorogumo w:5, ghost moth, moth of wrath
 : setup_endvault_loot(_G)
 ITEM:   gold good_item
 KITEM:  R = milky-white gem
-KITEM:  O = potion of ambrosia ident:type, gossamer rune of Zot
+KITEM:  O = potion of ambrosia pre_id, gossamer rune of Zot
 KFEAT:  M = stone_wall
 KFEAT:  P = granite_statue
 NSUBST: S = 4:1 / 6 = 1. / *:., H = 4:5 / 1:6 / 1:7 / *:K
@@ -2596,12 +2595,13 @@ SUBST:  Q = W .:15
 NSUBST: d = 2:d / 2:e / 3:f / *=gggge
 NSUBST: N = 4:W / c
 COLOUR: M = yellow
-TILE:   G = dngn_statue_snail w:15 / dngn_statue_tentacles / \
-            dngn_statue_sigmund / dngn_statue_wraith w:15
-TILE:   P = dngn_sarcophagus_pedestal_left
+# Bring this back when we can split descriptions across features in the same vault.
+# TILE:   G = dngn_statue_snail w:15 / dngn_statue_tentacles / \
+#             dngn_statue_sigmund / dngn_statue_wraith w:15
+TILE:   GP = dngn_sarcophagus_pedestal_left
 TILE:   M = wall_tomb
 FTILE:  23+$OEGHNPRS. = floor_sandstone:20 / none
-: set_feature_name("granite_statue", "sarcophagus")
+: vault_granite_statue_setup(_G, "GP", "sarcophagus")
 MAP
   .....xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
   .G.G.cccccccccccccccccccccccccccccccx
@@ -2649,7 +2649,7 @@ MONS:   emperor scorpion w:30 / ghost moth w:20 / moth of wrath / sun moth
 MONS:   jorogumo w:15 / radroach / spark wasp w:5
 MONS:   broodmother
 KITEM:  P = milky-white gem
-KITEM:  O = potion of ambrosia ident:type, gossamer rune of Zot
+KITEM:  O = potion of ambrosia pre_id, gossamer rune of Zot
 KFEAT:  ^ = web
 NSUBST: . = 80 = 1... / *:., 2 = 2:2 / *=2...
 NSUBST: 6 = 4:6 / 4 = 456. / *= 4..
@@ -2715,7 +2715,7 @@ MONS:   ghost moth w:15 / sun moth / moth of wrath w:5
 MONS:   emperor scorpion
 MONS:   radroach / spark wasp
 KITEM:  R = milky-white gem
-KITEM:  O = potion of ambrosia ident:type, gossamer rune of Zot
+KITEM:  O = potion of ambrosia pre_id, gossamer rune of Zot
 NSUBST: 7 = 4:7 / 1:. / * = 7..
 # bias the big monsters, randomly
 : if crawl.one_chance_in(3) then

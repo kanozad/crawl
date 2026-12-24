@@ -20,12 +20,17 @@
 #include "coordit.h"
 #include "directn.h"
 #include "env.h"
+#include "god-conduct.h"
 #include "god-passive.h"
 #include "god-abil.h"
 #include "item-prop.h"
 #include "level-state-type.h"
 #include "libutil.h"
+#include "macro.h"
 #include "message.h"
+#include "mon-cast.h"
+#include "mon-place.h"
+#include "mutation.h"
 #include "notes.h"
 #include "options.h"
 #include "orb.h"
@@ -36,6 +41,7 @@
 #include "spl-book.h"
 #include "spl-clouds.h"
 #include "spl-damage.h"
+#include "spl-monench.h"
 #include "spl-other.h"
 #include "spl-summoning.h"
 #include "spl-transloc.h"
@@ -57,9 +63,7 @@ struct spell_desc
     spell_flags flags;       // bitfield
     unsigned int level;
 
-    // Usually in the range 0..200 (0 means uncapped).
-    // Note that some spells are also capped through zap_type.
-    // See spell_power_cap below.
+    // Spellpower cap for players. Usually in the range 0..200 (0 means uncapped).
     int power_cap;
 
     // At power 0, you get min_range. At power power_cap, you get max_range.
@@ -169,6 +173,12 @@ bool spell_data_initialized()
     return _get_spell_name_cache().size() > 0;
 }
 
+bool spell_is_monster_only(spell_type s)
+{
+    return testbits(get_spell_flags(s), spflag::monster);
+}
+
+
 spell_type spell_by_name(string name, bool partial_match)
 {
     if (name.empty())
@@ -179,8 +189,24 @@ spell_type spell_by_name(string name, bool partial_match)
     if (!partial_match)
         return lookup(_get_spell_name_cache(), name, SPELL_NO_SPELL);
 
-    const spell_type sp = find_earliest_match(name, SPELL_NO_SPELL, NUM_SPELLS,
-                                              is_valid_spell, spell_title);
+    // First try castable spells.
+    spell_type sp = find_earliest_match(
+        name, SPELL_NO_SPELL, NUM_SPELLS,
+        [](spell_type s)
+        {
+            return is_valid_spell(s)
+                   && !spell_removed(s)
+                   && !spell_is_monster_only(s);
+        },
+        spell_title);
+
+    if (sp == NUM_SPELLS)
+    {
+        // Fall back to include remove spells.
+        sp = find_earliest_match(name, SPELL_NO_SPELL, NUM_SPELLS,
+                                 is_valid_spell, spell_title);
+    }
+
     return sp == NUM_SPELLS ? SPELL_NO_SPELL : sp;
 }
 
@@ -347,6 +373,26 @@ bool add_spell_to_memory(spell_type spell)
     if (you.num_turns)
         mprf("Spell assigned to '%c'.", index_to_letter(letter_j));
 
+    // A hint, for those who may not be aware.
+    if (spell == SPELL_SPELLSPARK_SERVITOR)
+    {
+        mprf(MSGCH_TUTORIAL,
+             "(You may use Imbue Servitor from the <w>%s</w>bility menu to change "
+             "which spell your servitor casts.)",
+                command_to_string(CMD_USE_ABILITY).c_str());
+    }
+    else if (spell == SPELL_PLATINUM_PARAGON)
+    {
+        mprf(MSGCH_TUTORIAL,
+             "(You may use Imprint Weapon from the <w>%s</w>bility menu to change "
+             "which weapon your Paragon wields.)",
+                command_to_string(CMD_USE_ABILITY).c_str());
+    }
+    // Give a free charge upon learning this spell for the first time, so the
+    // player can actually use it immediately.
+    else if (spell == SPELL_GRAVE_CLAW)
+        gain_grave_claw_soul(true);
+
     // Swapping with an existing spell.
     if (you.spell_letter_table[letter_j] != -1)
     {
@@ -365,8 +411,6 @@ bool add_spell_to_memory(spell_type spell)
 
     take_note(Note(NOTE_LEARN_SPELL, spell));
 
-    spell_skills(spell, you.skills_to_show);
-
 #ifdef USE_TILE_LOCAL
     tiles.layout_statcol();
     redraw_screen();
@@ -382,8 +426,6 @@ bool del_spell_from_memory_by_slot(int slot)
 
     if (you.last_cast_spell == you.spells[slot])
         you.last_cast_spell = SPELL_NO_SPELL;
-
-    spell_skills(you.spells[slot], you.skills_to_hide);
 
     mprf("Your memory of %s unravels.", spell_title(you.spells[slot]));
 
@@ -426,26 +468,13 @@ bool spell_harms_target(spell_type spell)
 {
     const spell_flags flags = _seekspell(spell)->flags;
 
-    if (flags & (spflag::helpful | spflag::neutral))
+    if (flags & (spflag::helpful | spflag::aim_at_space))
         return false;
 
     if (flags & spflag::targeting_mask)
         return true;
 
     // n.b. this excludes various untargeted attack spells like hailstorm, MCC
-
-    return false;
-}
-
-bool spell_harms_area(spell_type spell)
-{
-    const spell_flags flags = _seekspell(spell)->flags;
-
-    if (flags & (spflag::helpful | spflag::neutral))
-        return false;
-
-    if (flags & spflag::area)
-        return true;
 
     return false;
 }
@@ -516,10 +545,26 @@ bool spell_is_direct_attack(spell_type spell)
 int spell_mana(spell_type which_spell, bool real_spell)
 {
     const int level = _seekspell(which_spell)->level;
-    if (real_spell && (you.duration[DUR_BRILLIANCE]
-                       || player_equip_unrand(UNRAND_FOLLY)))
+
+    if (real_spell)
     {
-        return level/2 + level%2; // round up
+        if (you.duration[DUR_ENKINDLED] && spell_can_be_enkindled(which_spell)
+            && !you.divine_exegesis)
+        {
+            return 0;
+        }
+
+        int cost = level;
+        if (you.wearing_ego(OBJ_GIZMOS, SPGIZMO_SPELLMOTOR))
+            cost = max(1, cost - you.rev_tier());
+
+        if (you.has_mutation(MUT_EFFICIENT_MAGIC))
+            cost = max(1, cost - you.get_mutation_level(MUT_EFFICIENT_MAGIC));
+
+        if (you.duration[DUR_BRILLIANCE] || you.unrand_equipped(UNRAND_FOLLY))
+            cost = cost/2 + cost%2; // round up
+
+        return cost;
     }
     return level;
 }
@@ -854,6 +899,8 @@ const char* spelltype_short_name(spschool which_spelltype)
         return "Necr";
     case spschool::summoning:
         return "Summ";
+    case spschool::forgecraft:
+        return "Frge";
     case spschool::translocation:
         return "Tloc";
     case spschool::alchemy:
@@ -885,6 +932,8 @@ const char* spelltype_long_name(spschool which_spelltype)
         return "Necromancy";
     case spschool::summoning:
         return "Summoning";
+    case spschool::forgecraft:
+        return "Forgecraft";
     case spschool::translocation:
         return "Translocation";
     case spschool::alchemy:
@@ -909,6 +958,7 @@ skill_type spell_type2skill(spschool spelltype)
     case spschool::fire:           return SK_FIRE_MAGIC;
     case spschool::ice:            return SK_ICE_MAGIC;
     case spschool::necromancy:     return SK_NECROMANCY;
+    case spschool::forgecraft:     return SK_FORGECRAFT;
     case spschool::summoning:      return SK_SUMMONINGS;
     case spschool::translocation:  return SK_TRANSLOCATIONS;
     case spschool::alchemy:        return SK_ALCHEMY;
@@ -933,6 +983,7 @@ spschool skill2spell_type(skill_type spell_skill)
     case SK_ICE_MAGIC:       return spschool::ice;
     case SK_NECROMANCY:      return spschool::necromancy;
     case SK_SUMMONINGS:      return spschool::summoning;
+    case SK_FORGECRAFT:      return spschool::forgecraft;
     case SK_TRANSLOCATIONS:  return spschool::translocation;
     case SK_ALCHEMY:         return spschool::alchemy;
     case SK_EARTH_MAGIC:     return spschool::earth;
@@ -967,42 +1018,58 @@ bool is_valid_spell(spell_type spell)
            && _get_spell_list()[spell] != -1;
 }
 
-static bool _spell_range_varies(spell_type spell)
-{
-    int minrange = _seekspell(spell)->min_range;
-    int maxrange = _seekspell(spell)->max_range;
-
-    return minrange < maxrange;
-}
-
 int spell_power_cap(spell_type spell)
 {
-    const int scap = _seekspell(spell)->power_cap;
-    const int zcap = spell_zap_power_cap(spell);
-
-    if (scap == 0)
-        return zcap;
-    else if (zcap == 0)
-        return scap;
-    else
-    {
-        // Two separate power caps; pre-zapping spell power
-        // goes into range.
-        if (scap <= zcap || _spell_range_varies(spell))
-            return scap;
-        else
-            return zcap;
-    }
+    return _seekspell(spell)->power_cap;
 }
 
-int spell_range(spell_type spell, int pow,
-                bool allow_bonus, bool ignore_shadows)
+/**
+ * Return the range of a given spell, possibly as cast by a specific actor at a
+ * specific power.
+ *
+ * @param spell     The spell being queried.
+ * @param caster    The caster of the spell (is nullptr by default, which will
+ *                  ignore any potential Vehumet range bonuses)
+ * @param pow       The power the spell is being cast at. (is -1 by default,
+ *                  which will use the default spellpower of the caster, if one
+ *                  has been specified, and 0 otherwise.)
+ * @param ignore_los_reductions     Whether to calculate range as if the player had no
+ *                                  active temporary reductions to their LoS (ie: from
+ *                                  scarf of shadows or Primordial Nightfall).
+ */
+int spell_range(spell_type spell, const actor* caster, int pow,
+                bool ignore_los_reductions)
+{
+    // Only bother to calculate unspecified power if the spell has variable
+    // range. (Since almost no spells do, this will usually be irrelevant.)
+    if (spell_has_variable_range(spell) && pow == -1)
+    {
+        if (!caster)
+            pow = 0;
+        else if (caster->is_monster())
+            pow = mons_spellpower(*caster->as_monster(), spell);
+        else
+            pow = calc_spell_power(spell);
+    }
+
+    const bool check_veh_bonus = caster && (caster->is_player()
+                                            || (caster->type == MONS_SPELLSPARK_SERVITOR
+                                                && caster->as_monster()->summoner == MID_PLAYER));
+
+    return calc_spell_range(spell, pow, check_veh_bonus, ignore_los_reductions);
+}
+
+// 'Raw' internal spellpower calculation. In most cases, it should be more
+// convenient to use spell_range() so that the caller doesn't need to determine
+// Vehumet range bonus applicability themselves.
+int calc_spell_range(spell_type spell, int pow,
+                     bool allow_veh_bonus, bool ignore_los_reductions)
 {
     int minrange = _seekspell(spell)->min_range;
     int maxrange = _seekspell(spell)->max_range;
 
-    const int range_cap = ignore_shadows ? you.normal_vision
-                                         : you.current_vision;
+    const int range_cap = ignore_los_reductions ? you.normal_vision
+                                                : you.current_vision;
 
     ASSERT(maxrange >= minrange);
 
@@ -1010,11 +1077,10 @@ int spell_range(spell_type spell, int pow,
     if (maxrange < 0)
         return maxrange;
 
-    if (allow_bonus
+    if (allow_veh_bonus
         && vehumet_supports_spell(spell)
         && have_passive(passive_t::spells_range)
         && maxrange > 1
-        && spell != SPELL_HAILSTORM // uses a special system
         && spell != SPELL_THUNDERBOLT) // lightning rod only
     {
         maxrange++;
@@ -1115,13 +1181,17 @@ bool casting_is_useless(spell_type spell, bool temp)
  * groups of spells (e.g. entire schools). Includes MP (which does use the
  * spell level if provided), confusion state, banned schools.
  *
- * @param spell      The spell in question.
- * @param temp       Include checks for volatile or temporary states
- *                   (status effects, mana)
- # @return           A reason why casting is useless, or "" if it isn't.
+ * @param spell             The spell in question.
+ * @param temp              Include checks for volatile or temporary states
+ *                          (status effects, mana)
+ * @param god_forbids[out]  If the player cannot use this item, set to whether
+ *                          the reason is god-based.
+ # @return                  A reason why casting is useless, or "" if it isn't.
  */
-string casting_uselessness_reason(spell_type spell, bool temp)
+string casting_uselessness_reason(spell_type spell, bool temp, bool *god_forbids)
 {
+    if (god_forbids)
+        *god_forbids = false;
     if (temp)
     {
         if (you.duration[DUR_CONF] > 0)
@@ -1148,6 +1218,19 @@ string casting_uselessness_reason(spell_type spell, bool temp)
                 return "your magic and health are inextricable.";
             return "your reserves of magic are already full.";
         }
+
+        if (you.form == transformation::walking_scroll && spell_difficulty(spell) > 4)
+            return "you cannot cast such powerful magic in your current form.";
+    }
+
+    // Your god won't let you cast spells they hate (evil/unclean/chaotic/hasty).
+    // Trog's blanket dislike of spellcasting is handled separately.
+    if (god_forbids_spell(spell, you.religion))
+    {
+        if (god_forbids)
+            *god_forbids = true;
+        return make_stringf("%s won't allow you to cast this spell.",
+                            uppercase_first(god_name(you.religion)).c_str());
     }
 
     // Check for banned schools (Currently just Ru sacrifices)
@@ -1171,6 +1254,16 @@ string casting_uselessness_reason(spell_type spell, bool temp)
     case SPELL_INFESTATION:
     case SPELL_TUKIMAS_DANCE:
     case SPELL_HOARFROST_CANNONADE:
+    case SPELL_SOUL_SPLINTER:
+    case SPELL_CLOCKWORK_BEE:
+    case SPELL_PLATINUM_PARAGON:
+    case SPELL_WALKING_ALEMBIC:
+    case SPELL_MONARCH_BOMB:
+    case SPELL_PHALANX_BEETLE:
+    case SPELL_SPELLSPARK_SERVITOR:
+    case SPELL_FORGE_BLAZEHEART_GOLEM:
+    case SPELL_FORGE_LIGHTNING_SPIRE:
+    case SPELL_AWAKEN_ARMOUR:
         if (you.allies_forbidden())
             return "you cannot coerce anything to obey you.";
         break;
@@ -1235,8 +1328,13 @@ string spell_uselessness_reason(spell_type spell, bool temp, bool prevent,
             return c_check;
     }
 
-    if (!prevent && temp && spell_no_hostile_in_range(spell))
+    if (temp
+        && (!prevent
+            || testbits(get_spell_flags(spell), spflag::needs_target))
+        && spell_no_hostile_in_range(spell))
+    {
         return "you can't see any hostile targets that would be affected.";
+    }
 
     switch (spell)
     {
@@ -1260,11 +1358,11 @@ string spell_uselessness_reason(spell_type spell, bool temp, bool prevent,
 
         if (temp)
         {
-            if (you.duration[DUR_SWIFTNESS])
+            if (you.duration[DUR_SWIFTNESS] || you.duration[DUR_ANTISWIFT])
                 return "this spell is already in effect.";
             if (player_movement_speed(false) <= FASTEST_PLAYER_MOVE_SPEED)
                 return "you're already travelling as fast as you can.";
-            if (!you.is_motile())
+            if (you.cannot_move())
                 return "you can't move.";
         }
         break;
@@ -1298,12 +1396,12 @@ string spell_uselessness_reason(spell_type spell, bool temp, bool prevent,
         break;
 
     case SPELL_OZOCUBUS_ARMOUR:
-        if (temp && player_equip_unrand(UNRAND_SALAMANDER))
+        if (temp && you.unrand_equipped(UNRAND_SALAMANDER))
             return "your ring of flames would instantly melt the ice.";
         break;
 
     case SPELL_SUBLIMATION_OF_BLOOD:
-        if (!you.can_bleed(temp))
+        if (!you.has_blood(temp))
             return "you have no blood to sublime.";
         break;
 
@@ -1316,12 +1414,12 @@ string spell_uselessness_reason(spell_type spell, bool temp, bool prevent,
         break;
 
     case SPELL_MALIGN_GATEWAY:
-        if (temp && !can_cast_malign_gateway())
+        if (temp && !can_cast_malign_gateway(you))
         {
             return "the dungeon can only cope with one malign gateway"
                     " at a time.";
         }
-        if (temp && cast_malign_gateway(&you, 0, GOD_NO_GOD, false, true)
+        if (temp && cast_malign_gateway(&you, 0, false, true)
                     == spret::abort)
         {
             return "you need more open space to create a gateway.";
@@ -1331,7 +1429,7 @@ string spell_uselessness_reason(spell_type spell, bool temp, bool prevent,
     case SPELL_SUMMON_FOREST:
         if (temp && you.duration[DUR_FORESTED])
             return "you can only summon one forest at a time.";
-        if (temp && cast_summon_forest(&you, 0, GOD_NO_GOD, false, true) == spret::abort)
+        if (temp && cast_summon_forest(&you, 0, false, true) == spret::abort)
             return "you need more open space to fit a forest.";
         break;
 
@@ -1340,7 +1438,7 @@ string spell_uselessness_reason(spell_type spell, bool temp, bool prevent,
         // a drastically simplified version of it
         if (!temp)
             break;
-        if (!you.is_motile())
+        if (you.cannot_move())
             return "you can't move.";
         if (!passwall_simplified_check(you))
             return "you aren't next to any passable walls.";
@@ -1362,13 +1460,7 @@ string spell_uselessness_reason(spell_type spell, bool temp, bool prevent,
             return "you are already reaping souls!";
         break;
 
-    case SPELL_ROT:
-        {
-            const mon_holy_type holiness = you.holiness(temp, false);
-            if (holiness != MH_NATURAL && holiness != MH_UNDEAD)
-                return "you have no flesh to rot.";
-        }
-        // fallthrough to cloud spells
+    case SPELL_PUTREFACTION:
     case SPELL_BLASTMOTE:
     case SPELL_POISONOUS_CLOUD:
     case SPELL_FREEZING_CLOUD:
@@ -1403,38 +1495,29 @@ string spell_uselessness_reason(spell_type spell, bool temp, bool prevent,
             return "you cannot sustain more bogs right now.";
         break;
 
-    case SPELL_ANIMATE_ARMOUR:
-        if (!you_can_wear(EQ_BODY_ARMOUR, temp))
+    case SPELL_AWAKEN_ARMOUR:
+        if (!you_can_wear(SLOT_BODY_ARMOUR, temp))
             return "you cannot wear body armour.";
-        if (temp && !you.slot_item(EQ_BODY_ARMOUR))
+        if (temp && !you.body_armour())
             return "you have no body armour to summon the spirit of.";
         break;
 
-    case SPELL_MANIFOLD_ASSAULT:
-        if (temp)
-        {
-            const string unproj_reason = weapon_unprojectability_reason(you.weapon());
-            if (unproj_reason != "")
-                return unproj_reason;
-        }
-        break;
-
     case SPELL_MOMENTUM_STRIKE:
-        if (temp && !you.is_motile())
+        if (temp && you.cannot_move())
             return "you cannot redirect your momentum while unable to move.";
         break;
 
     case SPELL_PILEDRIVER:
         if (you.stasis())
-            return "your stasis prevents you from slingshotting yourself.";
+            return "your stasis prevents you from launching yourself.";
         if (temp)
         {
-            if (!you.is_motile())
-                return "you cannot slingshot yourself while unable to move.";
+            if (you.cannot_move())
+                return "you cannot launch yourself while unable to move.";
             if (you.no_tele(true))
                 return lowercase_first(you.no_tele_reason(true));
-            if (possible_piledriver_targets().empty())
-                return "there is nothing nearby that you can slingshot.";
+            if (!piledriver_target_exists())
+                return "you cannot see anything nearby that you can launch.";
         }
         break;
 
@@ -1461,18 +1544,86 @@ string spell_uselessness_reason(spell_type spell, bool temp, bool prevent,
     case SPELL_CALL_CANINE_FAMILIAR:
         if (temp && you.duration[DUR_CANINE_FAMILIAR_DEAD])
             return "your canine familiar is too injured to answer your call.";
+        break;
 
     case SPELL_GELLS_GAVOTTE:
         if (temp && you.duration[DUR_GAVOTTE_COOLDOWN])
             return "local gravity is still too unstable to reorient.";
+        break;
 
     case SPELL_FULSOME_FUSILLADE:
         if (temp && you.duration[DUR_FUSILLADE])
             return "you are already unleashing a barrage of alchemical concoctions!";
+        break;
 
     case SPELL_HELLFIRE_MORTAR:
-        if (temp && hellfire_mortar_active(you))
-            return "you already have an active mortar!";
+        if (temp && you.duration[DUR_HELLFIRE_MORTAR_COOLDOWN])
+            return "you must wait for your last cast of this to end!";
+        break;
+
+    case SPELL_STARBURST:
+        if (temp && you.current_vision == 0)
+            return "you cannot see far enough to hit anything with this spell.";
+        break;
+
+    case SPELL_GRAVE_CLAW:
+        if (temp && you.props[GRAVE_CLAW_CHARGES_KEY].get_int() == 0)
+            return "you must harvest more living souls to recharge this spell.";
+        break;
+
+    case SPELL_SPIKE_LAUNCHER:
+    {
+        if (!temp)
+            break;
+
+        for (adjacent_iterator ai(you.pos()); ai; ++ai)
+            if (feat_is_wall(env.grid(*ai)))
+                return "";
+
+        return "there are no nearby walls to construct a spike launcher in.";
+    }
+
+    case SPELL_DIAMOND_SAWBLADES:
+        if (temp && diamond_sawblade_spots(false).empty())
+            return "there is no room to construct a sawblade.";
+        break;
+
+    case SPELL_SURPRISING_CROCODILE:
+        if (temp)
+        {
+            if (you.is_stationary())
+                return "you cannot be moved right now.";
+            else if (!monster_habitable_grid(MONS_CROCODILE, you.pos()))
+                return "a crocodile could not survive beneath you.";
+            else if (count_summons(&you, SPELL_SURPRISING_CROCODILE))
+                return "your pet crocodile is still here.";
+        }
+        break;
+
+    case SPELL_PLATINUM_PARAGON:
+        if (temp)
+        {
+            if (!you.props.exists(PARAGON_WEAPON_KEY))
+            {
+                return "you must imprint a weapon on your paragon first! "
+                       "(Use the Imprint Weapon ability)";
+            }
+
+            monster* paragon = find_player_paragon();
+            if (paragon && paragon_charge_level(*paragon) == 0)
+                return "your paragon is already deployed, but not yet charged.";
+        }
+        break;
+
+    case SPELL_FORTRESS_BLAST:
+        if (temp && you.duration[DUR_FORTRESS_BLAST_TIMER])
+            return "you are already charging a Fortress Blast.";
+        break;
+
+    case SPELL_SIROCCO:
+        if (temp && you.duration[DUR_SIROCCO_COOLDOWN])
+            return "you need to wait for the hot winds to gather around you again.";
+        break;
 
     default:
         break;
@@ -1494,7 +1645,7 @@ int spell_highlight_by_utility(spell_type spell, int default_colour,
                                bool transient, bool memcheck)
 {
     // If your god hates the spell, that overrides all other concerns.
-    if (god_hates_spell(spell, you.religion)
+    if (god_forbids_spell(spell, you.religion)
         || is_good_god(you.religion) && you.spellcasting_unholy())
     {
         return COL_FORBIDDEN;
@@ -1512,15 +1663,101 @@ int spell_highlight_by_utility(spell_type spell, int default_colour,
     return default_colour;
 }
 
+static bool _any_valid_targets(const unique_ptr<targeter>& tgt, int range,
+                               bool also_check_monster = false)
+{
+    for (radius_iterator ri(you.pos(), range, C_SQUARE, LOS_NO_TRANS);
+            ri; ++ri)
+    {
+        if (tgt->valid_aim(*ri))
+        {
+            if (also_check_monster)
+            {
+                monster_info* mon = env.map_knowledge(*ri).monsterinfo();
+                if (!mon || !tgt->affects_monster(*mon))
+                    continue;
+                if (mons_att_wont_attack(mon->attitude)
+                    || !mons_class_is_threatening(mon->type))
+                {
+                    continue;
+                }
+            }
+
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool protected_from_spell(spell_type spell, const monster &mon,
+                          const actor *agent)
+{
+    return testbits(get_spell_flags(spell), spflag::direct_damage_only)
+           && mon.damage_immune(agent);
+}
+
+// Mirror targetting logic to check whether LRD can find a target.
+static bool _lrd_no_hostile_in_range(int pow, int range)
+{
+    unique_ptr<targeter> hitfunc = find_spell_targeter(SPELL_LRD, pow, range);
+
+    for (monster_near_iterator mi(you.pos(), LOS_DEFAULT); mi; ++mi)
+    {
+        const monster& mon = **mi;
+        if (!you.aware_of(mon) || !mons_is_threatening(mon))
+            continue;
+        if (mon.attitude() != ATT_HOSTILE && !mon.has_ench(ENCH_FRENZIED))
+            continue;
+        if (protected_from_spell(SPELL_LRD, mon, &you))
+            continue;
+
+        for (radius_iterator ri(mon.pos(), 2, C_SQUARE, LOS_DEFAULT); ri; ++ri)
+        {
+            if (!hitfunc->valid_aim(*ri))
+                continue;
+            hitfunc->set_aim(*ri);
+            if (hitfunc->is_affected(mon.pos()) >= AFF_MAYBE)
+                return false;
+        }
+    }
+
+    return true;
+}
+
+static bool _multibeam_target_in_range(spell_type spell)
+{
+    bolt beam(you, spell, 100);
+    beam.target = you.pos() + coord_def(1, 0);
+    multi_beam tracer_beam(beam, MULTI_BEAM_FAN, 8);
+
+    targeting_tracer tracer = tracer_beam.trace();
+
+    return tracer.foe_info.count > 0;
+}
+
 bool spell_no_hostile_in_range(spell_type spell)
 {
     // sanity check: various things below will be prone to crash in these cases.
     if (!in_bounds(you.pos()) || !you.on_current_level)
         return true;
 
-    const int range = calc_spell_range(spell, 0);
-    const int minRange = get_dist_to_nearest_monster();
+    const spell_flags flags = get_spell_flags(spell);
+    const int minRange = get_dist_to_nearest_monster(testbits(flags, spflag::direct_damage_only));
     const int pow = calc_spell_power(spell);
+    const int range = calc_spell_range(spell, pow, true);
+
+    // If there are known invisible monsters around, assume that they *might*
+    // be in range for spells that can target invisible things.
+    //
+    // XXX: This is inexact since it doesn't account for resistances of said
+    //      invisible monster, but doing that comprehensively is quite hard
+    //      and probably not worth the trouble.
+    if (env.invis_knowledge.any_unknown_nearby()
+        && !testbits(flags, spflag::needs_target))
+    {
+        return false;
+    }
 
     switch (spell)
     {
@@ -1528,30 +1765,30 @@ bool spell_no_hostile_in_range(spell_type spell)
     case SPELL_APPORTATION:
     case SPELL_PASSWALL:
     case SPELL_GOLUBRIAS_PASSAGE:
-    // case SPELL_LRD: // TODO: LRD logic here is a bit confusing, it should error
-    //                 // now that it doesn't destroy walls
     case SPELL_FULMINANT_PRISM:
-    case SPELL_SUMMON_LIGHTNING_SPIRE:
+    case SPELL_FORGE_LIGHTNING_SPIRE:
     case SPELL_NOXIOUS_BOG:
     case SPELL_BOULDER:
     case SPELL_GELLS_GAVOTTE:
+    case SPELL_PLATINUM_PARAGON:
+    case SPELL_SPLINTERFROST_SHELL:
+    case SPELL_DRAGON_VEINS:
     // This can always potentially hit out-of-LOS, although this is conditional
     // on spell-power.
     case SPELL_FIRE_STORM:
         return false;
 
-    case SPELL_OLGREBS_TOXIC_RADIANCE:
     case SPELL_IGNITION:
     case SPELL_FROZEN_RAMPARTS:
     case SPELL_FULSOME_FUSILLADE:
+    case SPELL_HELLFIRE_MORTAR:
+    case SPELL_POLAR_VORTEX:
         return minRange > you.current_vision;
 
     // Special handling for cloud spells.
     case SPELL_FREEZING_CLOUD:
-    case SPELL_POISONOUS_CLOUD:
-    case SPELL_HOLY_BREATH:
     {
-        targeter_cloud tgt(&you, spell_to_cloud(spell), range);
+        targeter_cloud tgt(&you, CLOUD_COLD, range);
         for (radius_iterator ri(you.pos(), range, C_SQUARE, LOS_NO_TRANS);
              ri; ++ri)
         {
@@ -1563,27 +1800,36 @@ bool spell_no_hostile_in_range(spell_type spell)
                 if (entry.second == AFF_NO || entry.second == AFF_TRACER)
                     continue;
 
-                // Checks here are from get_dist_to_nearest_monster().
+                // General checks here mirror get_dist_to_nearest_monster().
                 const monster* mons = monster_at(entry.first);
-                if (mons && !mons->wont_attack() && mons_is_threatening(*mons))
+                if (mons && you.aware_of(*mons)
+                    && !mons->wont_attack()
+                    && mons_is_threatening(*mons)
+                    && tgt.affects_monster(monster_info(mons)))
+                {
                     return false;
+                }
             }
         }
 
         return true;
     }
 
+    case SPELL_OLGREBS_TOXIC_RADIANCE:
+        return cast_toxic_radiance(&you, pow, false, true) == spret::abort;
+
     case SPELL_IGNITE_POISON:
         return cast_ignite_poison(&you, -1, false, true) == spret::abort;
 
     case SPELL_STARBURST:
-        return cast_starburst(-1, false, true) == spret::abort;
+    case SPELL_SIROCCO:
+        return !_multibeam_target_in_range(spell);
 
     case SPELL_HAILSTORM:
         return cast_hailstorm(-1, false, true) == spret::abort;
 
-    case SPELL_DAZZLING_FLASH:
-        return cast_dazzling_flash(pow, false, true) == spret::abort;
+    case SPELL_GLOOM:
+        return cast_gloom(&you, pow, false, true) == spret::abort;
 
      case SPELL_MAXWELLS_COUPLING:
          return cast_maxwells_coupling(pow, false, true) == spret::abort;
@@ -1602,8 +1848,11 @@ bool spell_no_hostile_in_range(spell_type spell)
         for (coord_def t : arcjolt_targets(you, false))
         {
             const monster *mon = monster_at(t);
-            if (mon != nullptr && !mon->wont_attack())
+            if (mon != nullptr && !mon->wont_attack()
+                && !protected_from_spell(spell, *mon, &you))
+            {
                 return false;
+            }
         }
         return true;
 
@@ -1611,27 +1860,29 @@ bool spell_no_hostile_in_range(spell_type spell)
         for (coord_def t : chain_lightning_targets())
         {
             const monster *mon = monster_at(t);
-            if (mon != nullptr && !mon->wont_attack())
+            if (mon != nullptr && !mon->wont_attack()
+                && !protected_from_spell(spell, *mon, &you))
+            {
                 return false;
+            }
         }
         return true;
 
-    // Check slightly beyond our target range, in case someone wants to catch
-    // something in the AoE at the edge of range.
-    case SPELL_MERCURY_VAPOURS:
-        return find_near_hostiles(range + 1, false, you).empty();
-
     case SPELL_SCORCH:
-        return find_near_hostiles(range, false, you).empty();
+        return find_near_hostiles(you, range).empty();
+
+    case SPELL_FLAME_WAVE:
+    case SPELL_ISKENDERUNS_MYSTIC_BLAST:
+        return find_near_hostiles(you, range, true).empty();
 
     case SPELL_ANGUISH:
         for (monster_near_iterator mi(you.pos(), LOS_NO_TRANS); mi; ++mi)
         {
             const monster &mon = **mi;
-            if (you.can_see(mon)
+            if (you.aware_of(mon)
                 && mons_intel(mon) > I_BRAINLESS
                 && mon.willpower() != WILL_INVULN
-                && !mons_atts_aligned(you.temp_attitude(), mon.attitude)
+                && !mons_aligned(&you, &mon)
                 && !mon.has_ench(ENCH_ANGUISH))
             {
                 return false;
@@ -1641,7 +1892,25 @@ bool spell_no_hostile_in_range(spell_type spell)
         return true; // TODO
 
     case SPELL_PERMAFROST_ERUPTION:
-        return permafrost_targets(you, pow, false).empty();
+        return permafrost_targets(you).empty();
+
+    case SPELL_LRD:
+        return _lrd_no_hostile_in_range(pow, range);
+
+    case SPELL_PLASMA_BEAM:
+        return cast_plasma_beam(-1, you, false, true) == spret::abort;
+
+    case SPELL_PUTREFACTION:
+    case SPELL_DIMENSIONAL_BULLSEYE:
+    case SPELL_SURPRISING_CROCODILE:
+    case SPELL_SIMULACRUM:
+    case SPELL_ICE_THORNS:
+        return !_any_valid_targets(find_spell_targeter(spell, pow, range), range);
+
+    case SPELL_POISONOUS_VAPOURS:
+    case SPELL_TELEPORT_OTHER:
+    case SPELL_DISPERSAL:
+        return !_any_valid_targets(find_spell_targeter(spell, pow, range), range, true);
 
     default:
         break;
@@ -1650,8 +1919,6 @@ bool spell_no_hostile_in_range(spell_type spell)
     if (minRange < 0 || range < 0)
         return false;
 
-    const spell_flags flags = get_spell_flags(spell);
-
     // The healing spells.
     if (testbits(flags, spflag::helpful))
         return false;
@@ -1659,8 +1926,7 @@ bool spell_no_hostile_in_range(spell_type spell)
     // For choosing default targets and prompting we don't treat Inner Flame as
     // neutral, since the seeping flames trigger conducts and harm the monster
     // before it explodes.
-    const bool allow_friends = testbits(flags, spflag::neutral)
-                               || spell == SPELL_INNER_FLAME;
+    const bool allow_friends = (spell == SPELL_INNER_FLAME || spell == SPELL_BECKONING);
 
     bolt beam;
     beam.flavour = BEAM_VISUAL;
@@ -1682,16 +1948,12 @@ bool spell_no_hostile_in_range(spell_type spell)
         bool found = false;
         beam.source_id = MID_PLAYER;
         beam.range = range;
-        beam.is_tracer = true;
-        beam.is_targeting = true;
         beam.source  = you.pos();
-        beam.dont_stop_player = true;
-        beam.friend_info.dont_stop = true;
-        beam.foe_info.dont_stop = true;
         beam.attitude = ATT_FRIENDLY;
 #ifdef DEBUG_DIAGNOSTICS
         beam.quiet_debug = true;
 #endif
+        targeting_tracer tracer;
 
         const bool smite = testbits(flags, spflag::target);
 
@@ -1709,7 +1971,7 @@ bool spell_no_hostile_in_range(spell_type spell)
                 // relies mostly on results from the temp beam firing, but it
                 // may be valid to exclude solid and non-reachable targets for
                 // all spells. -gammafunk
-                if (cell_is_solid(*ri) || !you.see_cell_no_trans(*ri))
+                if (cell_is_invalid_target(*ri) || !you.see_cell_no_trans(*ri))
                     continue;
 
                 // XXX Currently Vile Clutch is the only smite-targeted area
@@ -1720,23 +1982,19 @@ bool spell_no_hostile_in_range(spell_type spell)
                 // be good to move basic explosion radius info into spell_desc
                 // or possibly zap_data. -gammafunk
                 tempbeam.ex_size = tempbeam.is_explosion ? 1 : 0;
-                tempbeam.explode();
+                tempbeam.explode(tracer);
             }
             else
-                tempbeam.fire();
-
-            int foes = tempbeam.foe_info.count;
-            int friends = tempbeam.friend_info.count;
+                tempbeam.fire(tracer);
 
             // Need to check both beam flavours for Plasma Beam.
             if (zap == ZAP_PLASMA)
             {
                 tempbeam.flavour = BEAM_ELECTRICITY;
-                tempbeam.fire();
-                foes += tempbeam.foe_info.count;
+                tempbeam.fire(tracer);
             }
 
-            if (foes > 0 || allow_friends && friends > 0)
+            if (tracer.foe_info.count > 0 || allow_friends && tracer.friend_info.count > 0)
             {
                 found = true;
                 break;
@@ -1751,7 +2009,6 @@ bool spell_no_hostile_in_range(spell_type spell)
     return false;
 }
 
-
 // a map of schools to the corresponding sacrifice 'mutations'.
 static const mutation_type arcana_sacrifice_map[] = {
     MUT_NO_CONJURATION_MAGIC,
@@ -1763,7 +2020,8 @@ static const mutation_type arcana_sacrifice_map[] = {
     MUT_NO_TRANSLOCATION_MAGIC,
     MUT_NO_ALCHEMY_MAGIC,
     MUT_NO_EARTH_MAGIC,
-    MUT_NO_AIR_MAGIC
+    MUT_NO_AIR_MAGIC,
+    MUT_NO_FORGECRAFT_MAGIC,
 };
 
 /**
@@ -1823,23 +2081,74 @@ const vector<spell_type> *soh_breath_spells(spell_type spell)
     static const map<spell_type, vector<spell_type>> soh_breaths = {
         { SPELL_SERPENT_OF_HELL_GEH_BREATH,
             { SPELL_FIRE_BREATH,
-              SPELL_FLAMING_CLOUD,
+              SPELL_BOLT_OF_MAGMA,
               SPELL_FIREBALL } },
         { SPELL_SERPENT_OF_HELL_COC_BREATH,
             { SPELL_COLD_BREATH,
-              SPELL_FREEZING_CLOUD,
+              SPELL_FREEZING_GUST,
               SPELL_FLASH_FREEZE } },
         { SPELL_SERPENT_OF_HELL_DIS_BREATH,
-            { SPELL_METAL_SPLINTERS,
+            { SPELL_IRON_SHOT,
               SPELL_QUICKSILVER_BOLT,
-              SPELL_LEHUDIBS_CRYSTAL_SPEAR } },
-        { SPELL_SERPENT_OF_HELL_TAR_BREATH,
-            { SPELL_BOLT_OF_DRAINING,
-              SPELL_MIASMA_BREATH,
               SPELL_CORROSIVE_BOLT } },
+        { SPELL_SERPENT_OF_HELL_TAR_BREATH,
+            { SPELL_GHOSTLY_FIREBALL,
+              SPELL_MIASMA_BREATH,
+              SPELL_POISON_ARROW } },
     };
 
     return map_find(soh_breaths, spell);
+}
+
+bool spell_has_variable_range(spell_type spell)
+{
+    return _seekspell(spell)->min_range != _seekspell(spell)->max_range;
+}
+
+bool spell_can_be_enkindled(spell_type spell)
+{
+    switch (spell)
+    {
+        // Veh-supported spells that aren't actually blasty.
+        case SPELL_BATTLESPHERE:
+        case SPELL_SPELLSPARK_SERVITOR:
+        case SPELL_MEPHITIC_CLOUD:
+            return false;
+
+        // Non-Veh-supported spells (for reasons of Kiku overlap) that are still
+        // sufficiently destructive for revenants.
+        case SPELL_GRAVE_CLAW:
+        case SPELL_VAMPIRIC_DRAINING:
+        case SPELL_BORGNJORS_VILE_CLUTCH:
+        case SPELL_PUTREFACTION:
+        case SPELL_DISPEL_UNDEAD:
+            return true;
+
+        // Everything else uses the standard destructive list.
+        default:
+            return vehumet_supports_spell(spell);
+    }
+}
+
+// Spells to escape from a net more swiftly.
+bool is_monster_net_escape_spell(spell_type spell)
+{
+    return spell == SPELL_BLINK
+            || spell == SPELL_BLINK_AWAY
+            || spell == SPELL_BLINK_RANGE
+            || spell == SPELL_BLINK_CLOSE;
+}
+
+spschool jade_crystal_to_school(monster_type type)
+{
+    switch (type)
+    {
+        case MONS_JADE_CRYSTAL_AIR:     return spschool::air;
+        case MONS_JADE_CRYSTAL_EARTH:   return spschool::earth;
+        case MONS_JADE_CRYSTAL_FIRE:    return spschool::fire;
+        case MONS_JADE_CRYSTAL_ICE:     return spschool::ice;
+        default:                        return spschool::none;
+    }
 }
 
 /* How to regenerate this:
@@ -1851,39 +2160,54 @@ const vector<spell_type> *soh_breath_spells(spell_type spell)
 const set<spell_type> removed_spells =
 {
 #if TAG_MAJOR_VERSION == 34
+    SPELL_ANIMATE_SKELETON,
     SPELL_AURA_OF_ABJURATION,
+    SPELL_AWAKEN_EARTH,
+    SPELL_BEASTLY_APPENDAGE,
+    SPELL_BLADE_HANDS,
     SPELL_BOLT_OF_INACCURACY,
     SPELL_CHANT_FIRE_STORM,
     SPELL_CIGOTUVIS_DEGENERATION,
     SPELL_CIGOTUVIS_EMBRACE,
+    SPELL_CLOUD_CONE,
     SPELL_CONDENSATION_SHIELD,
+    SPELL_CONJURE_FLAME,
     SPELL_CONTROLLED_BLINK,
     SPELL_CONTROL_TELEPORT,
     SPELL_CONTROL_UNDEAD,
     SPELL_CONTROL_WINDS,
+    SPELL_CORPSE_ROT,
     SPELL_CORRUPT_BODY,
     SPELL_CURE_POISON,
-    SPELL_DEFLECT_MISSILES,
+    SPELL_DARKNESS,
+    SPELL_OLD_DEFLECT_MISSILES,
     SPELL_DELAYED_FIREBALL,
     SPELL_DEMONIC_HORDE,
     SPELL_DRACONIAN_BREATH,
+    SPELL_DRAGON_FORM,
+    SPELL_DRAIN_MAGIC,
     SPELL_EPHEMERAL_INFUSION,
     SPELL_EVAPORATE,
+    SPELL_EXCRUCIATING_WOUNDS,
     SPELL_EXPLOSIVE_BOLT,
     SPELL_FAKE_RAKSHASA_SUMMON,
     SPELL_FIRE_BRAND,
     SPELL_FIRE_CLOUD,
+    SPELL_FLAME_TONGUE,
     SPELL_FLY,
     SPELL_FORCEFUL_DISMISSAL,
     SPELL_FREEZING_AURA,
     SPELL_FRENZY,
     SPELL_FULSOME_DISTILLATION,
+    SPELL_GOAD_BEASTS,
     SPELL_GRAND_AVATAR,
     SPELL_HASTE_PLANTS,
     SPELL_HOLY_LIGHT,
     SPELL_HOLY_WORD,
     SPELL_HOMUNCULUS,
     SPELL_HUNTING_CRY,
+    SPELL_HYDRA_FORM,
+    SPELL_ICE_FORM,
     SPELL_IGNITE_POISON_SINGLE,
     SPELL_INFUSION,
     SPELL_INSULATION,
@@ -1892,15 +2216,18 @@ const set<spell_type> removed_spells =
     SPELL_MELEE,
     SPELL_MIASMA_CLOUD,
     SPELL_MISLEAD,
-    SPELL_PHASE_SHIFT,
+    SPELL_NECROMUTATION,
+    SPELL_PHASE_SHIFT_OLD,
     SPELL_POISON_CLOUD,
     SPELL_POISON_WEAPON,
     SPELL_RANDOM_BOLT,
+    SPELL_RANDOM_EFFECTS,
     SPELL_REARRANGE_PIECES,
     SPELL_RECALL,
     SPELL_REGENERATION,
     SPELL_RESURRECT,
     SPELL_RING_OF_FLAMES,
+    SPELL_RING_OF_THUNDER,
     SPELL_SACRIFICE,
     SPELL_SCATTERSHOT,
     SPELL_SEE_INVISIBLE,
@@ -1911,8 +2238,11 @@ const set<spell_type> removed_spells =
     SPELL_SINGULARITY,
     SPELL_SONG_OF_SHIELDING,
     SPELL_SPECTRAL_WEAPON,
+    SPELL_SPIDER_FORM,
+    SPELL_STATUE_FORM,
     SPELL_STEAM_CLOUD,
     SPELL_STONESKIN,
+    SPELL_STORM_FORM,
     SPELL_STRIKING,
     SPELL_SUMMON_BUTTERFLIES,
     SPELL_SUMMON_ELEMENTAL,
@@ -1921,33 +2251,14 @@ const set<spell_type> removed_spells =
     SPELL_SUMMON_TWISTER,
     SPELL_SUNRAY,
     SPELL_SURE_BLADE,
+    SPELL_TELEPORT_SELF,
     SPELL_THROW,
     SPELL_TOMB_OF_DOROKLOHE,
+    SPELL_TWISTED_RESURRECTION,
     SPELL_VAMPIRE_SUMMON,
+    SPELL_VORTEX,
     SPELL_WARP_BRAND,
     SPELL_WEAVE_SHADOWS,
-    SPELL_DARKNESS,
-    SPELL_CLOUD_CONE,
-    SPELL_RING_OF_THUNDER,
-    SPELL_TWISTED_RESURRECTION,
-    SPELL_RANDOM_EFFECTS,
-    SPELL_HYDRA_FORM,
-    SPELL_VORTEX,
-    SPELL_GOAD_BEASTS,
-    SPELL_TELEPORT_SELF,
-    SPELL_EXCRUCIATING_WOUNDS,
-    SPELL_CONJURE_FLAME,
-    SPELL_CORPSE_ROT,
-    SPELL_FLAME_TONGUE,
-    SPELL_BEASTLY_APPENDAGE,
-    SPELL_SPIDER_FORM,
-    SPELL_ICE_FORM,
-    SPELL_BLADE_HANDS,
-    SPELL_STATUE_FORM,
-    SPELL_STORM_FORM,
-    SPELL_DRAGON_FORM,
-    SPELL_NECROMUTATION,
-    SPELL_AWAKEN_EARTH,
 #endif
 };
 
@@ -1973,10 +2284,3 @@ bool spell_was_form(spell_type spell)
     return form_spells.count(spell);
 }
 #endif
-
-void end_wait_spells(bool quiet)
-{
-    end_searing_ray(you);
-    end_maxwells_coupling(quiet);
-    end_flame_wave();
-}

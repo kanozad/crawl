@@ -1,9 +1,4 @@
 %%%%
-Armataur
-
-Scaled mammals the size of horses, Armataurs are fast-rolling and tenacious when
-pursuing enemies, but lack dexterity.
-%%%%
 Barachi
 
 Barachim are slow-moving, amphibious humanoids who can hop long distances.
@@ -17,6 +12,7 @@ wrapping slow-revving metal around their puny goblinoid frames.
 Deep Elf
 
 Deep Elves have a strong affinity for all kinds of magic, but are very fragile.
+They regenerate magical power rapidly.
 %%%%
 Demigod
 
@@ -30,8 +26,8 @@ they grow.
 %%%%
 Djinni
 
-Djinn are ever-burning spirits. They learn spells innately, without books, and
-cast by drawing down their own fires.
+Djinn are ever-burning spirits. They learn spells automatically as they grow,
+and cast by drawing down their own fires.
 %%%%
 Draconian
 
@@ -47,14 +43,14 @@ Felid
 
 Felids are many-lived sentient cats. They cannot use armour or weapons.
 %%%%
-Ghoul
+Gale Centaur
 
-Ghouls are undead creatures, damned to rot eternally. They have sharp claws,
-and they heal from the death of the living.
+Powerful equine hybrids who trace their ancestry to the four winds themselves,
+Gale Centaurs are at their strongest while galloping swiftly towards foes.
 %%%%
 Gargoyle
 
-Made of living stone, Gargoyles have a preternatural affinity for the earth.
+Made of living stone, Gargoyles have a preternatural affinity for earth magic.
 They have low health, but their stone bodies are incredibly tough.
 %%%%
 Gnoll
@@ -99,7 +95,7 @@ at Necromancy, but learn other skills very slowly. They cannot drink potions.
 %%%%
 Naga
 
-Nagas are hybrids; human from the waist up, with a snake-like tail instead of
+Nagas are hybrids: human from the waist up, with a snake-like tail instead of
 legs. They move very slowly but are naturally resilient.
 %%%%
 Octopode
@@ -110,7 +106,17 @@ but almost no armour fits them.
 Oni
 
 Large, robust, and extremely fond of drinking, Oni make capable brawlers and
-spellcasters and gain extra benefits from healing potions.
+spellcasters and gain extra benefits from potions.
+%%%%
+Poltergeist
+
+Formless ghosts who delight in hexing their enemies. They can equip many
+different hats, gloves, boots, or cloaks at once, but cannot wear body armour.
+%%%%
+Revenant
+
+Revenants are skeletal undead who are strong at melee combat and can empower
+damage-dealing spells by consuming memories they harvest from their victims.
 %%%%
 Spriggan
 
@@ -121,11 +127,6 @@ Troll
 
 Trolls are monstrous creatures with powerful claws. They regenerate health
 rapidly.
-%%%%
-Vampire
-
-Shifting between the states of life and undeath at will, Vampires are
-accomplished stabbers and casters.
 %%%%
 Vine Stalker
 

@@ -24,17 +24,23 @@
 #include "macro.h"
 #include "message.h"
 #include "mon-act.h"
+#include "mon-abil.h"
 #include "mon-death.h"
 #include "mon-movetarget.h"
 #include "mon-speak.h"
+#include "mon-tentacle.h"
 #include "ouch.h"
+#include "player-notices.h"
 #include "religion.h"
 #include "shout.h"
-#include "spl-summoning.h"
+#include "stairs.h"
 #include "state.h"
 #include "stringutil.h"
 #include "terrain.h"
+#include "transform.h"
 #include "traps.h"
+#include "view.h"
+#include "xom.h"
 
 static void _guess_invis_foe_pos(monster* mon)
 {
@@ -57,35 +63,39 @@ static void _guess_invis_foe_pos(monster* mon)
         mon->target = dgn_random_point_from(mon->pos(), guess_radius);
 }
 
-static void _mon_check_foe_invalid(monster* mon)
+static bool _is_valid_foe(monster* mon, unsigned short foe)
 {
     // Assume a spectral weapon has a valid target
     // Ideally this is not outside special cased like this
     if (mons_is_avatar(mon->type))
-        return;
+        return true;
 
-    if (mon->foe != MHITNOT && mon->foe != MHITYOU)
-    {
-        if (actor *foe = mon->get_foe())
-        {
-            const monster* foe_mons = foe->as_monster();
-            if (foe_mons->alive() && monster_los_is_valid(mon, foe)
-                && (mon->has_ench(ENCH_FRENZIED)
-                    || mon->friendly() != foe_mons->friendly()
-                    || mon->neutral() != foe_mons->neutral()))
-            {
-                return;
-            }
-        }
+    // You are utterly inconspicuous while disguised.
+    if (foe == MHITYOU && you.duration[DUR_DISGUISED] && !mon->friendly())
+        return false;
 
+    if (foe == MHITNOT || foe == MHITYOU)
+        return true;
+
+    if (foe < 0 || foe >= MAX_MONSTERS)
+        return false;
+
+    const monster* foe_mons = &env.mons[foe];
+    return foe_mons->alive()
+            && monster_los_is_valid(mon, foe_mons)
+            && (mon->has_ench(ENCH_FRENZIED) || !mons_aligned(mon, foe_mons));
+}
+
+static void _mon_check_foe_invalid(monster* mon)
+{
+    if (!_is_valid_foe(mon, mon->foe))
         mon->foe = MHITNOT;
-    }
 }
 
 static bool _mon_tries_regain_los(monster* mon)
 {
     // Only intelligent monsters with ranged attack will try to regain LOS.
-    if (mons_intel(*mon) < I_HUMAN || !mons_has_ranged_attack(*mon))
+    if (mons_intel(*mon) < I_HUMAN || mon->threat_range() <= 1)
         return false;
 
     // Any special case should go here.
@@ -97,7 +107,7 @@ static bool _mon_tries_regain_los(monster* mon)
     }
 
     // Randomize it to make it less predictable, and reduce flip-flopping.
-    return !one_chance_in(3);
+    return !one_chance_in(6);
 }
 
 // Monster tries to get into a firing position. Among the cells which have
@@ -106,7 +116,7 @@ static bool _mon_tries_regain_los(monster* mon)
 // to ideal_range (too far = easier to escape, too close = easier to ambush).
 static void _set_firing_pos(monster* mon, coord_def target)
 {
-    const int ideal_range = LOS_DEFAULT_RANGE / 2;
+    const int ideal_range = min(LOS_DEFAULT_RANGE / 2, mon->threat_range());
     const int current_distance = mon->pos().distance_from(target);
 
     // We don't consider getting farther away unless already very close.
@@ -121,18 +131,17 @@ static void _set_firing_pos(monster* mon, coord_def target)
     {
         const coord_def p(*di);
         const int range = p.distance_from(target);
+        const int distance = p.distance_from(mon->pos());
 
-        if (!mon->see_cell(*di))
+        if (!in_bounds(p) || range > max_range || distance > best_distance)
             continue;
 
-        if (!in_bounds(p) || range > max_range
+        if (!mon->see_cell(*di)
             || !cell_see_cell(p, target, LOS_NO_TRANS)
             || !mon_can_move_to_pos(mon, p - mon->pos()))
         {
             continue;
         }
-
-        const int distance = p.distance_from(mon->pos());
 
         if (distance < best_distance
             || distance == best_distance
@@ -179,7 +188,13 @@ static void _decide_monster_firing_position(monster* mon, actor* owner)
             // (or wasn't even attempted) and we need to set our target
             // the traditional way.
 
-            mon->target = you.pos();
+            // During monster catchup, monsters should track the player's *last* position.
+            mon->target = you.doing_monster_catchup ? env.old_player_pos : you.pos();
+
+            // And then, if they've actually reached it, should semi-randomly
+            // fan out to an appropriate range around it.
+            if (you.doing_monster_catchup && mon->target == env.old_player_pos)
+                _set_firing_pos(mon, env.old_player_pos);
         }
     }
     else
@@ -196,7 +211,7 @@ static void _decide_monster_firing_position(monster* mon, actor* owner)
             _set_firing_pos(mon, mon->target);
         }
         // Hold position if we've reached our ideal range
-        else if (mon->type == MONS_SPELLFORGED_SERVITOR
+        else if (mon->type == MONS_SPELLSPARK_SERVITOR
                  && (mon->pos() - target->pos()).rdist()
                  <= mon->props[IDEAL_RANGE_KEY].get_int()
                  && !one_chance_in(8))
@@ -233,6 +248,45 @@ static bool _monster_guesses_invis_player(const monster &mon)
     return false;
 }
 
+// Try to make any jade crystals near the player assume fixed positions on
+// each diagonal, if possible.
+static bool _adjust_jade_crystal_positioning(monster* mon)
+{
+    coord_def target = you.pos();
+    switch (mon->type)
+    {
+        case MONS_JADE_CRYSTAL_AIR:
+            target += coord_def(-1, -1);
+            break;
+
+        case MONS_JADE_CRYSTAL_EARTH:
+            target += coord_def(1, 1);
+            break;
+
+        case MONS_JADE_CRYSTAL_FIRE:
+            target += coord_def(-1, 1);
+            break;
+
+        case MONS_JADE_CRYSTAL_ICE:
+            target += coord_def(1, -1);
+            break;
+
+        default:
+            return false;
+    }
+
+    // But don't set targets this way while out of sight or they can sometimes
+    // get stuck on things.
+    if (in_bounds(target) && mon->see_cell(you.pos()))
+    {
+        mon->target = target;
+        mon->behaviour = BEH_SEEK;
+        return true;
+    }
+    else
+        return false;
+}
+
 /**
  * Evaluates the monster's AI state, and sets its target based on its foe.
  */
@@ -245,7 +299,7 @@ void handle_behaviour(monster* mon)
     {
         for (monster_iterator mi; mi; ++mi)
         {
-            if (mon->attitude != mi->attitude)
+            if (mon->base_attitude != mi->base_attitude)
             {
                 mon->foe       = mi->mindex();
                 mon->target    = mi->pos();
@@ -260,16 +314,17 @@ void handle_behaviour(monster* mon)
     bool isNeutral  = mon->neutral();
     bool wontAttack = mon->wont_attack() && !mon->has_ench(ENCH_FRENZIED);
 
-    // Whether the player position is in LOS of the monster.
-    bool proxPlayer = !crawl_state.game_is_arena() && mon->see_cell(you.pos())
-                      && in_bounds(you.pos());
+    // Whether the player position is in LOS of the monster
+    // (or we're pretending that it is for purposes of off-level catchup).
+    bool proxPlayer = !crawl_state.game_is_arena()
+                      && ((mon->see_cell(you.pos()) && in_bounds(you.pos())
+                          || (you.doing_monster_catchup && mon->see_cell(env.old_player_pos))));
 
     // If set, pretend the player isn't there, but only for hostile monsters.
     if (proxPlayer && crawl_state.disables[DIS_MON_SIGHT] && !mon->wont_attack())
         proxPlayer = false;
 
     bool proxFoe;
-    bool isHealthy  = (mon->hit_points > mon->max_hit_points / 2);
     bool isSmart    = (mons_intel(*mon) >= I_HUMAN);
     bool isScared   = mon->has_ench(ENCH_FEAR);
     bool isPacified = mon->pacified();
@@ -299,12 +354,8 @@ void handle_behaviour(monster* mon)
     // Validate current target exists.
     _mon_check_foe_invalid(mon);
 
-    actor *owner = (mon->summoner ? actor_by_mid(mon->summoner) : nullptr);
     if (mon->type == MONS_SPECTRAL_WEAPON)
     {
-        if (mon->summoner && (!owner || !owner->alive()))
-            end_spectral_weapon(mon, false);
-
         // Spectral weapons never do anything on their own. They just attack
         // on command. A sad existence, really.
         return;
@@ -315,16 +366,42 @@ void handle_behaviour(monster* mon)
     if (proxPlayer && !you.visible_to(mon))
         proxPlayer = _monster_guesses_invis_player(*mon);
 
+    // Handle leashing monster behavior: return to creator if non-adjacent,
+    // otherwise try to pick a monster in reach to attack.
+    actor *owner = (mon->summoner ? actor_by_mid(mon->summoner) : nullptr);
+    const int leash_range = mons_leash_range(mon->type);
+    bool should_return = false;
+    if (owner && leash_range > 0)
+    {
+        if (grid_distance(owner->pos(), mon->pos()) > leash_range)
+        {
+            mon->foe = MHITYOU;
+            mon->foe = owner->mindex();
+            mon->target = owner->pos();
+            mon->behaviour = BEH_SEEK;
+            should_return = true;
+        }
+        else
+        {
+            actor* foe = mon->get_foe();
+            // If foe is clearly unreachable while next to creator, pick another
+            // one if possible. (This doesn't perfectly account for reachability
+            // but should be adequate in practice.)
+            if (!foe || grid_distance(foe->pos(), owner->pos()) > leash_range + 1)
+                set_nearest_monster_foe(mon, true);
+        }
+    }
     // Set friendly target, if they don't already have one.
     // Berserking allies ignore your commands!
-    if (isFriendly
-        && (mon->foe == MHITNOT || mon->foe == MHITYOU)
-        && !mon->berserk_or_frenzied()
-        && mon->behaviour != BEH_WITHDRAW
-        && !mons_self_destructs(*mon)
-        && !mons_is_avatar(mon->type))
+    else if (isFriendly
+             && (mon->foe == MHITNOT || mon->foe == MHITYOU)
+             && !mon->berserk_or_frenzied()
+             && mon->behaviour != BEH_WITHDRAW
+             && !mons_self_destructs(*mon)
+             && !mons_is_avatar(mon->type))
     {
-        if (you.pet_target != MHITNOT)
+        // Only instruct allies to attack our pet target if they actually can.
+        if (you.pet_target != MHITNOT && _is_valid_foe(mon, you.pet_target))
             mon->foe = you.pet_target;
         else
             set_nearest_monster_foe(mon, true);
@@ -393,19 +470,20 @@ void handle_behaviour(monster* mon)
     }
 
     // Unfriendly monsters fighting other monsters will usually
-    // target the player, if they're healthy.
-    if (!isFriendly && !isNeutral
+    // target the player (unless it is a leashing monster returning to its owner).
+    if (!isFriendly && !isNeutral && !should_return
         && !mons_is_avatar(mon->type)
         && mon->foe != MHITYOU && mon->foe != MHITNOT
         && proxPlayer && !mon->berserk_or_frenzied()
-        && isHealthy
+        && !mon->has_ench(ENCH_DAZED)
         && !one_chance_in(3))
     {
         mon->foe = MHITYOU;
     }
 
     // Validate current target again.
-    _mon_check_foe_invalid(mon);
+    if (!should_return)
+        _mon_check_foe_invalid(mon);
 
     if (mon->has_ench(ENCH_HAUNTING))
     {
@@ -416,6 +494,28 @@ void handle_behaviour(monster* mon)
             mon->target = targ->pos();
         }
     }
+
+    // Misdirected monsters will only focus on your shadow, if it's still around.
+    // If it has stopped being around, snap back to the player instead.
+    if (mon->has_ench(ENCH_MISDIRECTED))
+    {
+        actor* agent = mon->get_ench(ENCH_MISDIRECTED).agent();
+        // agent() will return ANON_FRIENDLY_MONSTER if the source no longer
+        // exists, but was originally friendly
+        if (agent && agent->alive() && agent->mindex() != ANON_FRIENDLY_MONSTER
+            && !mons_aligned(mon, agent))
+        {
+            mon->foe = agent->mindex();
+            mon->target = agent->pos();
+        }
+        else
+            mon->del_ench(ENCH_MISDIRECTED);
+    }
+
+    // Make jade crystals align nicely around the player and do no other
+    // behaviour adjustments.
+    if (_adjust_jade_crystal_positioning(mon))
+        return;
 
     while (changed)
     {
@@ -434,6 +534,10 @@ void handle_behaviour(monster* mon)
         coord_def foepos = coord_def(0,0);
         if (afoe)
             foepos = afoe->pos();
+
+        // While doing monster catchup, pretend the player is at their last-known location.
+        if (afoe == &you && you.doing_monster_catchup)
+            foepos = env.old_player_pos;
 
         if (mon->pos() == mon->firing_pos)
             mon->firing_pos.reset();
@@ -464,7 +568,8 @@ void handle_behaviour(monster* mon)
                 {
                     new_beh = BEH_WANDER;
                 }
-                else
+                else if (!mon->has_ench(ENCH_DAZED)
+                         && !you.duration[DUR_DISGUISED])
                 {
                     new_foe = MHITYOU;
                     mon->target = you.pos();
@@ -542,7 +647,11 @@ void handle_behaviour(monster* mon)
                     else if (!foepos.origin() && you.see_cell(foepos)
                              && afoe->visible_to(mon))
                     {
-                        try_pathfind(mon);
+                        // If no path exists to the target, at least try to move
+                        // as close as possible, instead of otherwise just
+                        // freezing in place, glaring at their enemy.
+                        if (!try_pathfind(mon))
+                            mon->target = foepos;
                     }
                     else
                     {
@@ -685,7 +794,10 @@ void handle_behaviour(monster* mon)
             // Batty monsters don't automatically reseek so that
             // they'll flitter away, we'll reset them just before
             // they get movement in handle_monsters() instead. -- bwr
-            if ((proxFoe || mons_foe_is_marked(*mon)) && !mons_is_batty(*mon))
+            // The exception is friendly batty monsters targetting the player,
+            // who should seek the player.
+            if ((proxFoe || mons_foe_is_marked(*mon))
+                && (!mons_is_batty(*mon) || (isFriendly && mon->foe == MHITYOU)))
             {
                 new_beh = BEH_SEEK;
                 break;
@@ -736,11 +848,8 @@ void handle_behaviour(monster* mon)
             // try to attack. The chance is low to prevent the player from
             // dancing in and out of the water.
             try_pathfind(mon);
-            if (one_chance_in(10) && !target_is_unreachable(mon)
-                || mons_can_attack(*mon))
-            {
+            if (one_chance_in(10) && !target_is_unreachable(mon))
                 new_beh = BEH_SEEK;
-            }
             else if (!proxPlayer && one_chance_in(5))
                 new_beh = BEH_WANDER;
             else if (proxPlayer)
@@ -790,7 +899,10 @@ void handle_behaviour(monster* mon)
                     new_foe = MHITYOU;
                 }
                 else
+                {
                     new_beh = BEH_WANDER;
+                    mon->del_ench(ENCH_FEAR);
+                }
             }
             else
                 mon->target = foepos;
@@ -834,7 +946,13 @@ void handle_behaviour(monster* mon)
             }
 
             if (stop_retreat)
+            {
                 mons_end_withdraw_order(*mon);
+                // XXX: The above function already sets this, but otherwise they
+                //      will be ignored just below. Ugh.
+                new_beh = BEH_SEEK;
+                new_foe = MHITYOU;
+            }
             else
                 mon->props[LAST_POS_KEY] = mon->pos();
 
@@ -852,6 +970,17 @@ void handle_behaviour(monster* mon)
             mon->foe_memory = 0;
 
         mon->foe = new_foe;
+
+        // Wandering lurkers can eventually go back to lurking (but not if you
+        // would just detect them again anyway).
+        if (mon->behaviour == BEH_WANDER
+            && mon->base_attitude == ATT_HOSTILE
+            && mons_class_flag(mon->type, M_LURKER)
+            && !have_passive(passive_t::see_unseen)
+            && !mon->has_ench(ENCH_PREPARING_TO_LURK))
+        {
+            mon->add_ench(ENCH_PREPARING_TO_LURK);
+        }
     }
 }
 
@@ -872,8 +1001,11 @@ static bool _mons_check_foe(monster* mon, const coord_def& p,
            && !mons_is_projectile(*foe)
            && monster_los_is_valid(mon, p)
            && (friendly || !is_sanctuary(p))
-           && !mons_is_firewood(*foe)
+           && !foe->is_firewood()
            && !foe->props.exists(KIKU_WRETCH_KEY)
+           // Don't target friendly wall monsters from the 'other side' of the
+           // wall than the player is on, since this can be used to peek through walls.
+           && !monster_on_wrong_wall_side(mon, foe)
            || p == you.pos() && mon->has_ench(ENCH_FRENZIED);
 }
 
@@ -884,7 +1016,8 @@ void set_nearest_monster_foe(monster* mon, bool also_use_player_vision)
     if (mon->good_neutral()
         || mon->behaviour == BEH_WITHDRAW
         || mons_is_avatar(mon->type)
-        || mon->has_ench(ENCH_HAUNTING))
+        || mon->has_ench(ENCH_HAUNTING)
+        || mon->has_ench(ENCH_DAZED))
     {
         return;
     }
@@ -942,6 +1075,13 @@ void behaviour_event(monster* mon, mon_event_type event, const actor *src,
     if (!mon->alive())
         return;
 
+    // Tesseracts react to nothing at all unless activated.
+    if (mon->type == MONS_BOUNDLESS_TESSERACT
+        && !you.props.exists(TESSERACT_SPAWN_COUNTER_KEY))
+    {
+        return;
+    }
+
     ASSERT(!crawl_state.game_is_arena() || src != &you);
     ASSERT_IN_BOUNDS_OR_ORIGIN(src_pos);
     if (mons_is_projectile(mon->type))
@@ -960,22 +1100,22 @@ void behaviour_event(monster* mon, mon_event_type event, const actor *src,
     if (src_idx == YOU_FAULTLESS)
         src_idx = MHITYOU;
 
+    // Prioritize leaving Sanctuary over other interruptions.
     if (is_sanctuary(mon->pos()) && mons_is_fleeing_sanctuary(*mon))
-    {
-        mon->behaviour = BEH_FLEE;
-        mon->foe       = MHITYOU;
-        mon->target    = env.sanctuary_pos;
         return;
-    }
 
     switch (event)
     {
     case ME_DISTURB:
+        // Dazed monsters don't get alerted by noise.
+        if (mon->has_ench(ENCH_DAZED))
+            break;
+
 #ifdef DEBUG_NOISE_PROPAGATION
         dprf("Disturbing %s", mon->name(DESC_A, true).c_str());
 #endif
         // Assumes disturbed by noise...
-        if (mon->asleep())
+        if (mon->asleep() && !mons_is_deep_asleep(*mon))
             mon->behaviour = BEH_WANDER;
 
         // A bit of code to make Projected Noise actually do
@@ -995,9 +1135,6 @@ void behaviour_event(monster* mon, mon_event_type event, const actor *src,
 
     case ME_WHACK:
     case ME_ANNOY:
-        if (mon->has_ench(ENCH_GOLD_LUST))
-            mon->del_ench(ENCH_GOLD_LUST);
-
         // Will turn monster against <src>.
 
         // Allies who are retreating or who have been ordered not to attack
@@ -1009,29 +1146,27 @@ void behaviour_event(monster* mon, mon_event_type event, const actor *src,
             break;
         }
 
-        // Monster types that you can't gain experience from cannot
-        // fight back, so don't bother having them do so. If you
-        // worship Fedhas, create a ring of friendly plants, and try
-        // to break out of the ring by killing a plant, you'll get
-        // a warning prompt and penance only once. Without the
-        // hostility check, the plant will remain friendly until it
-        // dies, and you'll get a warning prompt and penance once
-        // *per hit*. This may not be the best way to address the
-        // issue, though. -cao
-        if (!mons_is_threatening(*mon)
-            && mon->attitude != ATT_FRIENDLY
-            && mon->attitude != ATT_GOOD_NEUTRAL)
-        {
+        // Don't bother alerting monsters that can't fight you (but *do* aggro
+        // them if friendly, though this mostly applies to butterflies at the
+        // moment.)
+        if (!mons_is_threatening(*mon) && !mon->wont_attack())
             return;
+
+        // Even when hit, don't make monsters set their foe to 'nothing' or to
+        // an ally (which will cause hostile monsters to automatically set it to
+        // MHITNOT later anyway). If they do so, seeking monsters not currently
+        // in the player's LoS will immediately forget about them.
+        if (src_idx != ANON_FRIENDLY_MONSTER && src_idx != MHITNOT
+            && !(src && mons_aligned(mon, src)))
+        {
+            mon->foe = src_idx;
         }
 
-        mon->foe = src_idx;
-
-        // If the monster can't reach its target and can't attack it
-        // either, retreat.
+        // If the monster can't reach its target (even just to get into attack
+        // range), retreat.
         try_pathfind(mon);
-        if (mons_intel(*mon) > I_BRAINLESS && !mons_can_attack(*mon)
-            && target_is_unreachable(mon))
+        if (mons_intel(*mon) > I_BRAINLESS
+            && target_is_unreachable(mon) && !mons_just_slept(*mon))
         {
             mon->behaviour = BEH_RETREAT;
         }
@@ -1043,36 +1178,78 @@ void behaviour_event(monster* mon, mon_event_type event, const actor *src,
 
             if (you.can_see(*mon))
             {
+                const actor* attacker = src;
+                if (attacker && attacker->mindex() == YOU_FAULTLESS)
+                    attacker = nullptr;
+
                 mprf("%s attack snaps %s out of %s fear.",
-                        src ? src->name(DESC_ITS).c_str() : "the",
+                        attacker ? attacker->name(DESC_ITS).c_str() : "the",
                         mon->name(DESC_THE).c_str(),
                         mon->pronoun(PRONOUN_POSSESSIVE).c_str());
             }
             mon->del_ench(ENCH_FEAR, true);
         }
-        else if (!mons_is_fleeing(*mon))
+        else if (!mons_is_fleeing(*mon) && !mons_just_slept(*mon))
             mon->behaviour = BEH_SEEK;
 
         if (src == &you && mon->angered_by_attacks())
         {
-            if (mon->attitude == ATT_FRIENDLY && mon->is_summoned())
+            if (mon->base_attitude == ATT_FRIENDLY && mon->is_summoned()
+                && mon->type != MONS_ELDRITCH_TENTACLE
+                && !mon->is_child_monster() && !mons_is_tentacle_segment(mon->type))
             {
-                summon_dismissal_fineff::schedule(mon);
+                schedule_summon_dismissal_fineff(mon);
                 return;
             }
             // Don't attempt to 'anger' monsters that are already hostile; this can
             // have weird and unexpected effects, such as prematurely ending hostile
             // effects.
-            else if (mon->temp_attitude()  != ATT_HOSTILE)
+            else if (mon->attitude() != ATT_HOSTILE)
             {
-                mon->attitude = ATT_HOSTILE;
-                breakCharm    = true;
+                // Pass aggro events along to the head, so that attitude changes
+                // can be propogated in a way that makes sense.
+                monster* head = &get_tentacle_head(*mon);
+                if (head != mon)
+                    behaviour_event(head, event, src, src_pos, allow_shout);
+
+                const bool was_friend = mons_att_wont_attack(mon->base_attitude);
+                mon->base_attitude = ATT_HOSTILE;
+                breakCharm = true;
+
+                // If we're angered a monster that previously would not have
+                // registered as hostile, let the player encounter them 'again'.
+                // (ie: for the first time).
+                if (was_friend)
+                {
+                    mon->flags &= ~MF_WAS_IN_VIEW;
+                    seen_monster(mon);
+                }
             }
         }
 
         // XXX: Somewhat hacky, this being here.
         if (mons_is_elven_twin(mon))
             elven_twins_unpacify(mon);
+
+        // If this attack woke a monster up, remove their sleep effect.
+        if (mon->behaviour != BEH_SLEEP && mon->has_ench(ENCH_DEEP_SLEEP))
+            mon->del_ench(ENCH_DEEP_SLEEP, true, false);
+
+        if (mon->has_ench(ENCH_DAZED))
+        {
+            // Protection from being immediately snapped out of a
+            // freshly-applied daze effect.
+            if (you.elapsed_time > mon->get_ench(ENCH_DAZED).degree)
+            {
+                if (you.can_see(*mon))
+                {
+                    mprf("%s snaps out of %s daze.",
+                            mon->name(DESC_THE).c_str(),
+                            mon->pronoun(PRONOUN_POSSESSIVE).c_str());
+                }
+                mon->del_ench(ENCH_DAZED, true);
+            }
+        }
 
         // Now set target so that monster can whack back (once) at an
         // invisible foe.
@@ -1090,6 +1267,9 @@ void behaviour_event(monster* mon, mon_event_type event, const actor *src,
         break;
 
     case ME_ALERT:
+        // Dazed monsters don't get alerted by noise.
+        if (mon->has_ench(ENCH_DAZED))
+            break;
 #ifdef DEBUG_NOISE_PROPAGATION
         dprf("Alerting %s", mon->name(DESC_A, true).c_str());
 #endif
@@ -1101,12 +1281,14 @@ void behaviour_event(monster* mon, mon_event_type event, const actor *src,
             break;
         }
 
-        // Orders to withdraw take precedence over interruptions
-        if (mon->behaviour == BEH_WITHDRAW)
+        // Orders to withdraw take precedence over interruptions, and monsters
+        // forced to sleep should not react at all.
+        if (mon->behaviour == BEH_WITHDRAW || mons_is_deep_asleep(*mon))
             break;
 
-        // Avoid moving friendly explodey things out of BEH_WANDER.
-        if (mon->friendly() && mons_self_destructs(*mon))
+        // Avoid making friendly explodey things cluster around the player
+        // when there are no enemies around.
+        if (mon->friendly() && mons_self_destructs(*mon) && !mon->get_foe())
             break;
 
         // [ds] Neutral monsters don't react to your presence.
@@ -1156,8 +1338,8 @@ void behaviour_event(monster* mon, mon_event_type event, const actor *src,
             break;
         }
 
-        // Neither do plants or nonliving beings.
-        if (mon->holiness() & (MH_PLANT | MH_NONLIVING))
+        // Neither do nonliving beings.
+        if (mon->holiness() & MH_NONLIVING)
         {
             mon->del_ench(ENCH_FEAR, true, true);
             break;
@@ -1224,10 +1406,10 @@ void behaviour_event(monster* mon, mon_event_type event, const actor *src,
     {
         mon->target = src_pos;
         if (src->is_player() && mon->angered_by_attacks()
-            && mon->temp_attitude() != ATT_HOSTILE)
+            && mon->attitude() != ATT_HOSTILE)
         {
             // Why only attacks by the player change attitude? -- 1KB
-            mon->attitude = ATT_HOSTILE;
+            mon->base_attitude = ATT_HOSTILE;
             // Non-hostile uniques might be removed from dungeon annotation
             // so we add them back.
             if (mon->props.exists(NO_ANNOTATE_KEY))
@@ -1261,7 +1443,10 @@ void behaviour_event(monster* mon, mon_event_type event, const actor *src,
     if (was_unaware && allow_shout
         && mon->foe == MHITYOU && !mon->wont_attack())
     {
-        monster_consider_shouting(*mon);
+        if (!vampire_mesmerism_check(*mon))
+            monster_consider_shouting(*mon);
+
+        xom_maybe_disguise_self(mon);
     }
 
     const bool isPacified = mon->pacified();
@@ -1282,7 +1467,7 @@ void behaviour_event(monster* mon, mon_event_type event, const actor *src,
         mons_speaks_msg(mon, getSpeakString("orc_priest_preaching"), MSGCH_TALK);
 
     ASSERT(!crawl_state.game_is_arena()
-           || mon->foe != MHITYOU && mon->target != you.pos());
+           || mon->foe != MHITYOU && (mon->target.origin() || mon->target != you.pos()));
 }
 
 void make_mons_stop_fleeing(monster* mon)
@@ -1306,19 +1491,6 @@ beh_type attitude_creation_behavior(mon_attitude_type att)
     }
 }
 
-// If you're invis and throw/zap whatever, alerts env.mons to your position.
-void alert_nearby_monsters()
-{
-    // Judging from the above comment, this function isn't
-    // intended to wake up monsters, so we're only going to
-    // alert monsters that aren't sleeping. For cases where an
-    // event should wake up monsters and alert them, I'd suggest
-    // calling noisy() before calling this function. - bwr
-    for (monster_near_iterator mi(you.pos()); mi; ++mi)
-        if (!mi->asleep())
-             behaviour_event(*mi, ME_ALERT, &you);
-}
-
 //Make all monsters lose track of a given target after a few turns
 void shake_off_monsters(const actor* target)
 {
@@ -1338,7 +1510,7 @@ void shake_off_monsters(const actor* target)
             // out of sight
             dprf("Monster %d forgot about foe %d. (Previous foe_memory: %d)",
                     m->mindex(), target->mindex(), m->foe_memory);
-            m->foe_memory = min(m->foe_memory, 7);
+            m->foe_memory = min(m->foe_memory, 50);
         }
     }
 }
@@ -1348,7 +1520,6 @@ void shake_off_monsters(const actor* target)
 static void _mons_indicate_level_exit(const monster* mon)
 {
     const dungeon_feature_type feat = env.grid(mon->pos());
-    const bool is_shaft = (get_trap_type(mon->pos()) == TRAP_SHAFT);
 
     if (feat_is_gate(feat))
         simple_monster_message(*mon, " passes through the gate.");
@@ -1363,12 +1534,16 @@ static void _mons_indicate_level_exit(const monster* mon)
                 feat_is_escape_hatch(feat) ? "escape hatch"
                                            : "stairs").c_str());
     }
-    else if (is_shaft)
+    else if (feat == DNGN_TRAP_SHAFT)
     {
         simple_monster_message(*mon,
             make_stringf(" %s the shaft.",
                 mon->airborne() ? "goes down"
                                 : "jumps into").c_str());
+
+        // Shafts are one-time-use.
+        mpr("The shaft crumbles and collapses.");
+        destroy_trap(mon->pos());
     }
 }
 
@@ -1376,13 +1551,27 @@ void make_mons_leave_level(monster* mon)
 {
     if (mon->pacified())
     {
+        // Have pacified orcs drop their gear to avoid potentially tedious
+        // methods of trying to get something to kill them before they leave the
+        // level, or the deeply unflavorful approach of simply killing them for
+        // it and putting up with Beogh being upset with you.
+        if (mons_genus(mon->type) == MONS_ORC && you_worship(GOD_BEOGH))
+        {
+            if (you.can_see(*mon))
+            {
+                simple_monster_message(*mon,
+                    make_stringf(" donates %s equipment to the cause.",
+                        mon->pronoun(PRONOUN_POSSESSIVE).c_str()).c_str());
+            }
+            monster_drop_things(mon);
+        }
+
         if (you.can_see(*mon))
             _mons_indicate_level_exit(mon);
 
         // Pacified monsters leaving the level take their stuff with
         // them.
-        mon->flags |= MF_HARD_RESET;
-        monster_die(*mon, KILL_DISMISSED, NON_MONSTER);
+        monster_die(*mon, KILL_RESET, NON_MONSTER);
     }
 }
 
@@ -1390,7 +1579,7 @@ void make_mons_leave_level(monster* mon)
 bool monster_needs_los(const monster* mons)
 {
     return !crawl_state.game_is_arena()
-           && mons->attitude == ATT_FRIENDLY;
+           && mons->base_attitude == ATT_FRIENDLY;
 }
 
 // Check whether the player has line of sight to both the attacker and defender,
@@ -1413,11 +1602,26 @@ bool monster_los_is_valid(const monster* mons, const actor* targ)
     return monster_los_is_valid(mons, targ->pos());
 }
 
+// Try to roughly determine whether a monster is on the 'other side' of a wall
+// from the player, with a friendly wall monster inbetween them (in order to
+// prevent them from attacking the wall monster and leaking their existence to
+// the player.)
+//
+// This has some false-positives with corners, but I think that is far less
+// important than preventing the player from using these monsters to scout
+// across walls.
+bool monster_on_wrong_wall_side(const monster* attacker, const monster* target)
+{
+    return target->friendly() && cell_is_solid(target->pos())
+           && !attacker->wont_attack()
+           && !attacker->see_cell(you.pos());
+}
+
 vector<monster *> find_allies_targeting(const actor &a)
 {
     vector<monster *> result;
     for (monster* m : monster_near_iterator(you.pos(), LOS_DEFAULT))
-        if (m->friendly() && m->foe == a.mindex())
+        if (m->friendly() && !m->is_peripheral() && m->foe == a.mindex())
             result.push_back(m);
     return result;
 }
@@ -1425,7 +1629,7 @@ vector<monster *> find_allies_targeting(const actor &a)
 bool is_ally_target(const actor &a)
 {
     for (monster* m : monster_near_iterator(you.pos(), LOS_DEFAULT))
-        if (m->friendly() && m->foe == a.mindex())
+        if (m->friendly() && !m->is_peripheral() && m->foe == a.mindex())
             return true;
     return false;
 }

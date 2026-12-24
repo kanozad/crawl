@@ -394,7 +394,7 @@ int Kills::num_kills(kill_monster_desc desc) const
 
 kill_def::kill_def(const monster* mon) : kills(0), exp(0)
 {
-    exp = exper_value(*mon);
+    exp = exp_value(*mon);
     add_kill(mon, level_id::current());
 }
 
@@ -477,14 +477,17 @@ string kill_def::base_name(const kill_monster_desc &md) const
     case kill_monster_desc::M_ZOMBIE:
         name += " zombie";
         break;
-    case kill_monster_desc::M_SKELETON:
-        name += " skeleton";
+    case kill_monster_desc::M_DRAUGR:
+        name += " draugr";
         break;
     case kill_monster_desc::M_SIMULACRUM:
         name += " simulacrum";
         break;
     case kill_monster_desc::M_SPECTRE:
         name = "spectral " + name;
+        break;
+    case kill_monster_desc::M_MANNEQUIN:
+        name += " mannequin";
         break;
     default:
         // Silence compiler warning about not handling M_NORMAL and
@@ -587,7 +590,7 @@ void kill_def::load(reader& inf)
 
 kill_ghost::kill_ghost(const monster* mon)
 {
-    exp = exper_value(*mon);
+    exp = exp_value(*mon);
     place = level_id::current();
     ghost_name = mon->ghost->name;
 
@@ -634,26 +637,20 @@ kill_monster_desc::kill_monster_desc(const monster* mon)
     switch (mon->type)
     {
         case MONS_ZOMBIE:
-#if TAG_MAJOR_VERSION == 34
-        case MONS_ZOMBIE_LARGE: case MONS_ZOMBIE_SMALL:
-#endif
             modifier = M_ZOMBIE;
             break;
-        case MONS_SKELETON:
-#if TAG_MAJOR_VERSION == 34
-        case MONS_SKELETON_LARGE: case MONS_SKELETON_SMALL:
-#endif
-            modifier = M_SKELETON;
+        case MONS_DRAUGR:
+            modifier = M_DRAUGR;
             break;
         case MONS_SIMULACRUM:
-#if TAG_MAJOR_VERSION == 34
-        case MONS_SIMULACRUM_LARGE: case MONS_SIMULACRUM_SMALL:
-#endif
             modifier = M_SIMULACRUM;
             break;
         case MONS_BOUND_SOUL:
         case MONS_SPECTRAL_THING:
             modifier = M_SPECTRE;
+            break;
+        case MONS_MANNEQUIN:
+            modifier = M_MANNEQUIN;
             break;
         default: break;
     }
@@ -672,27 +669,20 @@ kill_monster_desc::kill_monster_desc(const monster_info& mon)
     switch (mon.type)
     {
         case MONS_ZOMBIE:
-#if TAG_MAJOR_VERSION == 34
-        case MONS_ZOMBIE_LARGE: case MONS_ZOMBIE_SMALL:
-#endif
             modifier = M_ZOMBIE;
             break;
-        case MONS_SKELETON:
-#if TAG_MAJOR_VERSION == 34
-        case MONS_SKELETON_LARGE: case MONS_SKELETON_SMALL:
-#endif
-            modifier = M_SKELETON;
+        case MONS_DRAUGR:
+            modifier = M_DRAUGR;
             break;
         case MONS_SIMULACRUM:
-#if TAG_MAJOR_VERSION == 34
-        case MONS_SIMULACRUM_LARGE: case MONS_SIMULACRUM_SMALL:
-#endif
             modifier = M_SIMULACRUM;
             break;
         case MONS_BOUND_SOUL:
         case MONS_SPECTRAL_THING:
             modifier = M_SPECTRE;
             break;
+        case MONS_MANNEQUIN:
+            modifier = M_MANNEQUIN;
         default: break;
     }
     if (modifier != M_NORMAL)
@@ -761,8 +751,8 @@ static int kill_lualc_modifier(lua_State *ls)
         case kill_monster_desc::M_ZOMBIE:
             modifier = "zombie";
             break;
-        case kill_monster_desc::M_SKELETON:
-            modifier = "skeleton";
+        case kill_monster_desc::M_DRAUGR:
+            modifier = "draugr";
             break;
         case kill_monster_desc::M_SIMULACRUM:
             modifier = "simulacrum";
@@ -772,6 +762,9 @@ static int kill_lualc_modifier(lua_State *ls)
             break;
         case kill_monster_desc::M_SHAPESHIFTER:
             modifier = "shapeshifter";
+            break;
+        case kill_monster_desc::M_MANNEQUIN:
+            modifier = "mannequin";
             break;
         default:
             modifier = "";
@@ -855,16 +848,17 @@ static int kill_lualc_symbol(lua_State *ls)
         switch (ke->modifier)
         {
         case kill_monster_desc::M_ZOMBIE:
-        case kill_monster_desc::M_SKELETON:
-            ch = mons_char(mons_zombie_size(ke->monnum) == Z_SMALL ?
-                           MONS_ZOMBIE_SMALL : MONS_ZOMBIE_LARGE);
+        case kill_monster_desc::M_DRAUGR:
+            ch = mons_char(MONS_DRAUGR);
             break;
         case kill_monster_desc::M_SIMULACRUM:
-            ch = mons_char(mons_zombie_size(ke->monnum) == Z_SMALL ?
-                           MONS_SIMULACRUM_SMALL : MONS_SIMULACRUM_LARGE);
+            ch = mons_char(MONS_SIMULACRUM);
             break;
         case kill_monster_desc::M_SPECTRE:
             ch = mons_char(MONS_SPECTRAL_THING);
+            break;
+        case kill_monster_desc::M_MANNEQUIN:
+            ch = mons_char(MONS_MANNEQUIN);
             break;
         default:
             break;
@@ -968,7 +962,7 @@ static int kill_lualc_summary(lua_State *ls)
     return 1;
 }
 
-static const struct luaL_reg kill_lib[] =
+static const struct luaL_Reg kill_lib[] =
 {
     { "nkills",     kill_lualc_nkills },
     { "exp"   ,     kill_lualc_exp },
@@ -989,7 +983,9 @@ static const struct luaL_reg kill_lib[] =
 
 void cluaopen_kills(lua_State *ls)
 {
-    luaL_openlib(ls, "kills", kill_lib, 0);
+    lua_newtable(ls);
+    luaL_setfuncs(ls, kill_lib, 0);
+    lua_setglobal(ls, "kills");
 }
 
 static void kill_lua_filltable(vector<kill_exp> &v)

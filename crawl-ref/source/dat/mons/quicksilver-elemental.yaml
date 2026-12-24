@@ -1,7 +1,8 @@
 name: "quicksilver elemental"
-glyph: {char: "E", colour: lightcyan}
-flags: [see_invis, batty]
+glyph: {char: "Σ", colour: lightcyan}
+flags: [see_invis, amorphous, batty]
 resists: {elec: 3, fire: 3, cold: 3}
+exp: 1243
 genus: elemental
 holiness: [nonliving]
 will: invuln
@@ -12,7 +13,7 @@ hp_10x: 800
 ac: 1
 ev: 20
 spells: quicksilver_dragon
-intelligence: brainless
+intelligence: animal
 speed: 20
 size: large
 shape: misc

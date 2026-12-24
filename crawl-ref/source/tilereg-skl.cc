@@ -71,7 +71,7 @@ int SkillRegion::handle_mouse(wm_mouse_event &event)
         }
 #endif
         m_last_clicked_item = item_idx;
-        if (!you.can_currently_train[skill])
+        if (is_useless_skill(skill))
             mpr("You cannot train this skill.");
         else if (you.has_mutation(MUT_DISTRIBUTED_TRAINING))
             mpr("You can't change your training allocations!");
@@ -183,6 +183,12 @@ static int _get_aptitude_tile(const int apt)
     case  3: return TILEI_NUM_PLUS3;
     case  4: return TILEI_NUM_PLUS4;
     case  5: return TILEI_NUM_PLUS5;
+    case  6: return TILEI_NUM_PLUS6;
+    case  7: return TILEI_NUM_PLUS7;
+    case  8: return TILEI_NUM_PLUS8;
+    case  9: return TILEI_NUM_PLUS9;
+    case 10: return TILEI_NUM_PLUS10;
+    case 11: return TILEI_NUM_PLUS11;
     case 0:
     default: return TILEI_NUM_ZERO;
     }
@@ -246,7 +252,7 @@ void SkillRegion::update()
         desc.idx      = idx;
         desc.quantity = you.skills[skill];
 
-        if (!you.can_currently_train[skill] || you.skills[skill] >= 27)
+        if (is_useless_skill(skill) || you.skills[skill] >= 27)
             desc.flag |= TILEI_FLAG_INVALID;
 
         m_items.push_back(desc);

@@ -10,6 +10,8 @@ crawl_require('dlua/util.lua')
 -- Namespace for callbacks (just an aid to recognising callbacks, no magic)
 util.namespace('callback')
 
+dgn.necropolis_chance_percent = 3
+dgn.gulch_chance_percent = 6
 dgn.wizlab_chance_percent = 5
 dgn.desolation_chance_percent = 5
 
@@ -47,16 +49,16 @@ dgn_init_hook_tables(dgn.MAP_GLOBAL_HOOKS)
 -- Table that will be saved in <foo>.sav.
 dgn.persist = { }
 
-function dgn_clear_data()
-  dgn.persist = { }
-end
-
 function dgn_save_data(th)
   lmark.marshall_table(th, dgn.persist)
 end
 
 function dgn_load_data(th)
   dgn.persist = lmark.unmarshall_table(th) or { }
+end
+
+function dgn_clear_persistant_data()
+  dgn.persist = { }
 end
 
 function dgn_set_persistent_var(var, val)
@@ -255,7 +257,7 @@ function dgn_run_map(...)
     local env = dgn_map_meta_wrap(g_dgn_curr_map, dgn)
     for _, map_chunk_function in ipairs(map_chunk_functions) do
       if map_chunk_function then
-        ret = setfenv(map_chunk_function, env)()
+        ret = crawl.setfenv(map_chunk_function, env)()
       end
     end
     return ret
@@ -275,7 +277,7 @@ function dgn.places_connected(map, map_glyph, test_connect, ...)
          error("Can't find coords for '" .. glyph .. "'")
       end
    end
-   return test_connect(map, unpack(points))
+   return test_connect(map, table.unpack(points))
 end
 
 function dgn.any_glyph_connected(map, ...)
@@ -713,14 +715,11 @@ dgn.loot_potions = [[
 dgn.aux_armour = "cloak / scarf / helmet / hat / pair of gloves " ..
     "/ pair of boots"
 
--- Scarves not influenced by good_item.
-dgn.good_aux_armour = "cloak good_item / scarf / helmet good_item " ..
-    "/ hat good_item / pair of gloves good_item / pair of boots good_item"
+dgn.good_aux_armour = "cloak good_item / scarf good_item / helmet good_item"
+    .. " / hat good_item / pair of gloves good_item / pair of boots good_item"
 
--- Scarves excluded since they can't be randart.
-dgn.randart_aux_armour = "cloak randart / helmet randart / hat randart " ..
-    "/ pair of gloves randart / pair of boots randart"
-
+dgn.randart_aux_armour = "cloak randart / scarf randart / helmet randart"
+    .. " / hat randart / pair of gloves randart / pair of boots randart"
 
 --[[
 Add an argument to every entry in a given string already containing a set of
@@ -860,25 +859,26 @@ dgn.monster_weapons = {
                        ["double sword"] = 5, ["great sword"] = 15,
                        ["triple sword"] = 5, ["broad axe"] = 10,
                        ["battleaxe"] = 15, ["executioner's axe"] = 5,
-                       ["demon trident"] = 5, ["glaive"] = 10,
-                       ["bardiche"] = 5, ["morningstar"] = 10,
-                       ["demon whip"] = 5, ["eveningstar"] = 5,
-                       ["dire flail"] = 10, ["great mace"] = 10,
-                       ["lajatang"] = 5},
+                       ["partisan"] = 10, ["demon trident"] = 5,
+                       ["glaive"] = 10, ["bardiche"] = 5,
+                       ["morningstar"] = 10, ["demon whip"] = 5,
+                       ["eveningstar"] = 5, ["dire flail"] = 10,
+                       ["great mace"] = 10, ["lajatang"] = 5},
     ["knight-1h"] =   {["scimitar"] = 30, ["demon blade"] = 5,
                        ["double sword"] = 5, ["broad axe"] = 10,
-                       ["demon trident"] = 5, ["morningstar"] = 30,
-                       ["demon whip"] = 5, ["eveningstar"] = 5},
+                       ["partisan"] = 10, ["demon trident"] = 5,
+                       ["morningstar"] = 30, ["demon whip"] = 5,
+                       ["eveningstar"] = 5},
     ["knight-2h"] =   {["great sword"] = 15, ["triple sword"] = 5,
                        ["battleaxe"] = 15, ["executioner's axe"] = 5,
                        ["glaive"] = 15, ["bardiche"] = 5,
                        ["dire flail"] = 15, ["great mace"] = 10,
                        ["lajatang"] = 5},
 
-    -- Spriggan sets. Rider gets a small chance for demon trident, and druid
-    -- gets and equal chance for lajatang.
+    -- Spriggan sets. Rider gets a small chance for a partisan, and druid
+    -- gets an equal chance for a lajatang.
     ["spriggan"] =    {["dagger"] = 1, ["short sword"] = 1, ["rapier"] = 2},
-    ["rider"] =       {["spear"] = 5, ["trident"] = 10, ["demon trident"] = 2},
+    ["rider"] =       {["spear"] = 5, ["trident"] = 10, ["partisan"] = 2},
     ["druid"] =       {["quarterstaff"] = 10, ["lajatang"] = 10},
     ["berserker"] =   {["rapier"] = 10, ["quick blade"] = 5, ["war axe"] = 5,
                        ["broad axe"] = 10, ["morningstar"] = 10,
@@ -920,7 +920,7 @@ function dgn.monster_weapon(class, egos, args)
         error("Unknown weapon class: " .. class)
     end
 
-    return dgn.random_item_def(dgn.monster_weapons[class], egos, quality, '|')
+    return dgn.random_item_def(dgn.monster_weapons[class], egos, args, '|')
 end
 
 -- Returns true if point1 is inside radius(X, point2).

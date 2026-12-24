@@ -30,7 +30,7 @@ enum potion_type
 #if TAG_MAJOR_VERSION == 34
     POT_PORRIDGE,
 #endif
-    POT_DEGENERATION,
+    POT_MOONSHINE,
 #if TAG_MAJOR_VERSION == 34
     POT_DECAY,
     POT_WATER,
@@ -56,6 +56,9 @@ enum potion_type
     POT_BENEFICIAL_MUTATION,
     POT_DUMMY_AGILITY,
 #endif
+    POT_MIST,
+    POT_BERSERK_SAGE,
+    POT_EXPEDIENCE,
     NUM_POTIONS
 };
 
@@ -72,7 +75,7 @@ const vector<potion_type> potion_types =
     POT_CANCELLATION,
     POT_AMBROSIA,
     POT_INVISIBILITY,
-    POT_DEGENERATION,
+    POT_MOONSHINE,
     POT_EXPERIENCE,
     POT_MAGIC,
     POT_BERSERK_RAGE,

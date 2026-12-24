@@ -19,6 +19,7 @@
 #include "ng-init.h"
 #include "ng-wanderer.h"
 #include "options.h"
+#include "piety-info.h"
 #include "prompt.h"
 #include "religion.h"
 #include "shopping.h"
@@ -31,13 +32,15 @@
 #include "tag-version.h"
 #include "throw.h"
 #include "transform.h"
+#include "unwind.h"
+#include "xom.h"
 
 #define MIN_START_STAT       3
 
 static void _init_player()
 {
     you = player();
-    dlua.callfn("dgn_clear_data", "");
+    dlua.callfn("dgn_clear_persistant_data", "");
 }
 
 // Make sure no stats are unacceptably low
@@ -107,8 +110,11 @@ item_def* newgame_make_item(object_class_type base,
     if (sub_type == WPN_UNARMED || sub_type == WPN_UNKNOWN)
         return nullptr;
 
+    inventory_category category = inventory_category_for(base);
     int slot;
-    for (slot = 0; slot < ENDOFPACK; ++slot)
+    int start = category == INVENT_CONSUMABLE ? MAX_GEAR : 0;
+    int end = category == INVENT_GEAR ? MAX_GEAR : ENDOFPACK;
+    for (slot = start; slot < end; ++slot)
     {
         item_def& item = you.inv[slot];
         if (!item.defined())
@@ -128,6 +134,8 @@ item_def* newgame_make_item(object_class_type base,
     item.quantity  = qty;
     item.plus      = plus;
     item.brand     = force_ego;
+    item.pos       = ITEM_IN_INVENTORY;
+    item.link      = slot;
 
     // To mitigate higher shield penalties for smaller races, give small
     // races bucklers instead of shields.
@@ -136,8 +144,7 @@ item_def* newgame_make_item(object_class_type base,
 
     // If the character is restricted in wearing the requested armour,
     // hand out a replacement instead.
-    if (item.base_type == OBJ_ARMOUR
-        && !can_wear_armour(item, false, true))
+    if (item.base_type == OBJ_ARMOUR && !can_equip_item(item))
     {
         if (item.sub_type == ARM_HELMET || item.sub_type == ARM_HAT)
             item.sub_type = ARM_HAT;
@@ -145,6 +152,12 @@ item_def* newgame_make_item(object_class_type base,
             item.sub_type = ARM_KITE_SHIELD;
         else if (is_shield(item))
             item.sub_type = ARM_BUCKLER;
+        else if (get_armour_slot(item) == SLOT_BODY_ARMOUR
+                 && you.has_mutation(MUT_FORMLESS))
+        {
+            item.sub_type = ARM_CLOAK;
+            item.plus = max(item.plus, (short)1);
+        }
         else
             item.sub_type = ARM_ROBE;
     }
@@ -162,43 +175,29 @@ item_def* newgame_make_item(object_class_type base,
     // Make sure branded and/or enchanted items appear as such.
     item_set_appearance(item);
 
-    if ((item.base_type == OBJ_WEAPONS && can_wield(&item, false, false)
-        || item.base_type == OBJ_ARMOUR && can_wear_armour(item, false, false))
-        && you.equip[get_item_slot(item)] == -1)
-    {
-        you.equip[get_item_slot(item)] = slot;
-    }
-    else if (item.base_type == OBJ_WEAPONS
-             && you.species == SP_COGLIN
-             && you.hands_reqd(item) == HANDS_ONE
-             && you.equip[EQ_OFFHAND] == -1
-             && you.weapon() // should always be true here
-             && you.hands_reqd(*you.weapon()) == HANDS_ONE)
-    {
-        you.equip[EQ_OFFHAND] = slot;
-    }
+    if (item_type_is_equipment(item.base_type))
+        autoequip_item(item);
 
     if (item.base_type == OBJ_MISSILES)
         _autopickup_ammo(static_cast<missile_type>(item.sub_type));
-
-    if (item.base_type == OBJ_MISCELLANY)
-        handle_generated_misc(static_cast<misc_item_type>(item.sub_type));
 
     origin_set_startequip(item);
     if (item.base_type == OBJ_WEAPONS && you.species == SP_COGLIN)
         name_weapon(item);
 
+    seen_item(item);
+
     return &item;
 }
 
-static void _give_throwing_ammo()
+void give_throwing_ammo(int n)
 {
     if (species::can_throw_large_rocks(you.species))
-        newgame_make_item(OBJ_MISSILES, MI_LARGE_ROCK, 1);
+        newgame_make_item(OBJ_MISSILES, MI_LARGE_ROCK, n);
     else if (you.body_size(PSIZE_TORSO) <= SIZE_SMALL)
-        newgame_make_item(OBJ_MISSILES, MI_BOOMERANG, 2);
+        newgame_make_item(OBJ_MISSILES, MI_BOOMERANG, 2*n);
     else
-        newgame_make_item(OBJ_MISSILES, MI_JAVELIN, 1);
+        newgame_make_item(OBJ_MISSILES, MI_JAVELIN, n);
 }
 
 static void _give_job_spells(job_type job)
@@ -228,7 +227,7 @@ static void _give_job_spells(job_type job)
 static void _give_offhand_weapon()
 {
     const item_def *wpn = you.weapon();
-    if (!wpn || you.shield() || you.hands_reqd(*wpn) != HANDS_ONE)
+    if (!wpn || you.offhand_item() || you.hands_reqd(*wpn) != HANDS_ONE)
         return;
     if (is_range_weapon(*wpn))
     {
@@ -241,15 +240,19 @@ static void _give_offhand_weapon()
 
 void give_items_skills(const newgame_def& ng)
 {
+    // Set available equipment slots for the player before trying to give them
+    // any items.
+    you.equipment.update();
+
     create_wanderer();
 
     switch (you.char_class)
     {
     case JOB_BERSERKER:
         you.religion = GOD_TROG;
-        you.piety = 35;
+        you.raw_piety = 35;
 
-        if (you_can_wear(EQ_BODY_ARMOUR) != false)
+        if (you_can_wear(SLOT_BODY_ARMOUR) != false)
             you.skills[SK_ARMOUR] += 2;
         else
         {
@@ -270,10 +273,11 @@ void give_items_skills(const newgame_def& ng)
     case JOB_CHAOS_KNIGHT:
     {
         you.religion = GOD_XOM;
-        you.piety = 100;
-        int timeout_rnd = random2(40);
-        timeout_rnd += random2(40); // force a sequence point between random2s
-        you.gift_timeout = max(5, timeout_rnd);
+        // Guarantee the first few explore actions are positive to reduce
+        // hostile actions at the very start of the game.
+        you.gift_timeout = 4;
+        you.attribute[ATTR_XOM_BLESSING_TIMER] = 35;
+        you.props[XOM_EARLY_JOIN_KEY] = true;
 
         if (species_apt(SK_ARMOUR) < species_apt(SK_DODGING))
             you.skills[SK_DODGING]++;
@@ -284,7 +288,7 @@ void give_items_skills(const newgame_def& ng)
 
     case JOB_CINDER_ACOLYTE:
         you.religion = GOD_IGNIS;
-        you.piety = 150;
+        you.raw_piety = 150;
         break;
 
     default:
@@ -302,7 +306,7 @@ void give_items_skills(const newgame_def& ng)
     give_job_skills(you.char_class);
     _give_job_spells(you.char_class);
     if (you.char_class == JOB_GLADIATOR)
-        _give_throwing_ammo();
+        give_throwing_ammo(1);
 
     if (you.has_mutation(MUT_NO_GRASPING)) // i.e. felids
         you.skills[SK_THROWING] = 0;
@@ -310,14 +314,19 @@ void give_items_skills(const newgame_def& ng)
     if (you.has_mutation(MUT_NO_ARMOUR)) // i.e. felids
         you.skills[SK_SHIELDS] = 0; // i.e. FeFi
 
+    if (species::undead_type(you.species) == US_UNDEAD)
+        you.skills[SK_SHAPESHIFTING] = 0; // Undead mystics
+
     if (you.has_mutation(MUT_WIELD_OFFHAND))
     {
         // Coglins would rather have two slings than one bow.
         if (you.char_class == JOB_HUNTER)
         {
             item_def *wpn = you.weapon();
+            unequip_item(*wpn, false, true);
             wpn->sub_type = WPN_SLING;
             wpn->plus = 2;
+            autoequip_item(*wpn);
         }
         _give_offhand_weapon();
     }
@@ -327,8 +336,11 @@ void give_items_skills(const newgame_def& ng)
         you.worshipped[you.religion] = 1;
         set_god_ability_slots();
         if (!you_worship(GOD_XOM))
-            you.piety_max[you.religion] = you.piety;
+            you.piety_max[you.religion] = you.raw_piety;
     }
+
+    if (crawl_state.game_is_descent())
+        you.attribute[ATTR_VOUCHER] = 1;
 }
 
 static void _setup_tutorial_miscs()
@@ -415,8 +427,19 @@ static bool _spell_triggered_by(spell_type to_trigger, spell_type trigger)
     {
         case SPELL_BATTLESPHERE:
             return battlesphere_can_mirror(trigger);
-        case SPELL_SPELLFORGED_SERVITOR:
+        case SPELL_SPELLSPARK_SERVITOR:
             return spell_servitorable(trigger);
+        case SPELL_PERCUSSIVE_TEMPERING:
+            return trigger == SPELL_CLOCKWORK_BEE
+                    || trigger == SPELL_WALKING_ALEMBIC
+                    || trigger == SPELL_PHALANX_BEETLE
+                    || trigger == SPELL_MONARCH_BOMB
+                    || trigger == SPELL_FORGE_LIGHTNING_SPIRE
+                    || trigger == SPELL_FORGE_BLAZEHEART_GOLEM
+                    || trigger == SPELL_RENDING_BLADE
+                    || trigger == SPELL_BATTLESPHERE
+                    || trigger == SPELL_SPLINTERFROST_SHELL
+                    || trigger == SPELL_PLATINUM_PARAGON;
         default:
             return true;
     }
@@ -438,6 +461,9 @@ static void _setup_innate_spells()
     for (spell_type sp : you.spells)
         if (sp != SPELL_NO_SPELL)
             spellset.insert(sp);
+
+    // Ignore divine prohibitions on spells for zealot classes.
+    unwind_var<god_type> no_god(you.religion, GOD_NO_GOD);
 
     // Get spells at XL 3 and every odd level thereafter.
     vector<spell_type> chosen_spells;
@@ -483,6 +509,31 @@ void initial_dungeon_setup()
     initialise_temples();
     init_level_connectivity();
     initialise_item_descriptions();
+
+    you.zot_orb_monster = random_choose(MONS_ORB_OF_FIRE,
+                                        MONS_ORB_OF_WINTER,
+                                        MONS_ORB_OF_ENTROPY);
+}
+
+static void _set_starting_form(transformation form)
+{
+    // Undead mystics are allowed (if mediocre), but obviously can't start in a form.
+    if (species::undead_type(you.species) == US_UNDEAD)
+        return;
+
+    const talisman_type tal_type = talisman_for_form(form);
+    const item_def* talisman = nullptr;
+    for (auto& item : you.inv)
+    {
+        if (item.is_type(OBJ_TALISMANS, tal_type))
+        {
+            talisman = &item;
+            break;
+        }
+    }
+    ASSERT(talisman);
+    set_default_form(form, talisman);
+    set_form(form, 1);
 }
 
 static void _setup_generic(const newgame_def& ng,
@@ -562,12 +613,16 @@ static void _setup_generic(const newgame_def& ng,
             continue;
         item.pos = ITEM_IN_INVENTORY;
         item.link = i;
-        item.slot = index_to_letter(item.link);
+        // If consumables end up on a non-letter, auto_assign_item_slot below will crash.
+        item.slot = index_to_letter(item.link >= MAX_GEAR
+                                        ? item.link - MAX_GEAR
+                                        : item.link);
         item_colour(item);  // set correct special and colour
     }
 
-    if (you.equip[EQ_WEAPON] > 0)
-        swap_inv_slots(0, you.equip[EQ_WEAPON], false);
+    // Put our weapon in our first item slot, if we have one.
+    if (item_def* wpn = you.weapon())
+        swap_inv_slots(*wpn, 0, false);
 
     // A second pass to apply the item_slot option.
     for (auto &item : you.inv)
@@ -577,33 +632,29 @@ static void _setup_generic(const newgame_def& ng,
         if (!item.props.exists("adjusted"))
         {
             item.props["adjusted"] = true;
-            auto_assign_item_slot(item);
+            auto_assign_item_slot(item, true, true);
         }
     }
 
     if (you.char_class == JOB_SHAPESHIFTER)
-    {
-        const item_def* talisman = nullptr;
-        for (auto& item : you.inv)
-        {
-            if (item.is_type(OBJ_TALISMANS, TALISMAN_BEAST))
-            {
-                talisman = &item;
-                break;
-            }
-        }
-        ASSERT(talisman);
-        set_default_form(transformation::beast, talisman);
-        set_form(transformation::beast, 1); // hacky...
-    }
+        _set_starting_form(transformation::quill);
+    else if (you.char_class == JOB_MYSTIC)
+        _set_starting_form(transformation::vision);
+    else if (you.char_class == JOB_STALKER)
+        _set_starting_form(transformation::hypnogecko);
 
-    reassess_starting_skills();
+    reassess_starting_skills(false);
     init_skill_order();
-    init_can_currently_train();
     init_train();
     if (you.religion == GOD_TROG)
         join_trog_skills();
+    if (you.religion != GOD_NO_GOD)
+        you.piety_info.register_join();
     init_training();
+    if (you.has_mutation(MUT_INNATE_CASTER))
+        cleanup_innate_magic_skills();
+
+    init_four_winds();
 
     // Apply autoinscribe rules to inventory.
     request_autoinscribe();

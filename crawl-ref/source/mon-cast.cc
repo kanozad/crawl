@@ -16,6 +16,7 @@
 #include "act-iter.h"
 #include "areas.h"
 #include "attack.h"
+#include "attitude-change.h"
 #include "bloodspatter.h"
 #include "branch.h"
 #include "cleansing-flame-source-type.h"
@@ -31,15 +32,19 @@
 #include "evoke.h"
 #include "exclude.h"
 #include "fight.h"
+#include "fineff.h"
 #include "fprop.h"
 #include "ghost.h"
+#include "god-abil.h"
 #include "god-passive.h"
 #include "items.h"
 #include "item-def.h"
 #include "level-state-type.h"
 #include "libutil.h"
 #include "losglobal.h"
+#include "los.h"
 #include "makeitem.h"
+#include "map-knowledge.h"
 #include "mapmark.h"
 #include "message.h"
 #include "misc.h"
@@ -56,6 +61,7 @@
 #include "mon-speak.h"
 #include "mon-tentacle.h"
 #include "mutation.h"
+#include "player-notices.h"
 #include "player-stats.h"
 #include "random.h"
 #include "religion.h"
@@ -64,6 +70,7 @@
 #include "spl-damage.h"
 #include "spl-goditem.h"
 #include "spl-monench.h"
+#include "spl-other.h"
 #include "spl-summoning.h"
 #include "spl-transloc.h"
 #include "spl-util.h"
@@ -75,10 +82,9 @@
 #include "target.h"
 #include "teleport.h"
 #include "terrain.h"
-#ifdef USE_TILE
+#include "tilepick.h"
 #include "rltiles/tiledef-dngn.h"
 #include "rltiles/tiledef-player.h"
-#endif
 #include "tileview.h"
 #include "timed-effects.h"
 #include "traps.h"
@@ -92,22 +98,24 @@ static bool _valid_mon_spells[NUM_SPELLS];
 
 static const string MIRROR_RECAST_KEY = "mirror_recast_time";
 
+static bool _trace_los(const monster* agent, bool (*vulnerable)(const actor*));
+static bool _vortex_vulnerable(const actor* victim);
 static god_type _find_god(const monster &mons, mon_spell_slot_flags flags);
 static monster* _get_allied_target(const monster &caster, bolt &tracer);
 static void _fire_simple_beam(monster &caster, mon_spell_slot, bolt &beam);
 static void _fire_direct_explosion(monster &caster, mon_spell_slot, bolt &beam);
-static int  _mons_mesmerise(monster* mons, bool actual = true);
 static int  _mons_cause_fear(monster* mons, bool actual = true);
 static int  _mons_mass_confuse(monster* mons, bool actual = true);
 static coord_def _mons_fragment_target(const monster &mons);
 static void _maybe_throw_ally(const monster &mons);
 static void _siren_sing(monster* mons, bool avatar);
-static void _doom_howl(monster &mon);
+static void _oblivion_howl(monster &mon);
 static void _corrupt_locale(monster &mon);
 static ai_action::goodness _monster_spell_goodness(monster* mon, mon_spell_slot slot);
 static string _god_name(god_type god);
 static coord_def _mons_ghostly_sacrifice_target(const monster &caster,
                                                 bolt tracer);
+static coord_def _mons_bomblet_target(const monster& caster);
 static function<void(bolt&, const monster&, int)>
     _selfench_beam_setup(beam_type flavour);
 static function<void(bolt&, const monster&, int)>
@@ -120,14 +128,17 @@ static void _setup_minor_healing(bolt &beam, const monster &caster,
                                  int = -1);
 static void _setup_heal_other(bolt &beam, const monster &caster, int = -1);
 static void _setup_creeping_frost(bolt &beam, const monster &caster, int pow);
+static void _setup_creeping_shadow(bolt &beam, const monster &, int pow);
 static void _setup_pyroclastic_surge(bolt &beam, const monster &caster, int pow);
 static ai_action::goodness _negative_energy_spell_goodness(const actor* foe);
 static ai_action::goodness _caster_sees_foe(const monster &caster);
+static ai_action::goodness _foe_effect_viable(const monster &caster, duration_type d, enchant_type e);
 static ai_action::goodness _foe_polymorph_viable(const monster &caster);
 static ai_action::goodness _foe_sleep_viable(const monster &caster);
 static ai_action::goodness _foe_tele_goodness(const monster &caster);
 static ai_action::goodness _foe_wl_lower_goodness(const monster &caster);
 static ai_action::goodness _foe_vitrify_goodness(const monster &caster);
+static ai_action::goodness _foe_soul_splinter_goodness(const monster &caster);
 static ai_action::goodness _still_winds_goodness(const monster &caster);
 static ai_action::goodness _arcjolt_goodness(const monster &caster);
 static ai_action::goodness _scorch_goodness(const monster& caster);
@@ -135,11 +146,15 @@ static ai_action::goodness _foe_near_wall(const monster &caster);
 static ai_action::goodness _foe_not_nearby(const monster &caster);
 static ai_action::goodness _foe_near_lava(const monster &caster);
 static ai_action::goodness _mons_likes_blinking(const monster &caster);
+static ai_action::goodness _mesmerise_is_effective(monster* mons, bool check_hearing);
+static ai_action::goodness _spike_launcher_goodness(const monster& caster);
+static ai_action::goodness _stampede_goodness(const monster& caster);
 static void _cast_injury_mirror(monster &mons, mon_spell_slot, bolt&);
 static void _cast_smiting(monster &mons, mon_spell_slot slot, bolt&);
 static void _cast_brain_bite(monster &mons, mon_spell_slot slot, bolt&);
+static void _cast_beckoning_gale(monster &mons, mon_spell_slot slot, bolt&);
+static void _cast_draining_gaze(monster &mons, mon_spell_slot slot, bolt&);
 static void _cast_resonance_strike(monster &mons, mon_spell_slot, bolt&);
-static void _cast_creeping_frost(monster &caster, mon_spell_slot, bolt&);
 static void _cast_call_down_lightning(monster &caster, mon_spell_slot, bolt&);
 static void _cast_pyroclastic_surge(monster &caster, mon_spell_slot, bolt&);
 static void _flay(const monster &caster, actor &defender, int damage);
@@ -148,6 +163,8 @@ static void _mons_summon_elemental(monster &caster, mon_spell_slot, bolt&);
 static void _mons_summon_dancing_weapons(monster &caster, mon_spell_slot, bolt&);
 static void _cast_divine_armament(monster& mons, mon_spell_slot slot, bolt&);
 static void _mons_sticks_to_snakes(monster& mons, mon_spell_slot slot, bolt&);
+static void _mons_shadow_puppet(monster& mons, mon_spell_slot slot, bolt&);
+static void _mons_shadow_turret(monster& mons, mon_spell_slot slot, bolt&);
 static bool _los_spell_worthwhile(const monster &caster, spell_type spell);
 static void _setup_fake_beam(bolt& beam, const monster&, int = -1);
 static void _branch_summon(monster &caster, mon_spell_slot slot, bolt&);
@@ -155,12 +172,12 @@ static void _branch_summon_helper(monster* mons, spell_type spell_cast);
 static void _cast_marshlight(monster &caster, mon_spell_slot slot, bolt&);
 static void _cast_foxfire(monster &caster, mon_spell_slot slot, bolt&);
 static bool _prepare_ghostly_sacrifice(monster &caster, bolt &beam);
-static void _setup_ghostly_beam(bolt &beam, int power, int dice);
 static void _setup_ghostly_sacrifice_beam(bolt& beam, const monster& caster,
                                           int power);
 static ai_action::goodness _seracfall_goodness(const monster &caster);
 static bool _prepare_seracfall(monster &caster, bolt &beam);
 static void _setup_seracfall_beam(bolt& beam, const monster& caster, int power);
+static ai_action::goodness _grave_claw_goodness(const monster &caster);
 static function<ai_action::goodness(const monster&)> _setup_hex_check(spell_type spell);
 static ai_action::goodness _hexing_goodness(const monster &caster, spell_type spell);
 static bool _torment_vulnerable(const actor* victim);
@@ -172,6 +189,18 @@ static void _whack(const actor &caster, actor &victim);
 static bool _mons_cast_prisms(monster& caster, actor& foe, int pow, bool check_only);
 static bool _mons_cast_hellfire_mortar(monster& caster, actor& foe, int pow, bool check_only);
 static ai_action::goodness _hoarfrost_cannonade_goodness(const monster &caster);
+static void _cast_wall_burst(monster &caster, bolt &beam, int radius = LOS_RADIUS);
+static bool _cast_seismic_stomp(const monster& caster, bolt& beam, bool check_only = false);
+static bool _cast_landbreaker(const monster& caster, bolt& beam, bool check_only = false);
+static ai_action::goodness _foe_siphon_essence_goodness(const monster &caster);
+static vector<actor*> _siphon_essence_victims (const actor& caster);
+static void _cast_siphon_essence(monster &caster, mon_spell_slot, bolt&);
+static ai_action::goodness _sojourning_bolt_goodness(const monster &caster);
+static bool _cast_dominate_undead(const monster& caster, int pow, bool check_only);
+static bool _mon_cast_tempering(const monster& caster, bool check_only);
+static coord_def _mons_boulder_tracer(const monster* mons);
+static bool _mons_splinterfrost_shell(const monster& caster, bool check_only = false);
+static void _mons_start_stampede(monster& caster);
 
 enum spell_logic_flag
 {
@@ -205,7 +234,7 @@ static mons_spell_logic _conjuration_logic(spell_type spell);
 static mons_spell_logic _hex_logic(spell_type spell,
                                    function<ai_action::goodness(const monster&)> extra_logic
                                    = nullptr,
-                                   int power_hd_factor = 0);
+                                   int power_hd_factor = 4);
 
 /// How do monsters go about casting spells?
 static const map<spell_type, mons_spell_logic> spell_to_logic = {
@@ -216,13 +245,64 @@ static const map<spell_type, mons_spell_logic> spell_to_logic = {
     } },
     { SPELL_INVISIBILITY, {
         _should_selfench(ENCH_INVIS),
-        _fire_simple_beam,
+        [](monster &caster, mon_spell_slot, bolt& beam)
+        {
+            beam.fire();
+
+            if (!caster.cannot_move())
+            {
+                coord_def spot;
+                int count = 0;
+                monster_pathfind path;
+                path.fill_traversability(&caster, 2, true, true);
+                for (radius_iterator ri(caster.pos(), 2, C_SQUARE); ri; ++ri)
+                {
+                    if (path.is_reachable(*ri) && one_chance_in(++count))
+                        spot = *ri;
+                }
+                if (!spot.origin())
+                    caster.move_to(spot);
+            }
+        },
         _selfench_beam_setup(BEAM_INVISIBILITY),
     } },
     { SPELL_HASTE, {
         _should_selfench(ENCH_HASTE),
         _fire_simple_beam,
         _selfench_beam_setup(BEAM_HASTE),
+    } },
+    { SPELL_BOLSTER, {
+        [](const monster &caster)
+        {
+            return ai_action::good_or_bad(!caster.has_ench(ENCH_MIGHT)
+                                          || !caster.has_ench(ENCH_RESISTANCE));
+        },
+        [](monster &caster, mon_spell_slot, bolt&)
+        {
+            simple_monster_message(caster, " vitality is bolstered.", true);
+            flash_tile(caster.pos(), LIGHTBLUE);
+            const int dur = random_range(220, 300);
+            caster.add_ench(mon_enchant(ENCH_MIGHT, &caster, dur));
+            caster.add_ench(mon_enchant(ENCH_RESISTANCE, &caster, dur));
+        },
+        nullptr,
+    } },
+    { SPELL_PHASE_SHIFT, {
+        [](const monster &caster)
+        {
+            return ai_action::good_or_bad(!caster.has_ench(ENCH_PHASE_SHIFT));
+        },
+        [](monster &caster, mon_spell_slot, bolt&)
+        {
+            if (!you.can_see_invisible())
+                simple_monster_message(caster, " form blurs.", true);
+            else
+                simple_monster_message(caster, " form wavers for a moment.", true);
+            flash_tile(caster.pos(), LIGHTBLUE);
+            const int dur = random_range(220, 300);
+            caster.add_ench(mon_enchant(ENCH_PHASE_SHIFT, &caster, dur));
+        },
+        nullptr,
     } },
     { SPELL_MINOR_HEALING, {
         [](const monster &caster) {
@@ -256,7 +336,7 @@ static const map<spell_type, mons_spell_logic> spell_to_logic = {
             if (!adjacent(caster.pos(), foe->pos()))
                 return ai_action::impossible();
 
-            if (!actor_is_susceptible_to_vampirism(*foe))
+            if (!actor_can_drain_life_from(caster, *foe))
                 return ai_action::impossible();
 
             return min(_negative_energy_spell_goodness(foe),
@@ -284,15 +364,11 @@ static const map<spell_type, mons_spell_logic> spell_to_logic = {
         },
         _cast_injury_mirror,
         nullptr,
-        MSPELL_NO_AUTO_NOISE,
     } },
     { SPELL_DRAIN_LIFE, {
         [](const monster &caster) {
             return ai_action::good_or_bad(
-                   _los_spell_worthwhile(caster, SPELL_DRAIN_LIFE)
-                   && (!caster.friendly()
-                       || !you.visible_to(&caster)
-                       || player_prot_life(false) >= 3));
+                   _los_spell_worthwhile(caster, SPELL_DRAIN_LIFE));
         },
         [](monster &caster, mon_spell_slot slot, bolt&) {
             const int splpow = mons_spellpower(caster, slot.spell);
@@ -360,16 +436,18 @@ static const map<spell_type, mons_spell_logic> spell_to_logic = {
                                     && !caster.has_ench(ENCH_REGENERATION));
         },
         [](monster &caster, mon_spell_slot, bolt&) {
-            const string god = apostrophise(god_name(caster.god));
+            const string god = apostrophise(
+                                   god_has_name(caster.god) ? god_name(caster.god)
+                                                            : "something");
             const string msg = make_stringf(" invokes %s protection!",
                                             god.c_str());
-            simple_monster_message(caster, msg.c_str(), MSGCH_MONSTER_SPELL);
+            simple_monster_message(caster, msg.c_str(), false, MSGCH_MONSTER_SPELL);
             // Not spell_hd(spell_cast); this is an invocation
             const int dur = BASELINE_DELAY
                 * min(4 + roll_dice(2, (caster.get_hit_dice() * 4) / 3 + 1),
                       100);
-            caster.add_ench(mon_enchant(ENCH_STRONG_WILLED, 0, &caster, dur));
-            caster.add_ench(mon_enchant(ENCH_REGENERATION, 0, &caster, dur));
+            caster.add_ench(mon_enchant(ENCH_STRONG_WILLED, &caster, dur));
+            caster.add_ench(mon_enchant(ENCH_REGENERATION, &caster, dur));
             dprf("Trog's Hand cast (dur: %d aut)", dur);
         },
         nullptr,
@@ -385,11 +463,21 @@ static const map<spell_type, mons_spell_logic> spell_to_logic = {
                 mprf("%s liquefies the ground around %s!",
                      caster.name(DESC_THE).c_str(),
                      caster.pronoun(PRONOUN_REFLEXIVE).c_str());
-                flash_view_delay(UA_MONSTER, BROWN, 80);
+
+                for (radius_iterator ri(caster.pos(), 5, C_SQUARE, LOS_NO_TRANS); ri; ++ri)
+                {
+                    if (you.see_cell(*ri) && (*ri == caster.pos()
+                        || feat_has_solid_floor(env.grid(*ri))
+                        && !feat_is_shallow_water((env.grid(*ri)))))
+                    {
+                        flash_tile(*ri, BROWN, 0, TILE_BOLT_LIQUEFY_BROWN);
+                    }
+                }
+                animation_delay(140, true);
             }
 
             caster.add_ench(ENCH_LIQUEFYING);
-            invalidate_agrid(true);
+            invalidate_agrid();
         },
         nullptr,
         MSPELL_NO_AUTO_NOISE,
@@ -438,15 +526,28 @@ static const map<spell_type, mons_spell_logic> spell_to_logic = {
     { SPELL_KISS_OF_DEATH, { _always_worthwhile,
         [](monster &caster, mon_spell_slot slot, bolt& beam) {
             _fire_simple_beam(caster, slot, beam);
-            caster.add_ench(mon_enchant(ENCH_DRAINED, 3, &caster, random_range(100, 200)));
+            caster.add_ench(mon_enchant(ENCH_DRAINED, &caster, random_range(100, 200), 3));
         },
         _zap_setup(SPELL_KISS_OF_DEATH)
     } },
     { SPELL_SMITING, { _always_worthwhile, _cast_smiting, } },
     { SPELL_BRAIN_BITE, { _always_worthwhile, _cast_brain_bite, } },
+    { SPELL_BECKONING_GALE, { _foe_not_nearby, _cast_beckoning_gale, } },
+    { SPELL_DRAINING_GAZE, {
+        [](const monster &caster) {
+            const actor* foe = caster.get_foe();
+            ASSERT(foe);
+            return _negative_energy_spell_goodness(foe);
+        },
+        _cast_draining_gaze,
+    } },
     { SPELL_CALL_DOWN_LIGHTNING, { _foe_not_nearby, _cast_call_down_lightning, _zap_setup(SPELL_CALL_DOWN_LIGHTNING) } },
     { SPELL_RESONANCE_STRIKE, { _always_worthwhile, _cast_resonance_strike, } },
-    { SPELL_CREEPING_FROST, { _foe_near_wall, _cast_creeping_frost, _setup_creeping_frost } },
+    { SPELL_CREEPING_FROST, { _foe_near_wall,
+        [](monster &caster, mon_spell_slot, bolt& beam) {
+            _cast_wall_burst(caster, beam);
+        },
+        _setup_creeping_frost } },
     { SPELL_PYROCLASTIC_SURGE, { _foe_near_lava, _cast_pyroclastic_surge, _setup_pyroclastic_surge } },
     { SPELL_FLAY, {
         [](const monster &caster) {
@@ -462,12 +563,17 @@ static const map<spell_type, mons_spell_logic> spell_to_logic = {
             caster.get_foe()->paralyse(&caster, 2 + random2(3));
         },
     } },
-    { SPELL_DRAINING_GAZE, {
+    { SPELL_ANTIMAGIC_GAZE, {
         _caster_sees_foe,
         [](monster &caster, mon_spell_slot slot, bolt&) {
-            enchant_actor_with_flavour(caster.get_foe(), &caster,
-                                       BEAM_DRAIN_MAGIC,
-                                       mons_spellpower(caster, slot.spell));
+            flash_tile(caster.get_foe()->pos(), MAGENTA, 120, TILE_BOLT_ANTIMAGIC_GAZE);
+            actor* foe = caster.get_foe();
+            caster.get_foe()->drain_magic(&caster, mons_spellpower(caster, slot.spell));
+
+            // It isn't worth being exhaustive about this sort of thing, but this
+            // is by far one of the most common scenarios, and worth the UI hint.
+            if (foe->is_player())
+                caster.sense_if_invisible(false);
         },
     } },
     { SPELL_WEAKENING_GAZE, {
@@ -484,6 +590,21 @@ static const map<spell_type, mons_spell_logic> spell_to_logic = {
                                        mons_spellpower(caster, slot.spell));
         },
     } },
+    { SPELL_MUTAGENIC_GAZE, {
+        _caster_sees_foe,
+        [](monster &caster, mon_spell_slot, bolt&) {
+            actor* foe = caster.get_foe();
+            if (foe->is_player())
+            {
+                flash_tile(you.pos(), LIGHTBLUE, 25);
+                mpr("Mutagenic energy flows into you.");
+                contaminate_player(random_range(160, 270)
+                                    + (you.magic_contamination < 1000 ? 120 : 0));
+            }
+            else if (coinflip())
+                foe->malmutate(&caster, "mutagenic gaze");
+        },
+    } },
     { SPELL_WATER_ELEMENTALS, { _always_worthwhile, _mons_summon_elemental } },
     { SPELL_EARTH_ELEMENTALS, { _always_worthwhile, _mons_summon_elemental } },
     { SPELL_AIR_ELEMENTALS, { _always_worthwhile, _mons_summon_elemental } },
@@ -492,6 +613,9 @@ static const map<spell_type, mons_spell_logic> spell_to_logic = {
     { SPELL_SHEZAS_DANCE, { _always_worthwhile, _mons_summon_dancing_weapons } },
     { SPELL_FLASHING_BALESTRA, { _foe_not_nearby, _fire_simple_beam,
                                  _zap_setup(SPELL_FLASHING_BALESTRA)
+    } },
+    { SPELL_PHANTOM_BLITZ, { _always_worthwhile, _fire_simple_beam,
+                             _zap_setup(SPELL_PHANTOM_BLITZ)
     } },
     { SPELL_DIVINE_ARMAMENT, { _always_worthwhile, _cast_divine_armament } },
     { SPELL_HASTE_OTHER, {
@@ -537,8 +661,14 @@ static const map<spell_type, mons_spell_logic> spell_to_logic = {
     { SPELL_CONFUSE, _hex_logic(SPELL_CONFUSE) },
     { SPELL_BANISHMENT, _hex_logic(SPELL_BANISHMENT) },
     { SPELL_PARALYSE, _hex_logic(SPELL_PARALYSE) },
+    { SPELL_VEX, _hex_logic(SPELL_VEX, [](const monster& caster) {
+                return _foe_effect_viable(caster, DUR_VEXED, ENCH_VEXED);
+    }, 5) },
     { SPELL_VITRIFY, _hex_logic(SPELL_VITRIFY, _foe_vitrify_goodness) },
-    { SPELL_PETRIFY, _hex_logic(SPELL_PETRIFY) },
+    { SPELL_PETRIFY, _hex_logic(SPELL_PETRIFY, nullptr, 6) },
+    // A dazed target is 'maximally enfeebled', so don't bother recasting.
+    { SPELL_ENFEEBLE, _hex_logic(SPELL_ENFEEBLE, [](const monster& caster) {
+                return _foe_effect_viable(caster, DUR_DAZED, ENCH_DAZED);}) },
     { SPELL_PAIN, _hex_logic(SPELL_PAIN, [](const monster& caster) {
             const actor* foe = caster.get_foe();
             ASSERT(foe);
@@ -563,7 +693,7 @@ static const map<spell_type, mons_spell_logic> spell_to_logic = {
             return ai_action::good_or_impossible(_torment_vulnerable(foe));
         }, 6)
     },
-    { SPELL_AGONIZING_TOUCH, _hex_logic(SPELL_AGONIZING_TOUCH, [](const monster &caster) {
+    { SPELL_AGONISING_TOUCH, _hex_logic(SPELL_AGONISING_TOUCH, [](const monster &caster) {
             const actor* foe = caster.get_foe();
             ASSERT(foe);
             return ai_action::good_or_impossible(_torment_vulnerable(foe));
@@ -577,7 +707,12 @@ static const map<spell_type, mons_spell_logic> spell_to_logic = {
         _always_worthwhile, _fire_simple_beam, _zap_setup(SPELL_SAP_MAGIC),
         MSPELL_LOGIC_NONE, 10,
     } },
-    { SPELL_DRAIN_MAGIC, _hex_logic(SPELL_DRAIN_MAGIC, nullptr, 6) },
+    { SPELL_DIMINISH_SPELLS, { [](const monster &caster) {
+        return _foe_effect_viable(caster, DUR_DIMINISHED_SPELLS, ENCH_DIMINISHED_SPELLS); },
+        _fire_simple_beam,
+        _zap_setup(SPELL_DIMINISH_SPELLS),
+        MSPELL_LOGIC_NONE, 10,
+    } },
     { SPELL_VIRULENCE, _hex_logic(SPELL_VIRULENCE, [](const monster &caster) {
             const actor* foe = caster.get_foe();
             ASSERT(foe);
@@ -609,6 +744,16 @@ static const map<spell_type, mons_spell_logic> spell_to_logic = {
         [](monster &caster, mon_spell_slot, bolt&) {
             const int pow = mons_spellpower(caster, SPELL_PLASMA_BEAM);
             cast_plasma_beam(pow, caster, false);
+        }
+    } },
+    { SPELL_PERMAFROST_ERUPTION, {
+        [](const monster &caster) {
+            const int pow = mons_spellpower(caster, SPELL_PLASMA_BEAM);
+            return ai_action::good_or_bad(mons_should_fire_permafrost(pow, caster));
+        },
+        [](monster &caster, mon_spell_slot, bolt&) {
+            const int pow = mons_spellpower(caster, SPELL_PERMAFROST_ERUPTION);
+            cast_permafrost_eruption(caster, pow, false);
         }
     } },
     { SPELL_BLINK, {
@@ -681,7 +826,427 @@ static const map<spell_type, mons_spell_logic> spell_to_logic = {
         MSPELL_LOGIC_NONE,
         18, // 1.5x iceblast
     } },
+    { SPELL_GLOOM, {
+        [](const monster &caster)
+        {
+            // Run tracer version of spell. Power matters for range.
+            const int pow = mons_spellpower(caster, SPELL_GLOOM);
+            return ai_action::good_or_bad(
+                cast_gloom(&caster, pow, false, true) == spret::success
+            );
+        },
+        [](monster &caster, mon_spell_slot /*slot*/, bolt& /*pbolt*/) {
+            const int pow = mons_spellpower(caster, SPELL_GLOOM);
+            cast_gloom(&caster, pow, false);
+        },
+    } },
+    { SPELL_SHADOW_BALL, _conjuration_logic(SPELL_SHADOW_BALL) },
+    { SPELL_SHADOW_BEAM, _conjuration_logic(SPELL_SHADOW_BEAM) },
+    { SPELL_SHADOW_SHARD, _conjuration_logic(SPELL_SHADOW_SHARD) },
+    { SPELL_SHADOW_SHOT, _conjuration_logic(SPELL_SHADOW_SHOT) },
+    { SPELL_SHADOW_PUPPET, { _always_worthwhile, _mons_shadow_puppet } },
+    { SPELL_SHADOW_TURRET, { _always_worthwhile, _mons_shadow_turret } },
+    { SPELL_CREEPING_SHADOW, { _foe_near_wall,
+        [](monster &caster, mon_spell_slot, bolt& beam) {
+            _cast_wall_burst(caster, beam, 5);
+        },
+        _setup_creeping_shadow } },
+    { SPELL_SHADOW_PRISM, { _always_worthwhile,
+       [](monster &caster, mon_spell_slot, bolt& beam){
+            const int pow = mons_spellpower(caster, SPELL_SHADOW_PRISM);
+            spret ret = cast_fulminating_prism(&caster, pow, beam.target, false, true);
+            if (ret == spret::abort)
+                mprf(MSGCH_WARN, "Failed to place prism at (%d, %d)", beam.target.x, beam.target.y);
+        }
+    } },
+    { SPELL_SHADOW_TEMPEST, { _always_worthwhile,
+       [](monster &caster, mon_spell_slot, bolt& beam) {
+            vector<monster*> targs;
+            for (monster_near_iterator mi(&caster, LOS_NO_TRANS); mi; ++mi)
+                if (!mi->is_peripheral() && could_harm_enemy(&caster, *mi))
+                    targs.push_back(*mi);
+
+            beam.animate = false;
+            const unsigned int num_targs = (targs.size() * random_range(30, 50) / 100)
+                                           + 1;
+            shuffle_array(targs);
+            const int draw_delay = 150 / num_targs;
+            for (size_t i = 0; i < targs.size() && i < num_targs; ++i)
+            {
+                if (you.see_cell(targs[i]->pos()))
+                    flash_tile(targs[i]->pos(), MAGENTA, draw_delay, TILE_BOLT_SHADOW_BLAST);
+            }
+            for (size_t i = 0; i < targs.size() && i < num_targs; ++i)
+            {
+                if (!targs[i]->alive())
+                    continue;
+
+                beam.source = targs[i]->pos();
+                beam.target = targs[i]->pos();
+                beam.fire();
+            }
+        },
+        _zap_setup(SPELL_SHADOW_TEMPEST) } },
+    { SPELL_SHADOW_BIND, { _always_worthwhile,
+       [](monster &caster, mon_spell_slot, bolt&) {
+            vector<monster*> targs;
+            for (monster_near_iterator mi(&caster, LOS_NO_TRANS); mi; ++mi)
+            {
+                if (!mi->cannot_move() && !mi->is_firewood()
+                    && could_harm_enemy(&caster, *mi))
+                {
+                    targs.push_back(*mi);
+                }
+            }
+            const int pow = mons_spellpower(caster, SPELL_SHADOW_BIND);
+            const unsigned int num_targs = div_rand_round(pow, 30);
+            shuffle_array(targs);
+            for (size_t i = 0; i < targs.size() && i < num_targs; ++i)
+            {
+                targs[i]->add_ench(mon_enchant(ENCH_BOUND, &caster,
+                                                random_range(3, 5) * BASELINE_DELAY));
+                if (you.can_see(*targs[i]))
+                {
+                    mprf("%s is pinned to %s own shadow.",
+                         targs[i]->name(DESC_THE).c_str(),
+                         targs[i]->pronoun(PRONOUN_POSSESSIVE).c_str());
+                }
+
+            }
+        } } },
+    { SPELL_SHADOW_DRAINING, { _always_worthwhile,
+       [](monster &caster, mon_spell_slot, bolt&) {
+            if (you.can_see(caster))
+            {
+                targeter_radius hitfunc(&caster, LOS_SOLID, 2);
+                flash_view_delay(UA_MONSTER, DARKGREY, 200, 0, &hitfunc);
+                mprf("%s draws nearby shadows into %s.",
+                    caster.name(DESC_THE).c_str(),
+                    caster.pronoun(PRONOUN_REFLEXIVE).c_str());
+            }
+
+            dice_def dmg = zap_damage(ZAP_SHADOW_DRAIN,
+                                      mons_spellpower(caster, SPELL_SHADOW_DRAINING),
+                                      true);
+            for (radius_iterator ri(caster.pos(), 2, C_SQUARE); ri; ++ri)
+            {
+                monster* m = monster_at(*ri);
+                if (m && cell_see_cell(caster.pos(), *ri, LOS_NO_TRANS)
+                    && could_harm_enemy(&caster, m))
+                {
+                    m->hurt(&caster, dmg.roll());
+                }
+            }
+        } } },
+    { SPELL_GRAVE_CLAW, {
+       _grave_claw_goodness,
+       [](monster &caster, mon_spell_slot, bolt& beam) {
+            const int pow = mons_spellpower(caster, SPELL_GRAVE_CLAW);
+            cast_grave_claw(caster, beam.target, pow, false);
+        },
+    } },
+    { SPELL_SHRED, {
+       _always_worthwhile,
+       [](monster &caster, mon_spell_slot, bolt&) {
+            const int pow = mons_spellpower(caster, SPELL_SHRED);
+            dice_def dmg = zap_damage(ZAP_SHRED, pow, true);
+            for (adjacent_iterator ai(caster.pos()); ai; ++ai)
+            {
+                monster* victim = monster_at(*ai);
+                if (!victim || !could_harm_enemy(&caster, victim))
+                    continue;
+
+                // Don't shred things out of the player's sight
+                if (!monster_los_is_valid(&caster, *ai))
+                    continue;
+
+                int final = victim->apply_ac(dmg.roll());
+
+                if (you.can_see(caster))
+                {
+                    mprf("%s shreds %s%s", caster.name(DESC_THE).c_str(),
+                        victim->name(DESC_THE).c_str(),
+                        final ? attack_strength_punctuation(final).c_str()
+                                : " but does no damage.");
+                }
+
+                if (final)
+                {
+                    if (victim->has_blood())
+                        blood_spray(victim->pos(), victim->type, final / 5, 2);
+                    victim->hurt(&caster, final);
+                    _whack(caster, *victim);
+                }
+            }
+        },
+    } },
+    { SPELL_DEPLOY_BOMBLET, {
+        [](const monster &caster)
+        {
+            if (!_mons_bomblet_target(caster).origin())
+                return ai_action::good();
+            else
+                return ai_action::impossible();
+        },
+        [](monster &caster, mon_spell_slot, bolt& beam) {
+            const coord_def targ = _mons_bomblet_target(caster);
+            beam.source = targ;
+            beam.target = targ;
+            beam.draw_delay = 100;
+            beam.fire();
+            monarch_deploy_bomblet(caster, targ, true);
+        },
+        _zap_setup(SPELL_DEPLOY_BOMBLET) } },
+    { SPELL_SEISMIC_STOMP, {
+        [](const monster &caster)
+        {
+            bolt dummy;
+            return ai_action::good_or_impossible(
+                _cast_seismic_stomp(caster, dummy, true));
+        },
+       [](monster &caster, mon_spell_slot, bolt& beam) {
+            _cast_seismic_stomp(caster, beam);
+        },
+        _zap_setup(SPELL_SEISMIC_STOMP) } },
+    { SPELL_SIPHON_ESSENCE, { _foe_siphon_essence_goodness,
+                              _cast_siphon_essence } },
+    { SPELL_SOUL_SPLINTER, _hex_logic(SPELL_SOUL_SPLINTER, _foe_soul_splinter_goodness) },
+    { SPELL_DOMINATE_UNDEAD, {
+        [](const monster &caster) {
+            return ai_action::good_or_impossible(_cast_dominate_undead(caster, 100, true));
+        },
+        [](monster &caster, mon_spell_slot, bolt&) {
+            const int pow = mons_spellpower(caster, SPELL_DOMINATE_UNDEAD);
+            _cast_dominate_undead(caster, pow, false);
+        },
+        nullptr, MSPELL_LOGIC_NONE, 10
+    } },
+    { SPELL_CLOCKWORK_BEE, {
+        [](const monster &caster)
+        {
+            for (monster_iterator mi; mi; ++mi)
+                if (mi->was_created_by(caster, SPELL_CLOCKWORK_BEE))
+                    return ai_action::impossible();
+
+            return ai_action::good();
+        },
+        [](monster &caster, mon_spell_slot, bolt&) {
+            actor* foe = caster.get_foe();
+            // Hostiles will always prioritize locking onto the player, instead
+            // of any other monster nearby, so long as they can see you.
+            if (!caster.wont_attack() && !foe->is_player() && caster.can_see(you))
+                foe = &you;
+            caster.props[CLOCKWORK_BEE_TARGET].get_int() = foe->mid;
+            caster.add_ench(mon_enchant(ENCH_CLOCKWORK_BEE_CAST, &caster, 40));
+            simple_monster_message(caster, " begins winding a clockwork bee!");
+        },
+    } },
+    { SPELL_ALL_PURPOSE_TEMPERING, {
+        [](const monster &caster)
+        {
+            return ai_action::good_or_impossible(_mon_cast_tempering(caster, true));
+        },
+       [](monster &caster, mon_spell_slot, bolt&) {
+            _mon_cast_tempering(caster, false);
+        }
+    } },
+    { SPELL_PHALANX_BEETLE, {
+        _always_worthwhile,
+       [](monster &caster, mon_spell_slot, bolt&) {
+            cast_phalanx_beetle(caster, mons_spellpower(caster, SPELL_PHALANX_BEETLE), false);
+        }
+    } },
+    { SPELL_SPHINX_SISTERS, {
+        _always_worthwhile,
+       [](monster &caster, mon_spell_slot, bolt&) {
+            cast_sphinx_sisters(caster, mons_spellpower(caster, SPELL_SPHINX_SISTERS), false);
+        }
+    } },
+    { SPELL_ILL_OMEN, {
+        _always_worthwhile,
+        _fire_simple_beam,
+        _zap_setup(SPELL_ILL_OMEN)
+    } },
+    { SPELL_OSTRACISE, {
+        [](const monster &caster) {
+            const actor* foe = caster.get_foe();
+            ASSERT(foe);
+            return ai_action::good_or_impossible(foe->is_player() && could_harm_enemy(&caster, &you)
+                                                 && grid_distance(caster.pos(), you.pos()) <= 3);
+        },
+        [](monster, mon_spell_slot, bolt&) {
+            flash_tile(you.pos(), BLUE, 150, TILE_BOLT_OSTRACISE);
+            ostracise_player(random_range(7, 18));
+        }
+    } },
+    { SPELL_DOOMSAYING, {
+        [](const monster &caster) {
+            return ai_action::good_or_impossible(!caster.props.exists(DOOMSAYING_USED_KEY)
+                                                 && !caster.wont_attack()
+                                                 && caster.see_cell_no_trans(you.pos())
+                                                 && you.visible_to(&caster));
+        },
+        [](monster &caster, mon_spell_slot, bolt&) {
+            caster.props[DOOMSAYING_USED_KEY] = true;
+            mprf(MSGCH_WARN, "You feel a dangerous fate closing in on you...");
+            you.attribute[ATTR_DOOM] += (100 - you.attribute[ATTR_DOOM]) / 2;
+            you.redraw_doom = true;
+        },
+    } },
+    { SPELL_BOULDER, {
+        [](const monster &caster) {
+            return ai_action::good_or_impossible(!_mons_boulder_tracer(&caster).origin());
+        },
+        [](monster& caster, mon_spell_slot, bolt&) {
+            cast_broms_barrelling_boulder(caster, _mons_boulder_tracer(&caster),
+                                          mons_spellpower(caster, SPELL_BOULDER), false);
+        }
+    } },
+    { SPELL_BOLT_OF_FLESH, { _always_worthwhile,
+        [](monster &caster, mon_spell_slot slot, bolt& beam) {
+
+            // Find the last affected target of this beam and set our range to
+            // it so that the beam does not visually appear to extend past where
+            // the pile of flesh lands.
+            bolt range_check_beam = beam;
+            range_check_beam.set_is_tracer(true);
+            range_check_beam.fire();
+            beam.range = grid_distance(caster.pos(), range_check_beam.get_last_affected_pos());
+
+            _fire_simple_beam(caster, slot, beam);
+        },
+        [](bolt &beam, const monster &, int power)
+        {
+            zappy(spell_to_zap(SPELL_BOLT_OF_FLESH), power, true, beam);
+            beam.stop_at_allies = true;
+        }
+    } },
+    { SPELL_LANDBREAKER, {
+        [](const monster &caster)
+        {
+            bolt dummy;
+            return ai_action::good_or_impossible(
+                _cast_landbreaker(caster, dummy, true));
+        },
+       [](monster &caster, mon_spell_slot, bolt& beam) {
+            _cast_landbreaker(caster, beam);
+        },
+        _zap_setup(SPELL_LANDBREAKER) } },
+    { SPELL_SPIKE_LAUNCHER, {
+        _spike_launcher_goodness,
+       [](monster &caster, mon_spell_slot, bolt&) {
+            cast_spike_launcher(caster, mons_spellpower(caster, SPELL_SPIKE_LAUNCHER), false);
+        }
+    } },
+    { SPELL_SPLINTERFROST_SHELL, {
+        [](const monster &caster) {
+            return ai_action::good_or_impossible(_mons_splinterfrost_shell(caster, true));
+        },
+        [](monster& caster, mon_spell_slot, bolt&) {
+            _mons_splinterfrost_shell(caster);
+        }
+    } },
+    { SPELL_STAMPEDE, {
+        _stampede_goodness,
+       [](monster &caster, mon_spell_slot, bolt&) {
+            _mons_start_stampede(caster);
+        }
+    } },
 };
+
+// Logic for special-cased Aphotic Marionette hijacking of monster buffs to
+// apply to the player instead.
+static const map<spell_type, mons_spell_logic> marionette_spell_to_logic {
+    { SPELL_HASTE, {
+        [](const monster&) {
+            return ai_action::good_or_impossible(!you.duration[DUR_HASTE] && !you.stasis());
+        },
+        [] (monster&, mon_spell_slot /*slot*/, bolt& /*beem*/) {
+            haste_player(random_range(15, 25));
+        }
+    } },
+    { SPELL_MIGHT, {
+        [](const monster&) {
+            return ai_action::good_or_impossible(!you.duration[DUR_MIGHT]);
+        },
+        [] (monster&, mon_spell_slot /*slot*/, bolt& /*beem*/) {
+            mprf(MSGCH_DURATION, "You feel very mighty all of a sudden.");
+            you.increase_duration(DUR_MIGHT, random_range(15, 25));
+        }
+    } },
+    { SPELL_INVISIBILITY, {
+        [](const monster&) {
+            return ai_action::good_or_impossible(!(you.duration[DUR_INVIS] || you.backlit()));
+        },
+        [] (monster&, mon_spell_slot /*slot*/, bolt& /*beem*/) {
+            mprf(MSGCH_DURATION, !you.duration[DUR_INVIS]
+                                    ? "You fade into invisibility!"
+                                    : "You fade further into invisibility.");
+            you.increase_duration(DUR_INVIS, random_range(10, 15), 100);
+        }
+    } },
+    { SPELL_BERSERKER_RAGE, {
+        [](const monster&) {
+            return ai_action::good_or_impossible(you.can_go_berserk(true, false, true));
+        },
+        [] (monster&, mon_spell_slot /*slot*/, bolt& /*beem*/) {
+            you.go_berserk(true);
+        }
+    } },
+    { SPELL_BATTLESPHERE, {
+        [](const monster&) {
+            return ai_action::good_or_impossible(!find_battlesphere(&you));
+        },
+        [] (monster& caster, mon_spell_slot /*slot*/, bolt& /*beem*/) {
+            cast_battlesphere(&you, mons_spellpower(caster, SPELL_BATTLESPHERE), false);
+        }
+    } },
+    { SPELL_MALIGN_GATEWAY, {
+        [](const monster&) {
+            return ai_action::good_or_impossible(can_cast_malign_gateway(you));
+        },
+        [] (monster&, mon_spell_slot /*slot*/, bolt& /*beem*/) {
+            cast_malign_gateway(&you, 200);
+        }
+    } },
+    { SPELL_OLGREBS_TOXIC_RADIANCE, {
+        [](const monster&) {
+            return ai_action::good_or_impossible(cast_toxic_radiance(&you, 100, false, true) == spret::success);
+        },
+        [] (monster& caster, mon_spell_slot /*slot*/, bolt& /*beem*/) {
+            cast_toxic_radiance(&you, mons_spellpower(caster, SPELL_OLGREBS_TOXIC_RADIANCE), false, false);
+        }
+    } },
+    { SPELL_POLAR_VORTEX, {
+        [](const monster&) {
+            return ai_action::good_or_impossible(!you.duration[DUR_VORTEX]);
+        },
+        [] (monster& caster, mon_spell_slot /*slot*/, bolt& /*beem*/) {
+            cast_polar_vortex(mons_spellpower(caster, SPELL_POLAR_VORTEX), false, true);
+        }
+    } },
+    { SPELL_TROGS_HAND, {
+        [](const monster&) {
+            return ai_action::good_or_impossible(!you.duration[DUR_TROGS_HAND]);
+        },
+        [] (monster& caster, mon_spell_slot /*slot*/, bolt& /*beem*/) {
+            trog_do_trogs_hand(mons_spellpower(caster, SPELL_TROGS_HAND));
+        }
+    } },
+};
+
+static const mons_spell_logic* _get_spell_logic(const monster& caster, spell_type spell)
+{
+    // Use marionette overrides when appropriate
+    if (caster.attitude() == ATT_MARIONETTE)
+    {
+        const mons_spell_logic* logic = map_find(marionette_spell_to_logic, spell);
+        if (logic)
+            return logic;
+    }
+
+    return map_find(spell_to_logic, spell);
+}
 
 /// Create the appropriate casting logic for a simple conjuration.
 static mons_spell_logic _conjuration_logic(spell_type spell)
@@ -712,7 +1277,7 @@ static mons_spell_logic _hex_logic(spell_type spell,
         };
     }
     return { calc_goodness, _fire_simple_beam, _zap_setup(spell),
-             MSPELL_LOGIC_NONE, power_hd_factor * ENCH_POW_FACTOR };
+             MSPELL_LOGIC_NONE, power_hd_factor };
 }
 
 /**
@@ -802,6 +1367,27 @@ static ai_action::goodness _foe_vitrify_goodness(const monster &caster)
     return _foe_effect_viable(caster, DUR_VITRIFIED, ENCH_VITRIFIED);
 }
 
+static ai_action::goodness _foe_soul_splinter_goodness(const monster &caster)
+{
+    const actor* foe = caster.get_foe();
+    ASSERT(foe);
+    return ai_action::good_or_impossible(foe->has_soul());
+}
+
+static ai_action::goodness _foe_siphon_essence_goodness(const monster &caster)
+{
+    vector<actor*> victims = _siphon_essence_victims(caster);
+    return ai_action::good_or_impossible(!victims.empty());
+}
+
+static ai_action::goodness _sojourning_bolt_goodness(const monster &caster)
+{
+    const actor* foe = caster.get_foe();
+    ASSERT(foe);
+    return ai_action::good_or_impossible(!(foe->is_player()
+                                           && you.props.exists(TELEPORTITIS_SOURCE)));
+}
+
 /**
  * Build a function to set up a beam to buff the caster.
  *
@@ -815,8 +1401,7 @@ static function<void(bolt&, const monster&, int)>
     return [flavour](bolt &beam, const monster &caster, int)
     {
         beam.flavour = flavour;
-        if (!mons_is_player_shadow(caster))
-            beam.target = caster.pos();
+        beam.target = caster.pos();
     };
 }
 
@@ -828,9 +1413,6 @@ static function<ai_action::goodness(const monster&)> _should_selfench(enchant_ty
 {
     return [ench](const monster &caster)
     {
-        // keep non-summoned pals with haste from spamming constantly
-        if (caster.friendly() && !caster.get_foe() && !caster.is_summoned())
-            return ai_action::bad();
         return ai_action::good_or_impossible(!caster.has_ench(ench));
     };
 }
@@ -870,15 +1452,14 @@ static function<void(bolt&, const monster&, int)> _zap_setup(spell_type spell)
 
 static void _setup_healing_beam(bolt &beam, const monster &caster)
 {
-    beam.damage   = dice_def(2, caster.spell_hd(SPELL_MINOR_HEALING) / 2);
+    beam.damage   = healing_beam_dice(caster.spell_hd(SPELL_MINOR_HEALING));
     beam.flavour  = BEAM_HEALING;
 }
 
 static void _setup_minor_healing(bolt &beam, const monster &caster, int)
 {
     _setup_healing_beam(beam, caster);
-    if (!mons_is_player_shadow(caster))
-        beam.target = caster.pos();
+    beam.target = caster.pos();
 }
 
 static void _setup_heal_other(bolt &beam, const monster &caster, int)
@@ -901,9 +1482,6 @@ static function<void(bolt&, const monster&, int)>
     return [targeter](bolt& beam, const monster& caster, int)
     {
         _setup_fake_beam(beam, caster);
-        // Your shadow keeps your targeting.
-        if (mons_is_player_shadow(caster))
-            return;
         beam.target = targeter(caster);
         beam.aimed_at_spot = true;  // to get noise to work properly
     };
@@ -911,12 +1489,9 @@ static function<void(bolt&, const monster&, int)>
 
 static void _cast_injury_mirror(monster &mons, mon_spell_slot /*slot*/, bolt&)
 {
-    const string msg
-        = make_stringf(" offers %s to %s, and fills with unholy energy.",
-                       mons.pronoun(PRONOUN_REFLEXIVE).c_str(),
-                       god_name(mons.god).c_str());
-    simple_monster_message(mons, msg.c_str(), MSGCH_MONSTER_SPELL);
-    mons.add_ench(mon_enchant(ENCH_MIRROR_DAMAGE, 0, &mons,
+    const string msg = make_stringf(" is filled with unearthly specular energy.");
+    simple_monster_message(mons, msg.c_str(), false, MSGCH_MONSTER_SPELL);
+    mons.add_ench(mon_enchant(ENCH_MIRROR_DAMAGE, &mons,
                               random_range(7, 9) * BASELINE_DELAY));
     mons.props[MIRROR_RECAST_KEY].get_int()
         = you.elapsed_time + 150 + random2(60);
@@ -951,11 +1526,11 @@ static void _cast_brain_bite(monster &caster, mon_spell_slot slot, bolt&)
         if (you.magic_points <= you.max_magic_points / 5)
         {
             dam_multiplier = 2;
-            mprf("Something gnaws heavily on your mind!");
+            mpr("Something gnaws heavily on your mind!");
             xom_is_stimulated(30);
         }
         else
-            mprf("Something gnaws on your mind!");
+            mpr("Something gnaws on your mind!");
 
     }
     else
@@ -964,10 +1539,10 @@ static void _cast_brain_bite(monster &caster, mon_spell_slot slot, bolt&)
         if (mon_foe->has_ench(ENCH_ANTIMAGIC))
         {
             dam_multiplier = 2;
-            simple_monster_message(*foe->as_monster(), "'s mind is heavily gnawed upon.");
+            simple_monster_message(*foe->as_monster(), " mind is heavily gnawed upon.", true);
         }
         else
-            simple_monster_message(*foe->as_monster(), "'s mind is gnawed upon.");
+            simple_monster_message(*foe->as_monster(), " mind is gnawed upon.", true);
     }
 
     foe->hurt(&caster, (4 + random2avg(5, 2)) * dam_multiplier,
@@ -984,10 +1559,99 @@ static void _cast_brain_bite(monster &caster, mon_spell_slot slot, bolt&)
         }
     }
     else
+        foe->drain_magic(&caster, mons_spellpower(caster, slot.spell));
+}
+
+static void _cast_draining_gaze(monster &caster, mon_spell_slot, bolt&)
+{
+    actor* foe = caster.get_foe();
+    ASSERT(foe);
+    int drain = 0;
+
+    if (foe->is_player())
     {
-        enchant_actor_with_flavour(foe, &caster, BEAM_DRAIN_MAGIC,
-                                   mons_spellpower(caster, slot.spell));
+        // 10% of max HP post-draining: takes 8 casts to drain to 50% at rN0,
+        // 15 at rN+, and 29 at rN++. No minimum amount.
+        drain = 75 * you.hp_max / (you.hp_max - you.hp_max_adj_temp);
+        flash_tile(caster.pos(), CYAN, 0, TILE_BOLT_DRAINING_SMIRK);
+        flash_tile(foe->pos(), CYAN,
+                   180 + (75 * -you.hp_max_adj_temp / you.hp_max),
+                   TILE_BOLT_DRAINING_GAZE);
+        drain_player(drain, false, false, false);
     }
+    else
+    {
+        // 20% of HD draining, with a minimum of draining twice.
+        flash_tile(foe->pos(), CYAN, 60, TILE_BOLT_DRAINING_GAZE);
+        monster* m_foe = foe->as_monster();
+        drain = max(div_round_up(m_foe->get_experience_level()
+                                 - m_foe->get_ench(ENCH_DRAINED).degree, 5), 2);
+        if (m_foe->add_ench(mon_enchant(ENCH_DRAINED, &you, random_range(60, 150), drain)))
+            simple_monster_message(*m_foe, " is drained!");
+
+        _whack(caster, *foe);
+    }
+}
+
+static void _cast_beckoning_gale(monster &caster, mon_spell_slot, bolt&)
+{
+    actor* foe = caster.get_foe();
+    ASSERT(foe);
+
+    bool moved = false;
+    const int pow = mons_spellpower(caster, SPELL_BECKONING_GALE);
+
+    int damage_taken = zap_damage(ZAP_BECKONING_GALE, pow, true).roll();
+
+    if (you.see_cell(foe->pos()))
+        flash_tile(foe->pos(), WHITE, 60, TILE_BOLT_BECKONING_GALE);
+
+    if (!foe->is_stationary())
+    {
+        // Just two spaces- not as dramatic as Harpoon Shot since it's
+        // unavoidable, and not meant to compare to incarcerators.
+        const int max_move = 2;
+
+        for (int i = 0; i < max_move; i++)
+        {
+            // Calculate what is 'backwards' from the attacker's perspective,
+            // relative to the defender.
+            const coord_def shift = -(foe->pos() - caster.pos()).sgn();
+            const coord_def new_foe_pos = foe->pos() + shift;
+
+            // Abort if there isn't habitable empty space at the endpoint of
+            // the defender's move, or if something else is interfering with it.
+            if (!foe->is_habitable(new_foe_pos)
+                || (new_foe_pos != caster.pos() && actor_at(new_foe_pos))
+                || foe->is_player() && need_expiration_warning(new_foe_pos)
+                || foe->is_constricted()
+                || foe->resists_dislodge("being dragged"))
+            {
+                continue;
+            }
+
+            place_cloud(CLOUD_DUST, foe->pos(), random_range(2, 3), &caster);
+            foe->move_to(new_foe_pos, MV_DEFAULT, true);
+            moved = true;
+        }
+    }
+
+    if (moved)
+    {
+        mprf("A beckoning whirlwind drags %s forward!",
+            foe->name(DESC_THE).c_str());
+    }
+    else
+    {
+        mprf("A beckoning whirlwind swirls around %s.",
+            foe->name(DESC_THE).c_str());
+    }
+
+    foe->hurt(&caster, foe->apply_ac(damage_taken),
+              BEAM_MISSILE, KILLED_BY_BEAM, "", "by a beckoning gale");
+    _whack(caster, *foe);
+
+    foe->finalise_movement();
 }
 
 static void _cast_grasping_roots(monster &caster, mon_spell_slot, bolt&)
@@ -999,8 +1663,13 @@ static void _cast_grasping_roots(monster &caster, mon_spell_slot, bolt&)
     const int turns = 1 + random_range(div_rand_round(pow, 20),
                                        div_rand_round(pow, 12) + 1);
     dprf("Grasping roots turns: %d", turns);
-    mpr("Roots burst forth from the earth!");
     start_ranged_constriction(caster, *foe, turns, CONSTRICT_ROOTS);
+}
+
+static void _regen_monster(monster* mon, monster* source, int dur)
+{
+    mon->add_ench(mon_enchant(ENCH_REGENERATION, source, dur), false);
+    bolt::visual_beam(mon->pos(), mon->pos(), 5, ETC_HOLY).fire();
 }
 
 static void _cast_regenerate_other(monster* caster)
@@ -1009,7 +1678,8 @@ static void _cast_regenerate_other(monster* caster)
     monster* targ = nullptr;
     for (monster_near_iterator mi(caster, LOS_NO_TRANS); mi; ++mi)
     {
-        if (mons_aligned(caster, *mi) && mi->hit_points < mi->max_hit_points
+        if (*mi != caster
+            && mons_aligned(caster, *mi) && mi->hit_points < mi->max_hit_points
             && !mi->has_ench(ENCH_REGENERATION))
         {
             if (one_chance_in(++seen))
@@ -1019,25 +1689,230 @@ static void _cast_regenerate_other(monster* caster)
 
     if (targ != nullptr)
     {
-        simple_monster_message(*targ, "'s wounds begin to rapidly close.");
-
         const int pow = mons_spellpower(*caster, SPELL_REGENERATE_OTHER);
         int dur = (4 + roll_dice(2, pow / 20)) * BASELINE_DELAY;
-        targ->add_ench(mon_enchant(ENCH_REGENERATION, 0, caster, dur));
-
-        // Animate visuals
-        bolt beam;
-        beam.source = targ->pos();
-        beam.target = targ->pos();
-        beam.colour = ETC_HOLY;
-        beam.range = LOS_RADIUS;
-        beam.aimed_at_spot = true;
-        beam.flavour = BEAM_VISUAL;
-        beam.draw_delay = 3;
-        beam.fire();
+        simple_monster_message(*targ, " wounds begin to rapidly close.", true);
+        _regen_monster(targ, caster, dur);
     }
 }
 
+static void _cast_touch_of_paradox(monster* caster)
+{
+    int seen = 0;
+    monster* targ = nullptr;
+
+    for (monster_near_iterator mi(caster, LOS_NO_TRANS); mi; ++mi)
+    {
+        if (*mi != caster && mons_aligned(caster, *mi)
+            && mons_has_attacks(*mi->as_monster())
+            && !mi->has_ench(ENCH_PARADOX_TOUCHED))
+        {
+            if (one_chance_in(++seen))
+                targ = *mi;
+        }
+    }
+
+    if (targ != nullptr)
+    {
+        const int pow = mons_spellpower(*caster, SPELL_TOUCH_OF_PARADOX);
+        int dur = (4 + roll_dice(2, pow / 20)) * BASELINE_DELAY;
+        flash_tile(targ->pos(), MAGENTA, 120, TILE_BOLT_CORRUPTION);
+        simple_monster_message(*targ, " is touched by paradox!");
+        targ->add_ench(mon_enchant(ENCH_PARADOX_TOUCHED, caster, dur));
+    }
+}
+
+static void _cast_mass_regeneration(monster* caster)
+{
+    vector<monster*> targs;
+    for (monster_near_iterator mi(caster, LOS_NO_TRANS); mi; ++mi)
+        if (mons_aligned(caster, *mi))
+            targs.push_back(*mi);
+
+    if (targs.empty())
+        return;
+
+    const int pow = mons_spellpower(*caster, SPELL_MASS_REGENERATION);
+    int dur = (3 + roll_dice(2, pow / 25)) * BASELINE_DELAY;
+    simple_monster_message(*caster, " allies begin to heal rapidly.", true);
+    for (monster* mon : targs)
+        _regen_monster(mon, caster, dur);
+}
+
+static bool _cast_seismic_stomp(const monster& caster, bolt& beam, bool check_only)
+{
+    const int range = spell_range(SPELL_SEISMIC_STOMP);
+    vector<actor*> targs;
+    for (actor_near_iterator mi(&caster, LOS_NO_TRANS); mi; ++mi)
+    {
+        if (grid_distance(mi->pos(), caster.pos()) <= range
+            && !mi->is_firewood()
+            && could_harm_enemy(&caster, *mi))
+        {
+            if (check_only)
+                return true;
+
+            targs.push_back(*mi);
+        }
+    }
+
+    if (targs.empty())
+        return false;
+
+    const int pow = mons_spellpower(caster, SPELL_SEISMIC_STOMP);
+    const unsigned int num_targs = 2 + div_rand_round((int)max(0, pow - 50), 40);
+    shuffle_array(targs);
+    for (size_t i = 0; i < targs.size() && i < num_targs; ++i)
+    {
+        if (you.see_cell(targs[i]->pos()))
+            flash_tile(targs[i]->pos(), YELLOW, 0);
+    }
+    animation_delay(50, true);
+
+    beam.animate = false;
+    for (size_t i = 0; i < targs.size() && i < num_targs; ++i)
+    {
+        if (!targs[i]->alive())
+            continue;
+
+        beam.source = targs[i]->pos();
+        beam.target = targs[i]->pos();
+        beam.fire();
+
+        if (monster* mon = targs[i]->as_monster())
+        {
+            if (mon->alive() && !mon->airborne() && one_chance_in(3))
+            {
+                simple_monster_message(*mon, " stumbles on the uneven ground.");
+                mon->speed_increment -= random_range(10, 13);
+            }
+        }
+    }
+
+    return true;
+}
+
+static bool _cast_landbreaker(const monster& caster, bolt& beam, bool check_only)
+{
+    vector<actor*> targs;
+    for (actor_near_iterator mi(&caster, LOS_NO_TRANS); mi; ++mi)
+    {
+        if (!mi->is_firewood() && could_harm_enemy(&caster, *mi))
+        {
+            if (check_only)
+                return true;
+
+            targs.push_back(*mi);
+        }
+    }
+
+    if (targs.empty())
+        return false;
+
+    // Just in case something kills in along the way.
+    const coord_def caster_pos = caster.pos();
+    const int pow = mons_spellpower(caster, SPELL_LANDBREAKER);
+    const unsigned int num_targs = 2 + div_rand_round((int)max(0, pow - 50), 40);
+    shuffle_array(targs);
+    for (size_t i = 0; i < targs.size() && i < num_targs; ++i)
+    {
+        if (you.see_cell(targs[i]->pos()))
+            flash_tile(targs[i]->pos(), YELLOW, 0);
+    }
+    animation_delay(50, true);
+
+    beam.animate = false;
+
+    mgen_data rubble(MONS_PILE_OF_DEBRIS, BEH_COPY, coord_def(), MHITNOT);
+    rubble.hd = 2;
+    rubble.set_range(0, 0);
+    rubble.set_summoned(&caster, SPELL_LANDBREAKER, 40, false, false);
+
+    int rubble_made = 0;
+    for (size_t i = 0; i < targs.size() && i < num_targs; ++i)
+    {
+        if (!targs[i]->alive())
+            continue;
+
+        beam.source = targs[i]->pos();
+        beam.target = targs[i]->pos();
+        beam.fire();
+
+        // Place rubble 'behind' the target, relative to the caster.
+        const coord_def aim((targs[i]->pos() - caster_pos) + targs[i]->pos());
+        vector<coord_def> spots = get_wall_ring_spots(targs[i]->pos(), aim, random_range(3, 5));
+        for (coord_def& spot : spots)
+        {
+            if (actor_at(spot))
+                continue;
+
+            rubble.pos = spot;
+            rubble.summon_duration = random_range(20, 60);
+            if (create_monster(rubble))
+                rubble_made++;
+        }
+    }
+
+    // Place some additional rumble at random locations.
+    const int bonus_rubble = max(0, 8 - rubble_made);
+    rubble.pos = caster_pos;
+    rubble.set_range(4, 7, 1);
+    for (int i = 0; i < bonus_rubble; ++i)
+    {
+        rubble.summon_duration = random_range(20, 60);
+        create_monster(rubble);
+    }
+
+    return true;
+}
+
+static vector<actor*> _siphon_essence_victims (const actor& caster) {
+
+    vector<actor*> victims;
+
+    for (actor_near_iterator acti(caster.pos(), LOS_NO_TRANS); acti; ++acti)
+    {
+        if (grid_distance(caster.pos(), acti->pos()) <= siphon_essence_range()
+            && !acti->res_torment() && !acti->is_peripheral()
+            && could_harm_enemy(&caster, *acti))
+        {
+            victims.push_back(*acti);
+        }
+    }
+
+    return victims;
+}
+
+// XXX: Unite with siphon_essence in ability.cc?
+static void _cast_siphon_essence(monster &caster, mon_spell_slot, bolt&)
+{
+    int damage = 0;
+    bool seen = false;
+
+    if (you.see_cell(caster.pos()))
+    {
+        targeter_radius hitfunc(&caster, LOS_SOLID, 2);
+        flash_view_delay(UA_MONSTER, DARKGREY, 200, 0, &hitfunc);
+        seen = true;
+    }
+
+    vector<actor*> victims = _siphon_essence_victims(caster);
+
+    for (actor* victim : victims)
+        damage += torment_actor(victim, &caster, TORMENT_SPELL);
+
+    if (caster.hit_points != caster.max_hit_points && damage > 0)
+    {
+        int cap = 19 + caster.spell_hd(SPELL_SIPHON_ESSENCE) * 1.5;
+        int heal = div_rand_round(min(damage, cap) * 2, 3);
+        caster.heal(heal);
+
+        if (seen)
+            mprf("Stolen life floods into %s!", caster.name(DESC_THE).c_str());
+        else
+            mpr("Stolen life floods into an unseen void!");
+    }
+}
 
 /// Is the given full-LOS attack spell worth casting for the given monster?
 static bool _los_spell_worthwhile(const monster &mons, spell_type spell)
@@ -1055,7 +1930,6 @@ static void _setup_fake_beam(bolt& beam, const monster&, int)
     // we'll ignore that. We need some damage on the tracer so the monster
     // doesn't think the spell is useless against other monsters.
     beam.damage   = CONVENIENT_NONZERO_DAMAGE;
-    beam.range    = LOS_RADIUS;
 }
 
 /**
@@ -1063,20 +1937,20 @@ static void _setup_fake_beam(bolt& beam, const monster&, int)
  *
  * @param summoner      The monster doing the summoning.
  * @param mtyp          The type of monster to summon.
- * @param dur           The duration for which the monster should last.
- *                      Not in aut or turns; nonlinear. Sorry!
+ * @param dur           The duration for which the monster should last (in aut).
  * @param slot          The spell & slot flags.
+ * @param abjurable     Whether the monster is an abjurable summon.
  * @return              The summoned creature, if any.
  */
 
 static monster* _summon(const monster &summoner, monster_type mtyp, int dur,
-                        mon_spell_slot slot)
+                        mon_spell_slot slot, bool abjurable = true)
 {
     const god_type god = _find_god(summoner, slot.flags);
     return create_monster(
             mgen_data(mtyp, SAME_ATTITUDE((&summoner)), summoner.pos(),
-                      summoner.foe)
-            .set_summoned(&summoner, dur, slot.spell, god));
+                      summoner.foe, MG_NONE, god)
+            .set_summoned(&summoner, slot.spell, dur, abjurable));
 }
 
 void init_mons_spells()
@@ -1144,12 +2018,14 @@ static bool _flavour_benefits_monster(beam_type flavour, monster& monster)
     case BEAM_RESISTANCE:
         return !monster.has_ench(ENCH_RESISTANCE);
 
+    case BEAM_DOUBLE_VIGOUR:
+        return !monster.has_ench(ENCH_DOUBLED_VIGOUR);
+
     case BEAM_CONCENTRATE_VENOM:
         return !monster.has_ench(ENCH_CONCENTRATE_VENOM)
                && (monster.has_spell(SPELL_SPIT_POISON)
                    || monster.has_attack_flavour(AF_POISON)
-                   || monster.has_attack_flavour(AF_POISON_STRONG)
-                   || monster.has_attack_flavour(AF_REACH_STING));
+                   || monster.has_attack_flavour(AF_POISON_STRONG));
 
     default:
         return false;
@@ -1166,14 +2042,14 @@ static bool _flavour_benefits_monster(beam_type flavour, monster& monster)
  */
 static bool _monster_will_buff(const monster &caster, const monster &targ)
 {
-    if (mons_is_firewood(targ))
+    if (targ.is_firewood())
         return false;
 
     if (!mons_aligned(&targ, &caster))
         return false;
 
     // don't buff only temporarily-aligned pals (charmed, hexed)
-    if (!mons_atts_aligned(caster.temp_attitude(), targ.real_attitude()))
+    if (!mons_atts_aligned(caster.attitude(), targ.base_attitude))
         return false;
 
     if (caster.type == MONS_IRONBOUND_CONVOKER
@@ -1202,7 +2078,7 @@ static monster* _get_allied_target(const monster &caster, bolt &tracer)
     monster* selected_target = nullptr;
     int min_distance = tracer.range;
 
-    for (monster_near_iterator targ(&caster, LOS_NO_TRANS); targ; ++targ)
+    for (monster_near_iterator targ(&caster, LOS_SOLID_SEE); targ; ++targ)
     {
         if (*targ == &caster
             || !_monster_will_buff(caster, **targ)
@@ -1217,8 +2093,9 @@ static monster* _get_allied_target(const monster &caster, bolt &tracer)
         {
             // Make sure we won't hit someone other than we're aiming at.
             tracer.target = targ->pos();
-            fire_tracer(&caster, tracer);
-            if (!mons_should_fire(tracer)
+            targeting_tracer target_tracer;
+            fire_tracer(&caster, target_tracer, tracer);
+            if (!mons_should_fire(tracer, target_tracer)
                 || tracer.path_taken.back() != tracer.target)
             {
                 continue;
@@ -1243,7 +2120,7 @@ static bool _set_hex_target(monster* caster, bolt& pbolt)
     if (!foe)
         return false;
 
-    for (monster_near_iterator targ(caster, LOS_NO_TRANS); targ; ++targ)
+    for (monster_near_iterator targ(caster, LOS_SOLID_SEE); targ; ++targ)
     {
         if (*targ == caster)
             continue;
@@ -1255,7 +2132,7 @@ static bool _set_hex_target(monster* caster, bolt& pbolt)
         if (mons_aligned(*targ, foe)
             && !targ->has_ench(ENCH_CHARM)
             && !targ->has_ench(ENCH_HEXED)
-            && !mons_is_firewood(**targ)
+            && !targ->is_firewood()
             && !_flavour_benefits_monster(pbolt.flavour, **targ))
         {
             got_target = true;
@@ -1266,8 +2143,9 @@ static bool _set_hex_target(monster* caster, bolt& pbolt)
         {
             // Make sure we won't hit an invalid target with this aim.
             pbolt.target = targ->pos();
-            fire_tracer(caster, pbolt);
-            if (!mons_should_fire(pbolt)
+            targeting_tracer tracer;
+            fire_tracer(caster, tracer, pbolt);
+            if (!mons_should_fire(pbolt, tracer)
                 || pbolt.path_taken.back() != pbolt.target)
             {
                 continue;
@@ -1313,20 +2191,22 @@ static int _mons_power_hd_factor(spell_type spell)
     switch (spell)
     {
         case SPELL_CAUSE_FEAR:
-            return 18 * ENCH_POW_FACTOR;
+            return 18;
 
-        case SPELL_DOOM_HOWL:
+        case SPELL_OBLIVION_HOWL:
         case SPELL_MESMERISE:
-            return 10 * ENCH_POW_FACTOR;
+        case SPELL_BOULDER:
+            return 10;
 
         case SPELL_SIREN_SONG:
         case SPELL_AVATAR_SONG:
-            return 9 * ENCH_POW_FACTOR;
+            return 9;
 
         case SPELL_MASS_CONFUSION:
         case SPELL_CONFUSION_GAZE:
-            return 8 * ENCH_POW_FACTOR;
+            return 8;
 
+        case SPELL_SLEETSTRIKE:
         case SPELL_CALL_DOWN_LIGHTNING:
             return 16;
 
@@ -1334,7 +2214,8 @@ static int _mons_power_hd_factor(spell_type spell)
         case SPELL_FREEZE:
         case SPELL_FULMINANT_PRISM:
         case SPELL_IGNITE_POISON:
-        case SPELL_HELLFIRE_MORTAR:
+        case SPELL_ARCJOLT:
+        case SPELL_STICKY_FLAME:
             return 8;
 
         case SPELL_MONSTROUS_MENAGERIE:
@@ -1342,15 +2223,19 @@ static int _mons_power_hd_factor(spell_type spell)
         case SPELL_IRRADIATE:
         case SPELL_FOXFIRE:
         case SPELL_MANIFOLD_ASSAULT:
+        case SPELL_SHADOW_PRISM:
+        case SPELL_SPLINTERFROST_SHELL:
             return 6;
 
         case SPELL_SUMMON_DRAGON:
         case SPELL_SUMMON_HYDRA:
         case SPELL_MARTYRS_KNELL:
+        case SPELL_HELLFIRE_MORTAR:
             return 5;
 
         case SPELL_CHAIN_OF_CHAOS:
         case SPELL_STICKS_TO_SNAKES:
+        case SPELL_PHALANX_BEETLE:
             return 4;
 
         default:
@@ -1392,11 +2277,23 @@ bool mons_spell_is_spell(spell_type spell)
  * @param hd        The spell_hd of the given monster.
  * @return          A spellpower value for the spell.
  */
-int mons_power_for_hd(spell_type spell, int hd)
+static int _mons_power_for_hd(spell_type spell, int hd)
 {
     const int power = hd * _mons_power_hd_factor(spell);
     if (spell == SPELL_PAIN)
-        return max(50 * ENCH_POW_FACTOR, power);
+        return max(50, power);
+    return power;
+}
+
+static int _mons_spellpower(spell_type spell, monster_type mon, int hd,
+                            int spell_hd)
+{
+    const int power = _mons_power_for_hd(spell, mons_spell_is_spell(spell)
+                                                ? spell_hd : hd);
+    if (spell == SPELL_SEARING_BREATH && mon == MONS_XTAHUA)
+        return power * 3 / 2;
+    if (spell == SPELL_COLD_BREATH && mons_is_draconian(mon))
+        return power * 5 / 6;
     return power;
 }
 
@@ -1410,41 +2307,23 @@ int mons_power_for_hd(spell_type spell, int hd)
  */
 int mons_spellpower(const monster &mons, spell_type spell)
 {
-    return mons_power_for_hd(spell, mons.spell_hd(spell));
+    return _mons_spellpower(spell, mons.type, mons.get_hit_dice(),
+                            mons.spell_hd(spell));
 }
 
-/**
- * What power does the given monster cast the given enchantment with?
- *
- * @param spell     The spell in question.
- * @param mons      The monster in question.
- * @param cap       The maximum power of the spell.
- * @return          A spellpower value for the spell, with ENCH_POW_FACTOR
- *                  removed & capped at maximum spellpower.
- */
-static int _ench_power(spell_type spell, const monster &mons)
+int mons_spellpower(const monster_info &mi, spell_type spell)
 {
-    const int cap = 200;
-    return min(cap, mons_spellpower(mons, spell) / ENCH_POW_FACTOR);
+    return _mons_spellpower(spell, mi.type, mi.hd, mi.spell_hd(spell));
 }
 
-int mons_spell_range(const monster &mons, spell_type spell)
+// Returns the power with which a monster of a given HD casts a spell via a wand.
+int mons_wand_power(int hd, spell_type spell)
 {
-    return mons_spell_range_for_hd(spell, mons.spell_hd());
-}
+    const int base_power = 30 + hd;
 
-/**
- * How much range does a monster of the given spell HD have with the given
- * spell?
- *
- * @param spell     The spell in question.
- * @param hd        The monster's effective HD for spellcasting purposes.
- * @return          -1 if the spell has an undefined range; else its range.
- */
-int mons_spell_range_for_hd(spell_type spell, int hd)
-{
-    const int power = mons_power_for_hd(spell, hd);
-    return spell_range(spell, power, false);
+    // Apply power scaling factor that would be used for this spell normally,
+    // in monster hands.
+    return base_power * _mons_power_for_hd(spell, 1) / 12;
 }
 
 /**
@@ -1504,15 +2383,15 @@ bolt mons_spell_beam(const monster* mons, spell_type spell_cast, int power,
     beam.colour       = 255;
     beam.hit          = -1;
     beam.damage       = dice_def(1, 0);
-    beam.ench_power   = max(1, power / ENCH_POW_FACTOR); // U G H
+    beam.ench_power   = max(1, power);
     beam.glyph        = 0;
     beam.flavour      = BEAM_NONE;
-    beam.thrower      = KILL_MISC;
+    beam.thrower      = KILL_NON_ACTOR;
     beam.pierce       = false;
     beam.is_explosion = false;
-    beam.attitude     = mons_attitude(*mons);
+    beam.attitude     = mons->attitude();
 
-    beam.range = mons_spell_range(*mons, spell_cast);
+    beam.range = spell_range(spell_cast, mons, power);
 
     spell_type real_spell = spell_cast;
 
@@ -1535,10 +2414,7 @@ bolt mons_spell_beam(const monster* mons, spell_type spell_cast, int power,
     beam.source_id = mons->mid;
     beam.source_name = mons->name(DESC_A, true);
 
-    if (!mons_spell_is_spell(real_spell))
-        power = mons_power_for_hd(real_spell, mons->get_hit_dice());
-
-    const mons_spell_logic* logic = map_find(spell_to_logic, spell_cast);
+    const mons_spell_logic* logic = _get_spell_logic(*mons, spell_cast);
     if (logic && logic->setup_beam)
         logic->setup_beam(beam, *mons, power);
 
@@ -1584,7 +2460,9 @@ bolt mons_spell_beam(const monster* mons, spell_type spell_cast, int power,
     case SPELL_STEAM_BALL:
     case SPELL_TELEPORT_OTHER:
     case SPELL_SANDBLAST:
+    case SPELL_THROW_BOLAS:
     case SPELL_HARPOON_SHOT:
+    case SPELL_SOJOURNING_BOLT:
     case SPELL_THROW_PIE:
     case SPELL_NOXIOUS_CLOUD:
     case SPELL_POISONOUS_CLOUD:
@@ -1606,14 +2484,20 @@ bolt mons_spell_beam(const monster* mons, spell_type spell_cast, int power,
     case SPELL_STUNNING_BURST:
     case SPELL_MALIGN_OFFERING:
     case SPELL_BOLT_OF_DEVASTATION:
+    case SPELL_BOLT_OF_ANTIMAGIC:
     case SPELL_BORGNJORS_VILE_CLUTCH:
-    case SPELL_CRYSTALLIZING_SHOT:
+    case SPELL_CRYSTALLISING_SHOT:
     case SPELL_HELLFIRE_MORTAR:
+    case SPELL_MAGMA_BARRAGE:
+    case SPELL_SHADOW_TORPOR:
+    case SPELL_HURL_TORCHLIGHT:
+    case SPELL_DOOM_BOLT:
+    case SPELL_WARP_BODY:
+    case SPELL_ACID_BALL:
+    case SPELL_FLAMING_CLOUD:
+    case SPELL_CHAOS_BREATH:
+    case SPELL_FREEZING_GUST:
         zappy(spell_to_zap(real_spell), power, true, beam);
-        break;
-
-    case SPELL_FREEZING_CLOUD: // battlesphere special-case
-        zappy(ZAP_FREEZING_BLAST, power, true, beam);
         break;
 
     case SPELL_MALMUTATE:
@@ -1664,20 +2548,11 @@ bolt mons_spell_beam(const monster* mons, spell_type spell_cast, int power,
         break;
 
     case SPELL_SEARING_BREATH:
-        if (mons && mons->type == MONS_XTAHUA)
-            power = power * 3/2;
         zappy(spell_to_zap(real_spell), power, true, beam);
         beam.aux_source  = "blast of searing breath";
         break;
 
-    case SPELL_CHAOS_BREATH:
-        zappy(spell_to_zap(real_spell), power, true, beam);
-        beam.aux_source   = "blast of chaotic breath";
-        break;
-
     case SPELL_COLD_BREATH:
-        if (mons && mons_is_draconian(mons->type))
-            power = power * 2 / 3;
         zappy(spell_to_zap(real_spell), power, true, beam);
         beam.aux_source = "blast of icy breath";
         beam.short_name = "frost";
@@ -1709,6 +2584,15 @@ bolt mons_spell_beam(const monster* mons, spell_type spell_cast, int power,
         beam.hit      = 22 + power / 20;
         break;
 
+    case SPELL_GREATER_ENSNARE:
+        beam.name     = "stream of webbing";
+        beam.colour   = WHITE;
+        beam.glyph    = dchar_glyph(DCHAR_FIRED_MISSILE);
+        beam.flavour  = BEAM_ENSNARE;
+        beam.hit      = 22 + power / 12;
+        beam.aimed_at_spot = true;
+        break;
+
     case SPELL_SPECTRAL_CLOUD:
         beam.name     = "spectral mist";
         beam.damage   = dice_def(0, 1);
@@ -1728,23 +2612,9 @@ bolt mons_spell_beam(const monster* mons, spell_type spell_cast, int power,
         beam.flavour    = BEAM_COLD;
         break;
 
-    case SPELL_SHADOW_BOLT:
-        beam.name     = "shadow bolt";
-        beam.pierce   = true;
-        // deliberate fall-through
-    case SPELL_SHADOW_SHARD:
-        if (real_spell == SPELL_SHADOW_SHARD)
-            beam.name  = "shadow shard";
-        beam.damage   = dice_def(3, 8 + power / 11);
-        beam.colour   = MAGENTA;
-        beam.flavour  = BEAM_MMISSILE;
-        beam.hit      = 17 + power / 25;
-        break;
-
-    case SPELL_FLAMING_CLOUD:
+    case SPELL_RAVENOUS_SWARM:
         zappy(spell_to_zap(real_spell), power, true, beam);
-        beam.aux_source   = "blast of fiery breath";
-        beam.short_name   = "flames";
+        beam.hit_verb     = "envelops";
         break;
 
     case SPELL_THROW_BARBS:
@@ -1755,7 +2625,7 @@ bolt mons_spell_beam(const monster* mons, spell_type spell_cast, int power,
     case SPELL_DEATH_RATTLE:
         beam.name     = "vile air";
         beam.colour   = DARKGREY;
-        beam.damage   = dice_def(2, 4);
+        beam.damage   = death_rattle_damage();
         beam.hit      = AUTOMATIC_HIT;
         beam.flavour  = BEAM_DEATH_RATTLE;
         beam.foe_ratio = 30;
@@ -1787,10 +2657,13 @@ bolt mons_spell_beam(const monster* mons, spell_type spell_cast, int power,
     // Hack so beam.cc allows us to correctly use that function
     case SPELL_UPHEAVAL:
         beam.flavour     = BEAM_RANDOM;
-        beam.damage      = dice_def(3, 24);
+        beam.damage      = upheaval_damage();
         beam.hit         = AUTOMATIC_HIT;
         beam.glyph       = dchar_glyph(DCHAR_EXPLOSION);
         beam.ex_size     = 1;
+        // A little lower than normal, so a stormcaller is willing to blast at
+        // least a single summoned drake alongside the player.
+        beam.foe_ratio   = 70;
         break;
 
     case SPELL_ERUPTION:
@@ -1841,7 +2714,7 @@ bolt mons_spell_beam(const monster* mons, spell_type spell_cast, int power,
 
     // Avoid overshooting and potentially hitting the player.
     // Piercing beams' tracers already account for this.
-    if (mons->temp_attitude() == ATT_FRIENDLY && !beam.pierce)
+    if (mons->attitude() == ATT_FRIENDLY && !beam.pierce)
         beam.aimed_at_spot = true;
 
     return beam;
@@ -1887,7 +2760,7 @@ bool setup_mons_cast(const monster* mons, bolt &pbolt, spell_type spell_cast,
 #endif
     case SPELL_CALL_IMP:
     case SPELL_SUMMON_MINOR_DEMON:
-    case SPELL_SUMMON_UFETUBUS:
+    case SPELL_UFETUBI_SWARM:
     case SPELL_SUMMON_SIN_BEAST:  // Geryon
     case SPELL_SUMMON_UNDEAD:
     case SPELL_SUMMON_ICE_BEAST:
@@ -1903,10 +2776,7 @@ bool setup_mons_cast(const monster* mons, bolt &pbolt, spell_type spell_cast,
     case SPELL_SUMMON_GREATER_DEMON:
     case SPELL_BROTHERS_IN_ARMS:
     case SPELL_BERSERKER_RAGE:
-    case SPELL_SPRINT:
-#if TAG_MAJOR_VERSION == 34
-    case SPELL_SWIFTNESS:
-#endif
+    case SPELL_FLEETFOOT:
     case SPELL_CREATE_TENTACLES:
     case SPELL_CHAIN_LIGHTNING:    // the only user is reckless
     case SPELL_CHAIN_OF_CHAOS:
@@ -1916,10 +2786,11 @@ bool setup_mons_cast(const monster* mons, bolt &pbolt, spell_type spell_cast,
     case SPELL_SILENCE:
     case SPELL_AWAKEN_FOREST:
     case SPELL_DRUIDS_CALL:
+    case SPELL_SUMMON_MORTAL_CHAMPION:
     case SPELL_SUMMON_HOLIES:
     case SPELL_SUMMON_DRAGON:
     case SPELL_SUMMON_HYDRA:
-    case SPELL_FIRE_SUMMON:
+    case SPELL_HELLFIRE_COURT:
 #if TAG_MAJOR_VERSION == 34
     case SPELL_DEATHS_DOOR:
     case SPELL_OZOCUBUS_ARMOUR:
@@ -1934,51 +2805,54 @@ bool setup_mons_cast(const monster* mons, bolt &pbolt, spell_type spell_cast,
     case SPELL_MASS_CONFUSION:
     case SPELL_ENGLACIATION:
     case SPELL_AWAKEN_VINES:
-    case SPELL_WALL_OF_BRAMBLES:
+    case SPELL_CAGE_OF_BRAMBLES:
     case SPELL_WIND_BLAST:
     case SPELL_SUMMON_VERMIN:
     case SPELL_POLAR_VORTEX:
     case SPELL_DISCHARGE:
     case SPELL_IGNITE_POISON:
-    case SPELL_BLACK_MARK:
+    case SPELL_SIGN_OF_RUIN:
     case SPELL_BLINK_ALLIES_AWAY:
     case SPELL_PHANTOM_MIRROR:
     case SPELL_SUMMON_MANA_VIPER:
     case SPELL_SUMMON_SCORPIONS:
     case SPELL_SUMMON_EMPEROR_SCORPIONS:
+    case SPELL_MURKY_LEGION:
     case SPELL_BATTLECRY:
     case SPELL_WARNING_CRY:
     case SPELL_HUNTING_CALL:
     case SPELL_SEAL_DOORS:
     case SPELL_BERSERK_OTHER:
-    case SPELL_SPELLFORGED_SERVITOR:
+    case SPELL_SPELLSPARK_SERVITOR:
     case SPELL_THROW_ALLY:
     case SPELL_CORRUPTING_PULSE:
     case SPELL_SIREN_SONG:
     case SPELL_AVATAR_SONG:
-    case SPELL_REPEL_MISSILES:
+    case SPELL_DEFLECT_MISSILES:
     case SPELL_SUMMON_SCARABS:
     case SPELL_CLEANSING_FLAME:
     case SPELL_DRAINING_GAZE:
     case SPELL_CONFUSION_GAZE:
+    case SPELL_ANTIMAGIC_GAZE:
     case SPELL_MARTYRS_KNELL:
     case SPELL_HAUNT:
     case SPELL_VANQUISHED_VANGUARD:
     case SPELL_BRAIN_BITE:
     case SPELL_HOLY_FLAMES:
     case SPELL_CALL_OF_CHAOS:
+    case SPELL_AWAKEN_FLESH:
     case SPELL_AIRSTRIKE:
     case SPELL_WATERSTRIKE:
     case SPELL_ENTROPIC_WEAVE:
     case SPELL_SUMMON_EXECUTIONERS:
-    case SPELL_DOOM_HOWL:
+    case SPELL_OBLIVION_HOWL:
     case SPELL_PRAYER_OF_BRILLIANCE:
     case SPELL_GREATER_SERVANT_MAKHLEB:
     case SPELL_BIND_SOULS:
     case SPELL_DREAM_DUST:
     case SPELL_SPORULATE:
     case SPELL_ROLL:
-    case SPELL_SUMMON_LIGHTNING_SPIRE:
+    case SPELL_FORGE_LIGHTNING_SPIRE:
     case SPELL_SUMMON_TZITZIMITL:
     case SPELL_SUMMON_HELL_SENTINEL:
     case SPELL_STOKE_FLAMES:
@@ -1986,15 +2860,20 @@ bool setup_mons_cast(const monster* mons, bolt &pbolt, spell_type spell_cast,
     case SPELL_FUNERAL_DIRGE:
     case SPELL_MANIFOLD_ASSAULT:
     case SPELL_REGENERATE_OTHER:
+    case SPELL_TOUCH_OF_PARADOX:
+    case SPELL_MASS_REGENERATION:
     case SPELL_BESTOW_ARMS:
     case SPELL_FULMINANT_PRISM:
     case SPELL_HELLFIRE_MORTAR:
+    case SPELL_GLOOM:
+    case SPELL_SLEETSTRIKE:
+    case SPELL_LAUNCH_SPORANGIUM:
         pbolt.range = 0;
         pbolt.glyph = 0;
         return true;
     default:
     {
-        const mons_spell_logic* logic = map_find(spell_to_logic, spell_cast);
+        const mons_spell_logic* logic = _get_spell_logic(*mons, spell_cast);
         if (logic && logic->setup_beam == nullptr)
         {
             pbolt.range = 0;
@@ -2011,7 +2890,7 @@ bool setup_mons_cast(const monster* mons, bolt &pbolt, spell_type spell_cast,
     }
     }
 
-    int power = evoke ? 30 + mons->get_hit_dice()
+    int power = evoke ? mons_wand_power(mons->get_hit_dice(), spell_cast)
                       : mons_spellpower(*mons, spell_cast);
 
     // Laughing skulls get a power boost based on other nearby laughing skulls.
@@ -2041,11 +2920,7 @@ bool setup_mons_cast(const monster* mons, bolt &pbolt, spell_type spell_cast,
     if (!theBeam.target.origin())
         pbolt.target = theBeam.target;
     pbolt.source = mons->pos();
-    pbolt.is_tracer = false;
-    if (!pbolt.is_enchantment())
-        pbolt.aux_source = pbolt.name;
-    else
-        pbolt.aux_source.clear();
+    pbolt.set_is_tracer(false);
 
     return true;
 }
@@ -2056,6 +2931,56 @@ dice_def eruption_damage()
     return dice_def(3, 24);
 }
 
+dice_def upheaval_damage()
+{
+    return dice_def(3, 24);
+}
+
+dice_def death_rattle_damage()
+{
+    return dice_def(2, 4);
+}
+
+dice_def healing_beam_dice(int spell_hd)
+{
+    return dice_def(2, spell_hd / 2);
+}
+
+static const int MAJOR_HEALING_MIN = 50;
+static const int WOODWEAL_MIN = 35;
+
+static int _major_healing_max(int spell_hd)
+{
+    return MAJOR_HEALING_MIN + spell_hd * 10 - 1;
+}
+
+static int _woodweal_max(int spell_hd)
+{
+    return WOODWEAL_MIN + spell_hd * 3 - 1;
+}
+
+string describe_mons_healing(spell_type spell, int spell_hd)
+{
+    switch (spell)
+    {
+    case SPELL_MINOR_HEALING:
+    case SPELL_HEAL_OTHER:
+    {
+        const dice_def dice = healing_beam_dice(spell_hd);
+        if (!dice.num || !dice.size)
+            return make_stringf("%d", HEALING_BEAM_BONUS);
+        return make_stringf("%dd%d+%d", dice.num, dice.size, HEALING_BEAM_BONUS);
+    }
+    case SPELL_MAJOR_HEALING:
+        return make_stringf("%d-%d", MAJOR_HEALING_MIN,
+                            _major_healing_max(spell_hd));
+    case SPELL_WOODWEAL:
+        return make_stringf("%d-%d", WOODWEAL_MIN, _woodweal_max(spell_hd));
+    default:
+        return "";
+    }
+}
+
 // Can 'binder' bind 'bound's soul with BIND_SOUL?
 bool mons_can_bind_soul(monster* binder, monster* bound)
 {
@@ -2063,15 +2988,6 @@ bool mons_can_bind_soul(monster* binder, monster* bound)
             && mons_can_be_zombified(*bound)
             && !bound->has_ench(ENCH_BOUND_SOUL)
             && mons_aligned(binder, bound);
-}
-
-// Returns true if the spell is something you wouldn't want done if
-// you had a friendly target... only returns a meaningful value for
-// non-beam spells.
-static bool _ms_direct_nasty(spell_type monspell)
-{
-    return !(get_spell_flags(monspell) & spflag::utility
-             || spell_typematch(monspell, spschool::summoning));
 }
 
 // Checks if the foe *appears* to be immune to negative energy. We
@@ -2090,14 +3006,12 @@ static ai_action::goodness _negative_energy_spell_goodness(const actor* foe)
             // partial resistance.
             return ai_action::good();
         case US_SEMI_UNDEAD:
-            // Non-bloodless vampires do not appear immune.
-            return ai_action::good_or_bad(you.vampire_alive);
         default:
             return ai_action::bad();
         }
     }
 
-    return ai_action::good_or_bad(!!(foe->holiness() & MH_NATURAL));
+    return ai_action::good_or_bad(!!(foe->holiness() & (MH_NATURAL | MH_PLANT)));
 }
 
 static bool _valid_blink_ally(const monster* caster, const monster* target)
@@ -2137,7 +3051,7 @@ static bool _mirrorable(const monster* agent, const monster* mon)
            && mons_aligned(mon, agent)
            && !mon->is_stationary()
            && !mon->is_summoned()
-           && !mons_is_conjured(mon->type)
+           && !mon->is_peripheral()
            && !mons_is_unique(mon->type);
 }
 
@@ -2191,8 +3105,11 @@ static void _print_battlecry_announcement(const monster& chief,
                                 { return m->type != first_type; });
     monster_type group_type = generic ? mons_genus(chief.type) : first_type;
 
-    const string ally_desc
-        = pluralise_monster(mons_type_name(group_type, DESC_PLAIN));
+    // No monster has a "the " name, can cast either of these spells, and can
+    // show up in more than one instance (outside wizard mode and wuth some
+    // major code changes), but make sure the wording is right just in case.
+    string name = remove_prepended_the(mons_type_name(group_type, DESC_PLAIN));
+    const string ally_desc = pluralise_monster(name);
 
     if (spell_cast == SPELL_BATTLECRY)
     {
@@ -2257,13 +3174,13 @@ static bool _battle_cry(const monster& chief, spell_type spell_cast,
         if (spell_cast == SPELL_BATTLECRY)
         {
             // already buffed
-            if (mons->has_ench(ENCH_MIGHT))
+            if (check_only && mons->has_ench(ENCH_MIGHT))
                 continue;
         }
         else if (spell_cast == SPELL_HUNTING_CALL)
         {
             // already fast
-            if (mons->has_ench(ENCH_SWIFT) || mons->has_ench(ENCH_HASTE))
+            if (check_only && mons->has_ench(ENCH_SWIFT))
                 continue;
         }
 
@@ -2277,9 +3194,9 @@ static bool _battle_cry(const monster& chief, spell_type spell_cast,
         const int dur = random_range(12, 20) * speed_to_duration(mi->speed);
 
         if (spell_cast == SPELL_BATTLECRY)
-            mi->add_ench(mon_enchant(ENCH_MIGHT, 1, &chief, dur));
+            mi->add_ench(mon_enchant(ENCH_MIGHT, &chief, dur), false);
         else if (spell_cast == SPELL_HUNTING_CALL)
-            mi->add_ench(mon_enchant(ENCH_SWIFT, 1, &chief, dur));
+            mi->add_ench(mon_enchant(ENCH_SWIFT, &chief, dur), false);
 
         affected++;
         if (you.can_see(**mi))
@@ -2335,7 +3252,7 @@ static bool _mons_call_of_chaos(const monster& mon, bool check_only = false)
         if (!mons_aligned(&mon, mons))
             continue;
 
-        if (mons_is_firewood(*mons))
+        if (mons->is_peripheral())
             continue;
 
         if (check_only)
@@ -2346,7 +3263,7 @@ static bool _mons_call_of_chaos(const monster& mon, bool check_only = false)
 
         beam_type flavour = random_choose_weighted(150, BEAM_HASTE,
                                                    150, BEAM_MIGHT,
-                                                   150, BEAM_AGILITY,
+                                                   150, BEAM_DOUBLE_VIGOUR,
                                                    150, BEAM_RESISTANCE,
                                                     15, BEAM_VULNERABILITY,
                                                     15, BEAM_BERSERK,
@@ -2354,6 +3271,8 @@ static bool _mons_call_of_chaos(const monster& mon, bool check_only = false)
                                                     15, BEAM_INNER_FLAME);
 
         enchant_actor_with_flavour(*mi, &mon, flavour);
+        flash_tile(mi->pos(), random_choose(RED, BLUE, GREEN, YELLOW, MAGENTA),
+                   80, TILE_BOLT_CHAOS_BUFF);
 
         affected++;
         if (you.can_see(**mi))
@@ -2362,6 +3281,77 @@ static bool _mons_call_of_chaos(const monster& mon, bool check_only = false)
 
     if (affected == 0)
         return false;
+
+    return true;
+}
+
+/**
+ * Awakens piles of flesh into buffed large abominations, while also making
+ * explosions of chaos that'll only hit enemies.
+ */
+static bool _mons_awaken_flesh(monster& caster, const int power,
+                               bool check_only = false)
+{
+    vector<monster*> affected;
+    int seen_affected = 0;
+    for (monster_near_iterator mi(caster.pos(), LOS_NO_TRANS); mi; ++mi)
+    {
+        const monster *mons = *mi;
+
+        if ((mons->type != MONS_PILE_OF_FLESH))
+            continue;
+
+        if (check_only)
+            return true; // just need to check
+
+        affected.push_back(*mi);
+        if (you.can_see(**mi))
+            seen_affected++;
+    }
+
+    if (affected.empty())
+        return false;
+
+    if (seen_affected > 0)
+    {
+        mprf("Chaos surges forth from %s of flesh, awakening new unlife!",
+             seen_affected == 1 ? "the pile" : "piles");
+    }
+
+    for (monster* mon : affected)
+    {
+        if (mon->asleep())
+            behaviour_event(mon, ME_DISTURB, 0, mon->pos());
+
+        if (you.can_see(*mon))
+        {
+            flash_tile(mon->pos(), random_choose(RED, BLUE, GREEN, YELLOW, MAGENTA),
+                    60, TILE_BOLT_CHAOS_BUFF);
+        }
+
+        change_monster_type(mon, MONS_ABOMINATION_LARGE, true);
+
+        // All three abomination buffs at once. Chaos is strong.
+        mon->add_ench(mon_enchant(ENCH_HASTE, mon, INFINITE_DURATION));
+        mon->add_ench(mon_enchant(ENCH_MIGHT, mon, INFINITE_DURATION));
+        mon->add_ench(mon_enchant(ENCH_REGENERATION, mon, INFINITE_DURATION));
+
+        // Give it some baseline time alive, and make sure to put its 'ownership'
+        // under the monster that just awakened it.
+        mon->del_ench(ENCH_SUMMON_TIMER, true, false);
+        mon->mark_summoned(SPELL_AWAKEN_FLESH, random_range(250, 350));
+        if (mon->base_attitude != caster.attitude())
+        {
+            mon->base_attitude = caster.attitude();
+            mons_att_changed(mon);
+        }
+        mon->summoner = caster.mid;
+
+        bolt shockwave(caster, SPELL_AWAKEN_FLESH, power);
+        shockwave.source = shockwave.target = mon->pos();
+        shockwave.ench_power = 50;
+        shockwave.explode(true, true);
+    }
 
     return true;
 }
@@ -2382,167 +3372,208 @@ static void _corrupt_locale(monster &mons)
     lugonu_corrupt_level_monster(mons);
 }
 
-static void _set_door(set<coord_def> door, dungeon_feature_type feat)
+static int _tension_door_closed(const vector<coord_def>& door)
 {
-    for (const auto &dc : door)
+    ASSERT(!door.empty());
+    const dungeon_feature_type old_feat = env.grid(door[0]);
+    // Simulate the tension with closed doors. We don't want to do a full
+    // terrain change, as this would have side effects like removing clouds,
+    // but we do need to invalidate the LoS cache.
+    for (coord_def dc : door)
     {
-        env.grid(dc) = feat;
-        set_terrain_changed(dc);
+        env.grid(dc) = DNGN_CLOSED_DOOR;
+        los_terrain_changed(dc);
     }
-}
-
-static int _tension_door_closed(set<coord_def> door,
-                                dungeon_feature_type old_feat)
-{
-    // this unwind is a bit heavy, but because out-of-los clouds dissipate
-    // instantly, they can be wiped out by these door tests.
-    unwind_var<map<coord_def, cloud_struct>> cloud_state(env.cloud);
-    _set_door(door, DNGN_CLOSED_DOOR);
     const int new_tension = get_tension(GOD_NO_GOD);
-    _set_door(door, old_feat);
+    for (coord_def dc : door)
+    {
+        env.grid(dc) = old_feat;
+        los_terrain_changed(dc);
+    }
     return new_tension;
 }
 
 /**
- * Can any actors and items be pushed out of a doorway? An actor can be pushed
+ * Can all actors and items be pushed out of a doorway? An actor can be pushed
  * for purposes of this check if there is a habitable target location and the
  * actor is either the player or non-hostile. Items can be moved if there is
  * any free space.
  *
- * @param door the door position
+ * @param door_spots the positions of all the squares that contain the door
  *
- * @return true if any actors and items can be pushed out of the door.
+ * @return true if all actors and items can be pushed out of the door.
  */
-static bool _can_force_door_shut(const coord_def& door)
+static bool _can_force_door_shut(const vector<coord_def>& door_spots)
 {
-    if (!feat_is_open_door(env.grid(door)))
-        return false;
-
-    set<coord_def> all_door;
-    find_connected_identical(door, all_door);
-    auto veto_spots = vector<coord_def>(all_door.begin(), all_door.end());
-    auto door_spots = veto_spots;
-
-    for (const auto &dc : all_door)
+    for (coord_def dc : door_spots)
     {
-        // Only attempt to push players and non-hostile monsters out of
-        // doorways
-        actor* act = actor_at(dc);
-        if (act)
-        {
-            if (act->is_player()
-                || act->is_monster()
-                    && act->as_monster()->attitude != ATT_HOSTILE)
-            {
-                vector<coord_def> targets = get_push_spaces(dc, true, &veto_spots);
-                if (targets.empty())
-                    return false;
-                veto_spots.push_back(targets.front());
-            }
-            else
-                return false;
-        }
         // If there are items in the way, see if there's room to push them
         // out of the way. Having push space for an actor doesn't guarantee
         // push space for items (e.g. with a flying actor over lava).
-        if (env.igrid(dc) != NON_ITEM)
+        if (env.igrid(dc) != NON_ITEM
+            && !has_push_spaces(dc, false, &door_spots))
         {
-            if (!has_push_spaces(dc, false, &door_spots))
+            return false;
+        }
+    }
+
+    for (coord_def dc : door_spots)
+    {
+        if (const actor* act = actor_at(dc))
+        {
+            // Only attempt to push players and non-hostile monsters out of
+            // doorways
+            if (act->hostile())
                 return false;
         }
     }
 
-    // Didn't find any actors or items we couldn't displace
-    return true;
+    vector<const actor*> pushed_actors;
+    vector<vector<coord_def>> push_locations;
+    vector<unsigned int> push_location_indices;
+    for (coord_def dc : door_spots)
+    {
+        const actor* act = actor_at(dc);
+        if (!act)
+            continue;
+        pushed_actors.push_back(act);
+        vector<coord_def> targets = get_push_spaces(dc, true, &door_spots);
+        if (targets.empty())
+            return false;
+        push_locations.push_back(std::move(targets));
+        push_location_indices.push_back(0);
+    }
+
+    if (pushed_actors.empty())
+        return true;
+    unsigned int pushed_actor_count = (unsigned int)pushed_actors.size();
+
+    while (true)
+    {
+        set<coord_def> used_push_locations;
+        for (unsigned int i = 0; i < pushed_actor_count; ++i)
+        {
+            coord_def pos = push_locations[i][push_location_indices[i]];
+            used_push_locations.insert(pos);
+        }
+        if (used_push_locations.size() == pushed_actor_count)
+            return true;
+        for (unsigned int i = 0;;)
+        {
+            push_location_indices[i]++;
+            if (push_location_indices[i] < push_locations[i].size())
+                break;
+            push_location_indices[i] = 0;
+            ++i;
+            if (i >= pushed_actor_count)
+                return false;
+        }
+    }
+    return false;
 }
 
 /**
- * Get push spaces for an actor that maximize tension. If there are any push
- * spaces at all, this function is guaranteed to return something.
+ * Get push spaces that maximize tension for all actors in a door.
  *
- * @param pos the position of the actor
- * @param excluded a set of pre-excluded spots
+ * @param door_spots the positions of all the squares that contain the door
+ * @param positions[out] the push locations for the actors
  *
- * @return a vector of coordinates, empty if there are no push spaces at all.
+ * @return the tension with all the actors push from the door
  */
-static vector<coord_def> _get_push_spaces_max_tension(const coord_def& pos,
-                                            const vector<coord_def>* excluded)
+static int _find_shut_door_actor_positions_with_max_tension(
+                                           const vector<coord_def>& door_spots,
+                                           vector<coord_def>& positions)
 {
-    vector<coord_def> possible_spaces = get_push_spaces(pos, true, excluded);
-    if (possible_spaces.empty())
-        return possible_spaces;
-    vector<coord_def> best;
-    int max_tension = -1;
-    actor *act = actor_at(pos);
-    ASSERT(act);
+    positions.clear();
 
-    for (auto c : possible_spaces)
+    vector<actor*> pushed_actors;
+    vector<coord_def> old_actor_positions;
+    vector<vector<coord_def>> push_locations;
+    vector<unsigned int> push_location_indices;
+    for (coord_def dc : door_spots)
     {
-        set<coord_def> all_door;
-        find_connected_identical(pos, all_door);
-        dungeon_feature_type old_feat = env.grid(pos);
+        actor* act = actor_at(dc);
+        if (!act)
+            continue;
+        pushed_actors.push_back(act);
+        old_actor_positions.push_back(act->pos());
+        vector<coord_def> targets = get_push_spaces(dc, true, &door_spots);
+        // at this point, _can_force_door_shut should have
+        // indicated that the door can be shut.
+        ASSERTM(!targets.empty(), "No push space from (%d,%d)",
+                dc.x, dc.y);
+        push_locations.push_back(std::move(targets));
+        push_location_indices.push_back(0);
 
-        act->set_position(c);
-        int new_tension = _tension_door_closed(all_door, old_feat);
-        act->set_position(pos);
+    }
+    if (pushed_actors.empty())
+        return _tension_door_closed(door_spots);
+    unsigned int pushed_actor_count = (unsigned int)pushed_actors.size();
 
-        if (new_tension == max_tension)
-            best.push_back(c);
-        else if (new_tension > max_tension)
+    int best_tension = -1;
+    bool done = false;
+    while (!done)
+    {
+        set<coord_def> used_push_locations;
+        for (unsigned int i = 0; i < pushed_actor_count; ++i)
         {
-            max_tension = new_tension;
-            best.clear();
-            best.push_back(c);
+            coord_def pos = push_locations[i][push_location_indices[i]];
+            used_push_locations.insert(pos);
+        }
+        if (used_push_locations.size() == pushed_actor_count)
+        {
+            for (unsigned int i = 0; i < pushed_actor_count; ++i)
+            {
+                coord_def pos = push_locations[i][push_location_indices[i]];
+                actor* act = pushed_actors[i];
+                act->set_position(pos);
+            }
+            int new_tension = _tension_door_closed(door_spots);
+            for (unsigned int i = 0; i < pushed_actor_count; ++i)
+                pushed_actors[i]->set_position(old_actor_positions[i]);
+            if (new_tension > best_tension)
+            {
+                best_tension = new_tension;
+                positions.clear();
+                for (unsigned int i = 0; i < pushed_actor_count; ++i)
+                {
+                    coord_def p = push_locations[i][push_location_indices[i]];
+                    positions.push_back(p);
+                }
+            }
+        }
+        for (unsigned int i = 0;;)
+        {
+            push_location_indices[i]++;
+            if (push_location_indices[i] < push_locations[i].size())
+                break;
+            push_location_indices[i] = 0;
+            ++i;
+            if (i >= pushed_actor_count)
+            {
+                done = true;
+                break;
+            }
         }
     }
-    return best;
+    ASSERT(!positions.empty());
+    return best_tension;
 }
 
 /**
  * Would forcing a door shut (possibly pushing the player) lower tension too
  * much?
  *
- * @param door the door to check
+ * @param cur_tension the tension with the door open
+ *
+ * @param new_tension the tension with the door closed
  *
  * @return true iff forcing the door shut won't lower tension by more than 1/3.
  */
-static bool _should_force_door_shut(const coord_def& door)
+static bool _should_force_door_shut(int cur_tension, int new_tension)
 {
-    if (!feat_is_open_door(env.grid(door)))
-        return false;
 
-    dungeon_feature_type old_feat = env.grid(door);
-
-    set<coord_def> all_door;
-    find_connected_identical(door, all_door);
-    auto veto_spots = vector<coord_def>(all_door.begin(), all_door.end());
-
-    bool player_in_door = false;
-    for (const auto &dc : all_door)
-    {
-        if (you.pos() == dc)
-        {
-            player_in_door = true;
-            break;
-        }
-    }
-
-    const int cur_tension = get_tension(GOD_NO_GOD);
-    coord_def oldpos = you.pos();
-
-    if (player_in_door)
-    {
-        coord_def newpos =
-                _get_push_spaces_max_tension(you.pos(), &veto_spots).front();
-        you.set_position(newpos);
-    }
-
-    const int new_tension = _tension_door_closed(all_door, old_feat);
-
-    if (player_in_door)
-        you.set_position(oldpos);
-
-    dprf("Considering sealing cur tension: %d, new tension: %d",
+    dprf("Considering sealing current tension: %d, new tension: %d",
          cur_tension, new_tension);
 
     // If closing the door would reduce player tension by too much, probably
@@ -2570,6 +3601,8 @@ static bool _seal_doors_and_stairs(const monster* warden,
     if (!warden->can_see(you) || warden->foe != MHITYOU)
         return false;
 
+    vector<actor*> pushed;
+
     // Greedy iteration through doors/stairs that you can see.
     for (radius_iterator ri(you.pos(), LOS_RADIUS, C_SQUARE);
                  ri; ++ri)
@@ -2580,54 +3613,49 @@ static bool _seal_doors_and_stairs(const monster* warden,
 
         if (feat_is_open_door(env.grid(*ri)))
         {
-            if (!_can_force_door_shut(*ri))
+            set<coord_def> all_door;
+            find_connected_identical(*ri, all_door);
+            const vector<coord_def> door_spots(all_door.begin(), all_door.end());
+
+            if (!_can_force_door_shut(door_spots))
                 continue;
 
+            int current_tension = get_tension(GOD_NO_GOD);
+            vector<coord_def> positions;
+            int new_tension = _find_shut_door_actor_positions_with_max_tension(
+                                                                    door_spots,
+                                                                    positions);
+
             // If it's scarier to leave this door open, do so
-            if (!_should_force_door_shut(*ri))
+            if (!_should_force_door_shut(current_tension, new_tension))
                 continue;
 
             if (check_only)
                 return true;
 
-            set<coord_def> all_door;
-            find_connected_identical(*ri, all_door);
-            auto veto_spots = vector<coord_def>(all_door.begin(), all_door.end());
-            auto door_spots = veto_spots;
-
-            for (const auto &dc : all_door)
+            unsigned int actor_index = 0;
+            for (coord_def dc : door_spots)
             {
+                push_items_from(dc, &door_spots);
                 // If there are things in the way, push them aside
                 // This is only reached for the player or non-hostile actors
                 actor* act = actor_at(dc);
-                if (act)
-                {
-                    vector<coord_def> targets =
-                                _get_push_spaces_max_tension(dc, &veto_spots);
-                    // at this point, _can_force_door_shut should have
-                    // indicated that the door can be shut.
-                    ASSERTM(!targets.empty(), "No push space from (%d,%d)",
-                                                                dc.x, dc.y);
-                    coord_def newpos = targets.front();
-
-                    actor_at(dc)->move_to_pos(newpos);
-                    if (act->is_player())
-                    {
-                        stop_delay(true);
-                        player_pushed = true;
-                    }
-                    veto_spots.push_back(newpos);
-                }
-                push_items_from(dc, &door_spots);
+                if (!act)
+                    continue;
+                coord_def new_pos = positions[actor_index];
+                act->move_to(new_pos, MV_DEFAULT, true);
+                pushed.push_back(act);
+                if (act->is_player())
+                    player_pushed = true;
+                ++actor_index;
             }
 
             // Close the door
             bool seen = false;
             vector<coord_def> excludes;
-            for (const auto &dc : all_door)
+            for (coord_def dc : door_spots)
             {
                 dgn_close_door(dc);
-                set_terrain_changed(dc);
                 dungeon_events.fire_position_event(DET_DOOR_CLOSED, dc);
 
                 if (is_excluded(dc))
@@ -2641,14 +3669,12 @@ static bool _seal_doors_and_stairs(const monster* warden,
 
             if (seen)
             {
-                for (const auto &dc : all_door)
+                for (coord_def dc : door_spots)
                 {
                     if (env.map_knowledge(dc).seen())
                     {
-                        env.map_knowledge(dc).set_feature(DNGN_CLOSED_DOOR);
-#ifdef USE_TILE
-                        tile_env.bk_bg(dc) = TILE_DNGN_CLOSED_DOOR;
-#endif
+                        update_terrain_knowledge(dc);
+                        redraw_view_at(dc);
                     }
                 }
 
@@ -2696,8 +3722,7 @@ static bool _seal_doors_and_stairs(const monster* warden,
     {
         ASSERT(!check_only);
         mprf(MSGCH_MONSTER_SPELL, "%s activates a sealing rune.",
-                (warden->visible_to(&you) ? warden->name(DESC_THE, true).c_str()
-                                          : "Someone"));
+             warden->name(DESC_THE, true).c_str());
         if (num_closed > 1)
             mpr("The doors slam shut!");
         else if (num_closed == 1)
@@ -2706,20 +3731,12 @@ static bool _seal_doors_and_stairs(const monster* warden,
         if (player_pushed)
             mpr("You are pushed out of the doorway!");
 
+        for (actor* act : pushed)
+            act->finalise_movement();
+
         return true;
     }
 
-    return false;
-}
-
-/// Can the caster see the given target's cell and a wall next to them?
-static bool _near_visible_wall(const monster &caster, coord_def targ)
-{
-    if (!caster.see_cell_no_trans(targ))
-        return false;
-    for (adjacent_iterator ai(targ); ai; ++ai)
-        if (feat_is_wall(env.grid(*ai)) && caster.see_cell_no_trans(*ai))
-            return true;
     return false;
 }
 
@@ -2744,6 +3761,7 @@ static void _cast_call_down_lightning(monster &caster, mon_spell_slot, bolt &bea
         return;
     beam.source = foe->pos();
     beam.target = foe->pos();
+    beam.draw_delay = 80;
     beam.fire();
 }
 
@@ -2755,7 +3773,7 @@ static ai_action::goodness _foe_near_wall(const monster &caster)
     if (!foe)
         return ai_action::bad();
 
-    if (_near_visible_wall(caster, foe->pos()))
+    if (near_visible_wall(caster.pos(), foe->pos()))
         return ai_action::good();
     return ai_action::bad();
 }
@@ -2766,46 +3784,45 @@ static void _setup_creeping_frost(bolt &beam, const monster &, int pow)
     beam.hit = AUTOMATIC_HIT;
     beam.name = "frost";
     beam.hit_verb = "grips";
-}
-
-static bool _creeping_frost_freeze(coord_def p, bolt &beam)
-{
-    beam.source = p;
-    beam.target = p;
     beam.aux_source = "creeping frost";
-    beam.fire();
-    return beam.explosion_draw_cell(p);
 }
 
-/// Cast the spell Creeping Frost, freezing any of the caster's foes that are
-/// adjacent to walls.
-static void _cast_creeping_frost(monster &caster, mon_spell_slot, bolt &beam)
+static void _setup_creeping_shadow(bolt &beam, const monster &, int pow)
+{
+    zappy(spell_to_zap(SPELL_CREEPING_SHADOW), pow, true, beam);
+    beam.hit = AUTOMATIC_HIT;
+    beam.name = "creeping shadows";
+    beam.hit_verb = "grasp";
+    beam.aux_source = "creeping shadow";
+}
+
+// Deals damage to all non-aligned creatures adjacent to visible walls within a
+// given distance of the caster.
+//
+// (Damage type and amount is determine by the beam passed in)
+static void _cast_wall_burst(monster &caster, bolt &beam, int radius)
 {
     bool visible_effect = false;
-    // Freeze the player.
-    if (!caster.wont_attack() && _near_visible_wall(caster, you.pos()))
-        visible_effect |= _creeping_frost_freeze(you.pos(), beam);
-
-    // Freeze the player's friends.
     for (vision_iterator vi(caster); vi; ++vi)
     {
-        actor* target = actor_at(*vi);
-        if (!target)
+        if (grid_distance(caster.pos(), *vi) > radius
+            || feat_is_solid(env.grid(*vi))
+            || !near_visible_wall(caster.pos(), *vi))
         {
-            if (!cell_is_solid(*vi) && _near_visible_wall(caster, *vi))
-                visible_effect |= beam.explosion_draw_cell(*vi);
             continue;
         }
 
-        monster *mon = target->as_monster();
-        if (!mon || mons_aligned(&caster, mon))
-        {
-            if (mon && !you.can_see(*mon) && _near_visible_wall(caster, *vi))
-                visible_effect |= beam.explosion_draw_cell(*vi);
+        visible_effect |= beam.explosion_draw_cell(*vi);
+
+        // Just draw the burst if there isn't a hostile here, and skip damage.
+        actor* target = actor_at(*vi);
+        if (!target || !could_harm_enemy(&caster, target, true))
             continue;
-        }
-        if (_near_visible_wall(caster, mon->pos()))
-            visible_effect |= _creeping_frost_freeze(mon->pos(), beam);
+
+        // There's a hostile here; do the burst for real
+        beam.source = *vi;
+        beam.target = *vi;
+        beam.fire();
     }
     if (visible_effect && Options.use_animations & UA_MONSTER)
         animation_delay(50, true);
@@ -2822,6 +3839,19 @@ static ai_action::goodness _mons_likes_blinking(const monster &caster)
     // Prefer not to blink if a friendly monster is targeting the player so that
     // they won't constantly blink while resting/travelling
     return ai_action::good_or_bad(caster.get_foe());
+}
+
+static ai_action::goodness _ally_needs_regeneration(const monster& caster)
+{
+    for (monster_near_iterator mi(&caster, LOS_NO_TRANS); mi; ++mi)
+    {
+        if (mons_aligned(&caster, *mi) && mi->hit_points < mi->max_hit_points
+            && !mi->has_ench(ENCH_REGENERATION))
+        {
+            return ai_action::good();
+        }
+    }
+    return ai_action::bad();
 }
 
 /// Can the caster see the given target's cell and lava next to (or under) them?
@@ -2864,22 +3894,16 @@ static bool _pyroclastic_surge(coord_def p, bolt &beam)
 static void _cast_pyroclastic_surge(monster &caster, mon_spell_slot, bolt &beam)
 {
     bool visible_effect = false;
-    // Burn the player.
-    if (!caster.wont_attack() && _near_visible_lava(caster, you))
-        visible_effect |= _pyroclastic_surge(you.pos(), beam);
 
     // Burn the player's friends.
     for (vision_iterator vi(caster); vi; ++vi)
     {
         actor* target = actor_at(*vi);
-        if (!target)
+        if (!target || !could_harm_enemy(&caster, target, true))
             continue;
 
-        monster *mon = target->as_monster();
-        if (!mon || mons_aligned(&caster, mon))
-            continue;
-        if (_near_visible_lava(caster, *mon))
-            visible_effect |= _pyroclastic_surge(mon->pos(), beam);
+        if (_near_visible_lava(caster, *target))
+            visible_effect |= _pyroclastic_surge(target->pos(), beam);
     }
     if (visible_effect)
         animation_delay(25, true);
@@ -2890,8 +3914,9 @@ static ai_action::goodness _arcjolt_goodness(const monster &caster)
 {
     vector<coord_def> targets = arcjolt_targets(caster, false);
 
-    bolt tracer;
-    tracer.foe_ratio = 100; // safety first
+    bolt beam;
+    targeting_tracer tracer;
+    beam.foe_ratio = 100; // safety first
                             // XXX: rethink this if we put this on an enemy
 
     for (coord_def t : targets)
@@ -2914,12 +3939,12 @@ static ai_action::goodness _arcjolt_goodness(const monster &caster)
         }
     }
 
-    return mons_should_fire(tracer) ? ai_action::good() : ai_action::bad();
+    return mons_should_fire(beam, tracer) ? ai_action::good() : ai_action::bad();
 }
 
 static ai_action::goodness _scorch_goodness(const monster& caster)
 {
-    auto targeter = make_unique<targeter_scorch>(caster, 3, true);
+    auto targeter = make_unique<targeter_scorch>(caster, 3);
     for (auto ti = targeter->affected_iterator(AFF_MAYBE); ti; ++ti)
     {
         if (actor_at(*ti)->res_fire() < 3)
@@ -3046,9 +4071,6 @@ static bool _make_monster_angry(const monster* mon, monster* targ, bool actual)
 
 static bool _incite_monsters(const monster* mon, bool actual)
 {
-    if (is_sanctuary(you.pos()) || is_sanctuary(mon->pos()))
-        return false;
-
     // Only things both in LOS of the inciter and within radius 3.
     const int radius = 3;
     int goaded = 0;
@@ -3056,9 +4078,6 @@ static bool _incite_monsters(const monster* mon, bool actual)
     {
         // XXX: Ugly hack to skip the spellcaster rules for meliai.
         if (*mi == mon || !mi->needs_berserk(mon->type != MONS_QUEEN_BEE))
-            continue;
-
-        if (is_sanctuary(mi->pos()))
             continue;
 
         // Cannot goad other moths of wrath!
@@ -3083,17 +4102,10 @@ static bool _incite_monsters(const monster* mon, bool actual)
     return goaded > 0;
 }
 
-// Spells for a quick get-away.
-// Currently only used to get out of a net.
-static bool _ms_quick_get_away(spell_type monspell)
-{
-    return monspell == SPELL_BLINK;
-}
-
 // Is it worth bothering to invoke recall? (Currently defined by there being at
 // least 3 things we could actually recall, and then with a probability inversely
 // proportional to how many HD of allies are current nearby)
-static bool _should_recall(monster* caller)
+bool _should_recall(monster* caller)
 {
     ASSERT(caller); // XXX: change to monster &caller
     // It's a long recitation - if we're winded, we can't use it.
@@ -3118,7 +4130,7 @@ static bool _should_recall(monster* caller)
         {
             if (*mi != caller && caller->can_see(**mi)
                 && mons_aligned(caller, *mi)
-                && !mons_is_firewood(**mi))
+                && !mi->is_firewood())
             {
                 ally_hd += mi->get_experience_level();
             }
@@ -3134,11 +4146,11 @@ static bool _should_recall(monster* caller)
  *
  * @param mons[in] the monster doing the recall
  * @param recall_target the max number of monsters to recall.
+ * @param min_dist the minimal distance around the centre to place monsters
  * @returns whether anything was recalled.
  */
-bool mons_word_of_recall(monster* mons, int recall_target)
+bool mons_word_of_recall(monster* mons, int recall_target, int min_dist)
 {
-    unsigned short num_recalled = 0;
     vector<monster* > mon_list;
 
     // Build the list of recallable monsters and randomize
@@ -3166,32 +4178,41 @@ bool mons_word_of_recall(monster* mons, int recall_target)
     const unsigned short foe = (mons) ? mons->foe   : short{MHITYOU};
 
     // Now actually recall things
+    vector<monster*> recalled;
     for (monster *mon : mon_list)
     {
-        coord_def empty;
         const bool could_see = you.can_see(*mon);
-        if (find_habitable_spot_near(target, mons_base_type(*mon),
-                                     3, false, empty)
-            && mon->move_to_pos(empty))
+
+        coord_def pos = find_newmons_square(mons_base_type(*mon), target,
+                            min_dist + 2, min_dist + 3, min_dist);
+
+        if (!pos.origin() && mon->move_to(pos, MV_TRANSLOCATION, true))
         {
             mon->behaviour = BEH_SEEK;
             mon->foe = foe;
-            ++num_recalled;
+            recalled.push_back(mon);
+
             if (you.can_see(*mon))
                 simple_monster_message(*mon, " is recalled.");
             else if (could_see)
                 mprf("%s is recalled away.", mon->name(DESC_THE, true).c_str());
         }
         // Can only recall a couple things at once
-        if (num_recalled == recall_target)
+        if ((int)recalled.size() == recall_target)
             break;
     }
-    return num_recalled;
+
+    update_monsters_in_view();
+
+    for (monster* mon: recalled)
+        mon->finalise_movement();
+
+    return recalled.size();
 }
 
 static bool _valid_vine_spot(coord_def p)
 {
-    if (actor_at(p) || !monster_habitable_grid(MONS_PLANT, env.grid(p)))
+    if (actor_at(p) || !monster_habitable_grid(MONS_PLANT, p))
         return false;
 
     int num_trees = 0;
@@ -3223,7 +4244,7 @@ static bool _awaken_vines(monster* mon, bool test_only = false)
 {
     if (_is_wiz_cast())
     {
-        mprf("Sorry, this spell isn't supported for dummies!"); //mons dummy
+        mpr("Sorry, this spell isn't supported for dummies!"); //mons dummy
         return false;
     }
 
@@ -3240,8 +4261,7 @@ static bool _awaken_vines(monster* mon, bool test_only = false)
     ASSERT(foe);
 
     int num_vines = 1 + random2(3);
-    if (mon->props.exists(VINES_AWAKENED_KEY))
-        num_vines = min(num_vines, 3 - mon->props[VINES_AWAKENED_KEY].get_int());
+    num_vines = min(num_vines, 3 - count_summons(mon, SPELL_AWAKEN_VINES));
     bool seen = false;
 
     for (coord_def spot : spots)
@@ -3271,12 +4291,12 @@ static bool _awaken_vines(monster* mon, bool test_only = false)
         // Actually place the vine and update properties
         if (monster* vine = create_monster(
             mgen_data(MONS_SNAPLASHER_VINE, SAME_ATTITUDE(mon), spot, mon->foe,
-                        MG_FORCE_PLACE)
-            .set_summoned(mon, 0, SPELL_AWAKEN_VINES, mon->god)))
+                        MG_FORCE_PLACE, mon->god)
+            .set_summoned(mon, SPELL_AWAKEN_VINES, random_range(250, 380), false)))
         {
-            vine->props[VINE_AWAKENER_KEY].get_int() = mon->mid;
-            mon->props[VINES_AWAKENED_KEY].get_int()++;
-            mon->add_ench(mon_enchant(ENCH_AWAKEN_VINES, 1, nullptr, 200));
+            // Stash a tree position so that we can draw the vine connecting
+            // to it.
+            vine->props[TREE_POSITION_KEY].get_coord() = tree_anchor_pos(spot);
             --num_vines;
             if (you.can_see(*vine))
                 seen = true;
@@ -3315,7 +4335,7 @@ static bool _place_druids_call_beast(const monster* druid, monster* beast,
         int tries = 0;
         while (tries < 10 && base_spot.origin())
         {
-            find_habitable_spot_near(area, mons_base_type(*beast), 3, false, base_spot);
+            find_habitable_spot_near(area, mons_base_type(*beast), 3, base_spot);
             if (cell_see_cell(target->pos(), base_spot, LOS_DEFAULT))
                 base_spot.reset();
             ++tries;
@@ -3324,7 +4344,7 @@ static bool _place_druids_call_beast(const monster* druid, monster* beast,
         if (base_spot.origin())
             continue;
 
-        beast->move_to_pos(base_spot);
+        beast->move_to(base_spot, MV_INTERNAL);
 
         // Wake the beast up and calculate a path to the druid's target.
         // (Note that both BEH_WANDER and MTRAV_PATROL are necessary for it
@@ -3369,145 +4389,77 @@ static void _cast_druids_call(const monster* mon)
         _place_druids_call_beast(mon, mon_list[i], target);
 }
 
-static double _angle_between(coord_def origin, coord_def p1, coord_def p2)
-{
-    double ang0 = atan2(p1.x - origin.x, p1.y - origin.y);
-    double ang  = atan2(p2.x - origin.x, p2.y - origin.y);
-    return min(fabs(ang - ang0), fabs(ang - ang0 + 2 * PI));
-}
-
-// Does there already appear to be a bramble wall in this direction?
-// We approximate this by seeing if there are at least two briar patches in
-// a ray between us and our target, which turns out to be a pretty decent
-// metric in practice.
-static bool _already_bramble_wall(const monster* mons, coord_def targ)
-{
-    bolt tracer;
-    tracer.source    = mons->pos();
-    tracer.target    = targ;
-    tracer.range     = 12;
-    tracer.is_tracer = true;
-    tracer.pierce    = true;
-    tracer.fire();
-
-    int briar_count = 0;
-    bool targ_reached = false;
-    for (coord_def p : tracer.path_taken)
-    {
-        if (!targ_reached && p == targ)
-            targ_reached = true;
-        else if (!targ_reached)
-            continue;
-
-        if (monster_at(p) && monster_at(p)->type == MONS_BRIAR_PATCH)
-            ++briar_count;
-    }
-
-    return briar_count > 1;
-}
-
-static bool _wall_of_brambles(monster* mons)
+// Attempt to create a ring of brairs at radius 2 of all hostile creatures
+// in sight, without placing any briars adjacent to any of these creatures.
+static void _cage_of_brambles(monster* mons)
 {
     mgen_data briar_mg = mgen_data(MONS_BRIAR_PATCH, SAME_ATTITUDE(mons),
                                    coord_def(-1, -1), MHITNOT, MG_FORCE_PLACE);
-    briar_mg.set_summoned(mons, 0, 0);
 
-    // We want to raise a defensive wall if we think our foe is moving to attack
-    // us, and otherwise raise a wall further away to block off their escape.
-    // (Each wall type uses different parameters)
-    bool defensive = mons->props[FOE_APPROACHING_KEY].get_bool();
-
-    coord_def aim_pos = you.pos();
-    coord_def targ_pos = mons->pos();
-
-    // A defensive wall cannot provide any cover if our target is already
-    // adjacent, so don't bother creating one.
-    if (defensive && mons->pos().distance_from(aim_pos) == 1)
-        return false;
-
-    // Don't raise a non-defensive wall if it looks like there's an existing one
-    // in the same direction already (this looks rather silly to see walls
-    // springing up in the distance behind already-closed paths, and probably
-    // is more likely to aid the player than the monster)
-    if (!defensive)
+    bool seen = false;
+    bool made = false;
+    for (actor_near_iterator mi(mons, LOS_NO_TRANS); mi; ++mi)
     {
-        if (_already_bramble_wall(mons, aim_pos))
-            return false;
-    }
+        if (mi->is_firewood() || mons_aligned(mons, *mi))
+            continue;
 
-    // Select a random radius for the circle used draw an arc from (affects
-    // both shape and distance of the resulting wall)
-    int rad = (defensive ? random_range(3, 5)
-                         : min(11, mons->pos().distance_from(you.pos()) + 6));
-
-    // Adjust the center of the circle used to draw the arc of the wall if
-    // we're raising one defensively, based on both its radius and foe distance.
-    // (The idea is the ensure that our foe will end up on the other side of it
-    // without always raising the wall in exactly the same shape and position)
-    if (defensive)
-    {
-        coord_def adjust = (targ_pos - aim_pos).sgn();
-
-        targ_pos += adjust;
-        if (rad == 5)
-            targ_pos += adjust;
-        if (mons->pos().distance_from(aim_pos) == 2)
-            targ_pos += adjust;
-    }
-
-    // XXX: There is almost certainly a better way to calculate the points
-    //      along the desired arcs, though this code produces the proper look.
-    vector<coord_def> points;
-    for (distance_iterator di(targ_pos, false, false, rad); di; ++di)
-    {
-        if (di.radius() == rad || di.radius() == rad - 1)
+        for (radius_iterator ri(mi->pos(), 2, C_SQUARE, LOS_NO_TRANS); ri; ++ri)
         {
-            if (!actor_at(*di) && !cell_is_solid(*di))
+            if (grid_distance(*ri, mi->pos()) != 2)
+                continue;
+
+            if (actor_at(*ri) || !in_bounds(*ri) || !monster_habitable_grid(MONS_BRIAR_PATCH, *ri))
+                continue;
+
+            // Don't place adjacent to any hostiles that themselves will be targeted by this
+            bool found = false;
+            for (adjacent_iterator ai(*ri); ai; ++ai)
             {
-                if (defensive && _angle_between(targ_pos, aim_pos, *di) <= PI/4.0
-                    || (!defensive
-                        && _angle_between(targ_pos, aim_pos, *di) <= PI/(4.2 + rad/6.0)))
+                if (const actor* act_at = actor_at(*ai))
                 {
-                    points.push_back(*di);
+                    if (!mons_aligned(mons, act_at) && !act_at->is_firewood())
+                    {
+                        found = true;
+                        break;
+                    }
                 }
+            }
+            if (found)
+                continue;
+
+            briar_mg.pos = *ri;
+            briar_mg.set_summoned(mons, SPELL_NO_SPELL, random_range(60, 110), false, false);
+            if (monster* briar = create_monster(briar_mg, false))
+            {
+                made = true;
+                if (you.can_see(*briar))
+                    seen = true;
             }
         }
     }
 
-    bool seen = false;
-    for (coord_def point : points)
-    {
-        briar_mg.pos = point;
-        monster* briar = create_monster(briar_mg, false);
-        if (briar)
-        {
-            briar->add_ench(mon_enchant(ENCH_SHORT_LIVED, 1, nullptr, 80 + random2(100)));
-            if (you.can_see(*briar))
-                seen = true;
-        }
-    }
+    if (made)
+        mons->add_ench(mon_enchant(ENCH_BRAMBLE_COOLDOWN, mons, random_range(70, 120)));
 
     if (seen)
         mpr("Thorny briars emerge from the ground!");
-
-    return true;
 }
 
 /**
  * Make the given monster cast the spell "Corrupting Pulse", corrupting
- * (temporarily malmutating) all creatures in LOS.
+ * (temporarily malmutating) all enemies in LOS.
  *
  * @param mons  The monster in question.
  */
 static void _corrupting_pulse(monster *mons)
 {
-    if (cell_see_cell(you.pos(), mons->pos(), LOS_DEFAULT))
+    if (you.see_cell(mons->pos()))
     {
-        targeter_radius hitfunc(mons, LOS_SOLID);
-        flash_view_delay(UA_MONSTER, MAGENTA, 300, &hitfunc);
+        targeter_radius hitfunc(mons, LOS_NO_TRANS);
+        flash_view_delay(UA_MONSTER, MAGENTA, 300, 0, &hitfunc);
 
-        if (!is_sanctuary(you.pos())
-            && cell_see_cell(you.pos(), mons->pos(), LOS_SOLID))
+        if (could_harm_enemy(mons, &you, true)
+            && cell_see_cell(you.pos(), mons->pos(), LOS_NO_TRANS))
         {
             int num_mutations = one_chance_in(4) ? 2 : 1;
             for (int i = 0; i < num_mutations; ++i)
@@ -3518,20 +4470,20 @@ static void _corrupting_pulse(monster *mons)
     for (radius_iterator ri(mons->pos(), LOS_RADIUS, C_SQUARE); ri; ++ri)
     {
         monster *m = monster_at(*ri);
-        if (m && cell_see_cell(mons->pos(), *ri, LOS_SOLID_SEE)
-            && !mons_aligned(mons, m))
+        if (m && cell_see_cell(mons->pos(), *ri, LOS_NO_TRANS)
+            && could_harm_enemy(mons, m, true))
         {
-            m->corrupt();
+            m->malmutate(mons);
         }
     }
 }
 
 // Returns the clone just created (null otherwise)
 monster* cast_phantom_mirror(monster* mons, monster* targ, int hp_perc,
-                             int summ_type, int clone_index)
+                             int summ_type, int clone_index, coord_def pos)
 {
     // Create clone.
-    monster *mirror = clone_mons(targ, true);
+    monster *mirror = clone_mons(targ, true, nullptr, targ->attitude(), pos);
 
     // Abort if we failed to place the monster for some reason.
     if (!mirror)
@@ -3540,6 +4492,7 @@ monster* cast_phantom_mirror(monster* mons, monster* targ, int hp_perc,
     // Unentangle the real monster.
     if (targ->is_constricted())
         targ->stop_being_constricted();
+    targ->stop_being_caught(true);
 
     if (you.props.exists(BULLSEYE_TARGET_KEY)
         && (mid_t)you.props[BULLSEYE_TARGET_KEY].get_int() == targ->mid)
@@ -3549,17 +4502,15 @@ monster* cast_phantom_mirror(monster* mons, monster* targ, int hp_perc,
         you.props.erase(BULLSEYE_TARGET_KEY);
     }
 
-    mons_clear_trapping_net(targ);
-
     // Don't leak the real one with the targeting interface.
-    if (you.prev_targ == targ->mindex())
+    if (you.prev_targ == targ->mid)
     {
-        you.prev_targ = MHITNOT;
+        you.prev_targ = MID_NOBODY;
         crawl_state.cancel_cmd_repeat();
     }
     targ->reset_client_id();
 
-    mirror->mark_summoned(5, true, summ_type);
+    mirror->mark_summoned(summ_type, summ_dur(5), true, true);
     mirror->add_ench(ENCH_PHANTOM_MIRROR);
     mirror->summoner = mons->mid;
     mirror->hit_points = max(mirror->hit_points * hp_perc / 100, 1);
@@ -3569,15 +4520,16 @@ monster* cast_phantom_mirror(monster* mons, monster* targ, int hp_perc,
     // copy. Swap chance is 1/2, then 1/3, 1/4, etc. This gives the caster an
     // even chance of ending up at any of the original or illusion positions.
     if (one_chance_in(clone_index + 2))
-        targ->swap_with(mirror);
+        targ->swap_with(mirror, MV_INTERNAL);
 
     return mirror;
 }
 
-static bool _trace_los(monster* agent, bool (*vulnerable)(const actor*))
+static bool _trace_los(const monster* agent, bool (*vulnerable)(const actor*))
 {
-    bolt tracer;
-    tracer.foe_ratio = 0;
+    bolt beam;
+    targeting_tracer tracer;
+    beam.foe_ratio = 0;
     for (actor_near_iterator ai(agent, LOS_NO_TRANS); ai; ++ai)
     {
         if (agent == *ai || !vulnerable(*ai))
@@ -3598,7 +4550,7 @@ static bool _trace_los(monster* agent, bool (*vulnerable)(const actor*))
                                     : ai->as_monster()->get_experience_level();
         }
     }
-    return mons_should_fire(tracer);
+    return mons_should_fire(beam, tracer);
 }
 
 static bool _vortex_vulnerable(const actor* victim)
@@ -3622,21 +4574,21 @@ static bool _mutation_vulnerable(const actor* victim)
     return victim->can_mutate();
 }
 
-static void _cast_black_mark(monster* agent)
+static ai_action::goodness _should_cast_corrupting_pulse(const monster& mons)
 {
-    for (actor_near_iterator ai(agent, LOS_NO_TRANS); ai; ++ai)
-    {
-        if (ai->is_player() || !mons_aligned(*ai, agent))
-            continue;
-        monster* mon = ai->as_monster();
+    if (!_trace_los(&mons, _mutation_vulnerable))
+        return ai_action::bad();
 
-        if (!mon->has_ench(ENCH_BLACK_MARK)
-            && mons_has_attacks(*mon))
-        {
-            mon->add_ench(ENCH_BLACK_MARK);
-            simple_monster_message(*mon, " begins absorbing vital energies!");
-        }
+    // Reduce casting chance against players based on how many tempmuts they
+    // already have, to try and prevent mutation lists from growing unwieldy.
+    if (mons.see_cell_no_trans(you.pos()) && !mons_aligned(&mons, &you))
+    {
+        const int count = temp_mutation_count();
+        if (x_chance_in_y(count, count + 3))
+            return ai_action::bad();
     }
+
+    return ai_action::good();
 }
 
 static void _prayer_of_brilliance(monster* agent)
@@ -3652,17 +4604,17 @@ static void _prayer_of_brilliance(monster* agent)
                mprf("%s spells are empowered by the prayer of brilliance!",
                     mi->name(DESC_ITS).c_str());
             }
-            mi->add_ench(mon_enchant(ENCH_EMPOWERED_SPELLS, 1, agent));
+            mi->add_ench(mon_enchant(ENCH_EMPOWERED_SPELLS, agent));
         }
     }
 }
 
 static bool _glaciate_tracer(monster *caster, int pow, coord_def aim)
 {
-    targeter_cone hitfunc(caster, spell_range(SPELL_GLACIATE, pow));
+    targeter_cone hitfunc(caster, spell_range(SPELL_GLACIATE, caster, pow));
     hitfunc.set_aim(aim);
 
-    mon_attitude_type castatt = caster->temp_attitude();
+    mon_attitude_type castatt = caster->attitude();
     int friendly = 0, enemy = 0;
 
     for (const auto &entry : hitfunc.zapped)
@@ -3674,7 +4626,7 @@ static bool _glaciate_tracer(monster *caster, int pow, coord_def aim)
         if (!victim)
             continue;
 
-        if (mons_atts_aligned(castatt, victim->temp_attitude()))
+        if (mons_atts_aligned(castatt, victim->attitude()))
         {
             if (victim->is_player() && !(caster->holiness() & MH_DEMONIC))
                 return false; // never glaciate the player! except demons
@@ -3691,7 +4643,7 @@ static bool _glaciate_tracer(monster *caster, int pow, coord_def aim)
  * Get the fraction of damage done by the given beam that's to enemies,
  * multiplied by the given scale.
  */
-static int _get_dam_fraction(const bolt &tracer, int scale)
+static int _get_dam_fraction(const targeting_tracer &tracer, int scale)
 {
     if (!tracer.foe_info.power)
         return 0;
@@ -3703,18 +4655,17 @@ static int _get_dam_fraction(const bolt &tracer, int scale)
  * Pick a target for Ghostly Sacrifice.
  *
  *  @param  caster       The monster casting the spell.
- *                      TODO: constify (requires mon_spell_beam param const
  *  @return The target square, or an out of bounds coord if none was found.
  */
 static coord_def _mons_ghostly_sacrifice_target(const monster &caster,
-                                                bolt tracer)
+                                                bolt beam)
 {
     const int dam_scale = 1000;
     int best_dam_fraction = dam_scale / 2;
     coord_def best_target = coord_def(GXM+1, GYM+1); // initially out of bounds
     if (!in_bounds(caster.pos()))
         return best_target;
-    tracer.ex_size = 1;
+    beam.ex_size = 1;
 
     for (monster_near_iterator mi(&caster, LOS_NO_TRANS); mi; ++mi)
     {
@@ -3727,8 +4678,9 @@ static coord_def _mons_ghostly_sacrifice_target(const monster &caster,
         if (mons_is_projectile(mi->type))
             continue;
 
-        tracer.target = mi->pos();
-        fire_tracer(&caster, tracer, true, true);
+        beam.target = mi->pos();
+        targeting_tracer tracer;
+        fire_tracer(&caster, tracer, beam, true, true);
         if (mons_is_threatening(**mi)) // only care about sacrificing real mons
             tracer.friend_info.power += mi->get_experience_level() * 2;
 
@@ -3766,38 +4718,65 @@ static bool _prepare_ghostly_sacrifice(monster &caster, bolt &beam)
     return true;
 }
 
-/// Setup a negative energy explosion.
-static void _setup_ghostly_beam(bolt &beam, int power, int dice)
-{
-    beam.colour   = CYAN;
-    beam.name     = "ghostly fireball";
-    beam.damage   = dice_def(dice, 6 + power / 13);
-    beam.hit      = 40;
-    beam.flavour  = BEAM_NEG;
-    beam.is_explosion = true;
-}
-
 /// Setup and target a ghostly sacrifice explosion.
 static void _setup_ghostly_sacrifice_beam(bolt& beam, const monster& caster,
                                           int power)
 {
-    _setup_ghostly_beam(beam, power, 5);
-    // Future-proofing: your shadow keeps your targeting.
-    if (mons_is_player_shadow(caster))
-        return;
-
+    zappy(ZAP_GHOSTLY_SACRIFICE, power, true, beam);
     beam.target = _mons_ghostly_sacrifice_target(caster, beam);
     beam.aimed_at_spot = true;  // to get noise to work properly
 }
 
+// Choose a target for Launch Bomblet. Prefer our foe, if not already in ideal
+// range of it. Pick some other valid hostile, if not.
+static coord_def _mons_bomblet_target(const monster& caster)
+{
+    // Check if foe is valid first.
+    actor* foe = caster.get_foe();
+    if (foe && caster.can_see(*foe) && monster_los_is_valid(&caster, foe)
+        && grid_distance(caster.pos(), foe->pos()) > 1
+        && grid_distance(caster.pos(), foe->pos()) <= spell_range(SPELL_DEPLOY_BOMBLET))
+    {
+        coord_def result;
+        if (find_habitable_spot_near(foe->pos(), MONS_BOMBLET, 2, result))
+            return foe->pos();
+    }
+
+    // Otherwise, check all nearby hostile monsters
+    vector<coord_def> targs;
+    for (actor_near_iterator ai(caster.pos()); ai; ++ai)
+    {
+        if (!ai->is_peripheral()
+            && could_harm_enemy(&caster, *ai)
+            && grid_distance(caster.pos(), ai->pos()) > 1
+            && grid_distance(caster.pos(), ai->pos()) <= spell_range(SPELL_DEPLOY_BOMBLET)
+            && caster.can_see(**ai)
+            && monster_los_is_valid(&caster, *ai))
+        {
+            targs.push_back(ai->pos());
+        }
+    }
+
+    // Do the 'habitable spot near' check as a second pass
+    shuffle_array(targs);
+    for (coord_def targ : targs)
+    {
+        coord_def result;
+        if (find_habitable_spot_near(targ, MONS_BOMBLET, 2, result))
+            return targ;
+    }
+
+    // Found nothing
+    return coord_def();
+}
+
 static bool _can_injury_bond(const monster &protector, const monster &protectee)
 {
-    return mons_atts_aligned(protector.temp_attitude(),
-                             protectee.temp_attitude())
+    return mons_aligned(&protector, &protectee)
         && !protectee.has_ench(ENCH_CHARM)
         && !protectee.has_ench(ENCH_HEXED)
-        && !protectee.has_ench(ENCH_INJURY_BOND)
         && !mons_is_projectile(protectee)
+        && !protectee.is_firewood()
         && &protector != &protectee;
 }
 
@@ -3809,13 +4788,13 @@ static bool _can_injury_bond(const monster &protector, const monster &protectee)
  */
 static coord_def _mons_seracfall_source(const monster &caster)
 {
-    bolt tracer;
-    setup_mons_cast(&caster, tracer, SPELL_ICEBLAST);
+    bolt beam;
+    setup_mons_cast(&caster, beam, SPELL_ICEBLAST);
     const int dam_scale = 1000;
     int best_dam_fraction = dam_scale / 2;
     coord_def best_source = coord_def(GXM+1, GYM+1); // initially out of bounds
-    tracer.target  = caster.target;
-    tracer.ex_size = 1;
+    beam.target  = caster.target;
+    beam.ex_size = 1;
 
     for (monster_near_iterator mi(&caster, LOS_NO_TRANS); mi; ++mi)
     {
@@ -3828,14 +4807,15 @@ static coord_def _mons_seracfall_source(const monster &caster)
         if (!you.see_cell(mi->pos()))
             continue; // don't hurl simulacra from out of player los
 
+        targeting_tracer tracer;
         // beam is shot as if the simulac is falling onto the player
         // so we treat the simulacrum as the "caster"
-        fire_tracer(*mi, tracer);
+        fire_tracer(*mi, tracer, beam);
 
         const int dam_fraction = _get_dam_fraction(tracer, dam_scale);
         dprf("if seracfalling %s (aim %d,%d): ratio %d/%d",
              mi->name(DESC_A, true).c_str(),
-             tracer.target.x, tracer.target.y, dam_fraction, dam_scale);
+            beam.target.x, beam.target.y, dam_fraction, dam_scale);
         if (dam_fraction > best_dam_fraction)
         {
             best_source = mi->pos();
@@ -3851,6 +4831,24 @@ static ai_action::goodness _seracfall_goodness(const monster &caster)
 {
     return ai_action::good_or_impossible(in_bounds(_mons_seracfall_source(caster)));
 }
+
+static ai_action::goodness _grave_claw_goodness(const monster &caster)
+{
+    const actor* foe = caster.get_foe();
+    if (!foe || !caster.can_see(*foe)
+        || grid_distance(caster.pos(), foe->pos()) > spell_range(SPELL_GRAVE_CLAW))
+    {
+        return ai_action::impossible();
+    }
+
+    // Slightly reduce spamming against players, to avoid locking them in place
+    // on bad rolls.
+    if (foe->is_player() && you.duration[DUR_NO_MOMENTUM])
+        return ai_action::bad();
+
+    return ai_action::good();
+}
+
 
 /// Everything short of the actual explosion. Returns whether to fire.
 static bool _prepare_seracfall(monster &caster, bolt &beam)
@@ -4027,12 +5025,31 @@ static mon_spell_slot _find_spell_prospect(const monster &mons,
     if (mons_is_fleeing(mons) || mons.pacified())
         return _pick_spell_from_list(hspell_pass, spflag::escape);
 
+    const bool in_battle = mons.get_foe() || !mons.wont_attack();
+    const bool near_battle = in_battle || mon_enemies_around(&mons);
+
     unsigned what = random2(200);
     unsigned int i = 0;
     for (; i < hspell_pass.size(); i++)
     {
         if (_spell_flags_invalid_for_situation(mons, hspell_pass[i]))
             continue;
+
+        // Friendlies / good neutrals completely out of battle will only cast healing spells.
+        if (!near_battle
+            && !(get_spell_flags(hspell_pass[i].spell) & (spflag::recovery)))
+        {
+            continue;
+        }
+
+        // Friendlies near hostiles, but who have been instructed not to attack,
+        // will only cast supportive spells.
+        if (!in_battle
+            && !(get_spell_flags(hspell_pass[i].spell)
+                 & (spflag::helpful | spflag::selfench | spflag::recovery)))
+        {
+            continue;
+        }
 
         if (hspell_pass[i].freq >= what)
             break;
@@ -4063,19 +5080,17 @@ static bool _should_cast_spell(const monster &mons, spell_type spell,
     if (get_spell_flags(spell) & spflag::needs_tracer)
     {
         const bool explode = spell_is_direct_explosion(spell);
-        fire_tracer(&mons, beem, explode);
+        targeting_tracer tracer;
+        fire_tracer(&mons, tracer, beem, explode);
         // Good idea?
-        return mons_should_fire(beem, ignore_good_idea);
+        return mons_should_fire(beem, tracer, ignore_good_idea);
     }
 
-    // All direct-effect/summoning/self-enchantments/etc.
-    const actor *foe = mons.get_foe();
-    if (_ms_direct_nasty(spell)
-        && mons_aligned(&mons, (mons.foe == MHITYOU) ?
-                        &you : foe)) // foe=get_foe() is nullptr for friendlies
-    {                                // targeting you, which is bad here.
-        return false;
-    }
+    // Spells with custom marionette logic get to bypass certain normal checks
+    // (largely so that they will use some aggressive 'self-buffs' without
+    // needing the presence of another enemy.)
+    if (mons.attitude() == ATT_MARIONETTE && spell_has_marionette_override(spell))
+        return true;
 
     // Don't use blinking spells in sight of a trap the player can see if we're
     // allied with the player; this might do more harm than good to the player
@@ -4104,6 +5119,7 @@ static bool _should_cast_spell(const monster &mons, spell_type spell,
                || mons.target == you.pos() && coinflip();
     }
 
+    const actor* foe = mons.get_foe();
     ASSERT(foe);
     if (!mons.can_see(*foe))
         return false;
@@ -4124,7 +5140,9 @@ static string _ru_spell_stop_desc(monster &mons)
 /// What spells can the given monster currently use?
 static monster_spells _find_usable_spells(monster &mons)
 {
-    // TODO: make mons param const (requires waste_of_time param to be const)
+    // TODO: Ideally mons would be a const here but, digging into
+    // monster_spell_goodness, this would require a large refactor of spells
+    // to extract "tracer" casting to separate functions with const actors...
 
     monster_spells hspell_pass(mons.spells);
 
@@ -4142,6 +5160,10 @@ static monster_spells _find_usable_spells(monster &mons)
         // it never will.
         || t.spell == SPELL_DIG;
     });
+
+    // Erase zero-frequency spells
+    erase_if(hspell_pass, [](const mon_spell_slot &t) {
+        return t.freq == 0;});
 
     return hspell_pass;
 }
@@ -4179,19 +5201,9 @@ static bool _target_and_justify_spell(monster &mons,
 
     // special beam targeting sets the beam's target to an out-of-bounds coord
     // if no valid target was found.
-    const mons_spell_logic* logic = map_find(spell_to_logic, spell);
+    const mons_spell_logic* logic = _get_spell_logic(mons, spell);
     if (logic && logic->setup_beam && !in_bounds(beem.target))
         return false;
-
-    // Don't knockback something we're trying to constrict.
-    const actor *victim = actor_at(beem.target);
-    if (victim
-        && beem.can_knockback()
-        && !victim->is_stationary()
-        && mons.is_constricting(*victim))
-    {
-        return false;
-    }
 
     return _should_cast_spell(mons, spell, beem, ignore_good_idea);
 }
@@ -4215,12 +5227,10 @@ static mon_spell_slot _choose_spell_to_cast(monster &mons,
                                             const monster_spells &hspell_pass,
                                             bool ignore_good_idea)
 {
-    // Monsters caught in a net try to get away.
-    // This is only urgent if enemies are around.
-    // TODO this seems kind of pointless with a 1/15 chance?
-    if (mon_enemies_around(&mons) && mons.caught() && one_chance_in(15))
+    // Monsters caught in a net often try to escape from it.
+    if (mon_enemies_around(&mons) && mons.caught() && one_chance_in(3))
         for (const mon_spell_slot &slot : hspell_pass)
-            if (_ms_quick_get_away(slot.spell))
+            if (is_monster_net_escape_spell(slot.spell))
                 return slot;
 
     bolt orig_beem = beem;
@@ -4253,11 +5263,6 @@ static mon_spell_slot _choose_spell_to_cast(monster &mons,
         if (chosen_slot.spell != SPELL_NO_SPELL)
             return chosen_slot;
     }
-
-    // If nothing found by now, safe friendlies and good
-    // neutrals will rarely cast.
-    if (mons.wont_attack() && !mon_enemies_around(&mons) && !one_chance_in(10))
-        return { SPELL_NO_SPELL, 0, MON_SPELL_NO_FLAGS };
 
     bool reroll = mons.has_ench(ENCH_EMPOWERED_SPELLS)
                   || mons.has_ench(ENCH_TOUCH_OF_BEOGH);
@@ -4310,6 +5315,53 @@ static bool _valid_caution_spell(spell_type type)
     }
 }
 
+// Trigger various effects that happen after casting an arbitrary spell.
+void mons_post_cast_effects(monster* mons, spell_type spell_cast, mon_spell_slot_flags flags)
+{
+    // Dragons now have a time-out on their breath weapons, draconians too!
+    if (flags & MON_SPELL_BREATH)
+        setup_breath_timeout(mons);
+
+    if (battlesphere_can_mirror(spell_cast))
+        trigger_battlesphere(mons);
+
+    if (flags & MON_SPELL_WIZARD && mons->has_ench(ENCH_SAP_MAGIC))
+    {
+        mons->add_ench(mon_enchant(ENCH_ANTIMAGIC, mons->get_ench(ENCH_SAP_MAGIC).agent(),
+                                   6 * BASELINE_DELAY));
+    }
+
+    if (mons->wearing_ego(OBJ_ARMOUR, SPARM_STARDUST)
+        && !mons->has_ench(ENCH_ORB_COOLDOWN))
+    {
+        schedule_stardust_fineff(mons, pow(mons->get_hit_dice() / 2, 1.38) * 6,
+                                 4 + mons->get_hit_dice() / 2, SHOOTING_STAR_ORB);
+    }
+
+    if (you.form == transformation::vision && (flags & MON_SPELL_ANTIMAGIC_MASK)
+        && you.see_cell(mons->pos()))
+    {
+        for (fair_adjacent_iterator ai(mons->pos()); ai; ++ai)
+        {
+            if (cloud_could_place(*ai, CLOUD_GLIMMER, &you) && !actor_at(*ai))
+            {
+                place_cloud(CLOUD_GLIMMER, *ai, random_range(4, 7), &you);
+                mprf("The residue of %s spell condenses into glimmer.",
+                     mons->name(DESC_ITS).c_str());
+                break;
+            }
+        }
+    }
+
+    // Don't make mannequins fall apart merely on jumping back and forth (which
+    // they do a lot).
+    if (mons->type == MONS_MANNEQUIN
+        && !is_monster_net_escape_spell(spell_cast))
+    {
+        mons->hurt(mons, div_rand_round(mons->max_hit_points, 15));
+    }
+}
+
 /**
  * Give a monster a chance to cast a spell.
  *
@@ -4320,16 +5372,14 @@ bool handle_mon_spell(monster* mons)
 {
     ASSERT(mons);
 
-    if (is_sanctuary(mons->pos()) && !mons->wont_attack())
-        return false;
-
     // Yes, there is a logic to this ordering {dlb}:
     // .. berserk check is necessary for out-of-sequence actions like emergency
     // slot spells {blue}
     if (mons->asleep()
         || mons->berserk_or_frenzied()
         || mons_is_confused(*mons, false)
-        || !mons->has_spells())
+        || !mons->has_spells()
+        || mons->has_ench(ENCH_MOSTLY_HARMLESS) && !one_chance_in(3))
     {
         return false;
     }
@@ -4351,7 +5401,7 @@ bool handle_mon_spell(monster* mons)
             const string message
                 = make_stringf(" begins to %s, but is stunned by your conviction!",
                                _ru_spell_stop_desc(*mons).c_str());
-            simple_monster_message(*mons, message.c_str(), MSGCH_GOD);
+            simple_monster_message(*mons, message.c_str(), false, MSGCH_GOD);
             mons->lose_energy(EUT_SPELL);
             return true;
         }
@@ -4363,9 +5413,9 @@ bool handle_mon_spell(monster* mons)
             {
                 monster* new_target = monster_at(*ri);
 
-                if (new_target == nullptr
+                if (!new_target
                     || mons_is_projectile(new_target->type)
-                    || mons_is_firewood(*new_target)
+                    || new_target->is_firewood()
                     || new_target->friendly())
                 {
                     continue;
@@ -4422,6 +5472,11 @@ bool handle_mon_spell(monster* mons)
         return false;
     }
 
+    // Casting an instant spell shouldn't make a cautious monster *more* likely
+    // to advance towards their target.
+    if ((flags & MON_SPELL_INSTANT) && mons->flags & MF_CAUTIOUS)
+        mons->props[MON_SPELL_USABLE_KEY] = true;
+
     // Check for antimagic if casting a spell spell.
     if (mons->has_ench(ENCH_ANTIMAGIC) && flags & MON_SPELL_ANTIMAGIC_MASK
         && !x_chance_in_y(4 * BASELINE_DELAY,
@@ -4435,24 +5490,13 @@ bool handle_mon_spell(monster* mons)
         return true;
     }
 
-    // Dragons now have a time-out on their breath weapons, draconians too!
-    if (flags & MON_SPELL_BREATH)
-        setup_breath_timeout(mons);
-
-    // FINALLY! determine primary spell effects {dlb}:
-    const bool battlesphere = mons->props.exists(BATTLESPHERE_KEY);
-    if (!(get_spell_flags(spell_cast) & spflag::utility))
+    // If we're performing an aggressive action, turn around to face our enemy.
+    if (!(get_spell_flags(spell_cast) & (spflag::helpful | spflag::escape | spflag::recovery)))
         make_mons_stop_fleeing(mons);
 
     mons_cast(mons, beem, spell_cast, flags);
-    if (battlesphere && battlesphere_can_mirror(spell_cast))
-        trigger_battlesphere(mons);
-    if (flags & MON_SPELL_WIZARD && mons->has_ench(ENCH_SAP_MAGIC))
-    {
-        mons->add_ench(mon_enchant(ENCH_ANTIMAGIC, 0,
-                                   mons->get_ench(ENCH_SAP_MAGIC).agent(),
-                                   6 * BASELINE_DELAY));
-    }
+
+    mons_post_cast_effects(mons, spell_cast, flags);
 
     // Reflection, fireballs, etc.
     if (!mons->alive())
@@ -4461,7 +5505,7 @@ bool handle_mon_spell(monster* mons)
     // Living spells die once they are cast.
     if (mons->type == MONS_LIVING_SPELL)
     {
-        monster_die(*mons, KILL_DISMISSED, NON_MONSTER);
+        monster_die(*mons, KILL_RESET, NON_MONSTER);
         return true;
     }
 
@@ -4474,12 +5518,76 @@ bool handle_mon_spell(monster* mons)
     return false; // to let them do something else
 }
 
+// Performs simple targeting and justification for a given spell, by a given
+// monster.
+static bool _setup_simple_mons_cast(monster& mons, spell_type spell,
+                                    bolt& beam, mon_spell_slot& slot)
+{
+    for (const mon_spell_slot& _slot : mons.spells)
+    {
+        if (_slot.spell == spell)
+        {
+            slot = _slot;
+            break;
+        }
+    }
+    if (slot.spell == SPELL_NO_SPELL)
+        return false;
+
+    // Check if the spell is viable and target it
+    if (!ai_action::is_viable(_monster_spell_goodness(&mons, slot)))
+        return false;
+    if (!_target_and_justify_spell(mons, beam, spell, false))
+        return false;
+
+    return true;
+}
+
+// Checks whether it would be possible for a given monster to cast a given
+// spell, using its current foe and other state.
+bool is_mons_cast_possible(monster& mons, spell_type spell)
+{
+    mon_spell_slot slot;
+    bolt beam;
+    return _setup_simple_mons_cast(mons, spell, beam, slot);
+}
+
+// Attempts to have a given monster cast a given spell directly, while still
+// performing normal setup and target justification. Can optionally be given
+// a manual target coordinate, though whether or not this does anything
+// useful will depend on the spell in question.
+//
+// Returns whether the spell was cast.
+bool try_mons_cast(monster& mons, spell_type spell, const coord_def& target)
+{
+    // Perform setup (and return false if we fail)
+    mon_spell_slot slot;
+    bolt beam;
+    if (!_setup_simple_mons_cast(mons, spell, beam, slot))
+        return false;
+
+    if (in_bounds(target))
+        beam.target = target;
+
+    // Actually cast the spell
+    mons_cast(&mons, beam, spell, slot.flags);
+
+    mons_post_cast_effects(&mons, spell, slot.flags);
+
+    return true;
+}
+
+bool spell_has_marionette_override(spell_type spell)
+{
+    return map_find(marionette_spell_to_logic, spell) != nullptr;
+}
+
 static int _monster_abjure_target(monster* target, int pow, bool actual)
 {
-    int duration;
-
-    if (!target->is_summoned(&duration))
+    if (!target->is_abjurable())
         return 0;
+
+    int duration = target->get_ench(ENCH_SUMMON_TIMER).duration;
 
     pow = max(20, fuzz_value(pow, 40, 25));
 
@@ -4516,8 +5624,8 @@ static int _monster_abjure_target(monster* target, int pow, bool actual)
 
     dprf("Abj: dur: %d, pow: %d, ndur: %d", duration, pow, duration - pow);
 
-    mon_enchant abj = target->get_ench(ENCH_ABJ);
-    if (!target->lose_ench_duration(abj, pow))
+    mon_enchant timer = target->get_ench(ENCH_SUMMON_TIMER);
+    if (!target->lose_ench_duration(timer, pow))
     {
         if (!shielded)
             simple_monster_message(*target, " shudders.");
@@ -4555,8 +5663,7 @@ static void _haunt_fixup(monster* summon, coord_def pos)
     actor* victim = actor_at(pos);
     if (victim && victim != summon)
     {
-        summon->add_ench(mon_enchant(ENCH_HAUNTING, 1, victim,
-                                     INFINITE_DURATION));
+        summon->add_ench(mon_enchant(ENCH_HAUNTING, victim, INFINITE_DURATION));
         summon->foe = victim->mindex();
     }
 }
@@ -4571,10 +5678,10 @@ static monster_type _pick_undead_summon()
 {
     static monster_type undead[] =
     {
-        MONS_NECROPHAGE, MONS_JIANGSHI, MONS_FLAYED_GHOST, MONS_ZOMBIE,
-        MONS_SKELETON, MONS_SIMULACRUM, MONS_SPECTRAL_THING, MONS_LAUGHING_SKULL,
+        MONS_BES_KEMWAR, MONS_JIANGSHI, MONS_FLAYED_GHOST, MONS_ZOMBIE,
+        MONS_SIMULACRUM, MONS_SPECTRAL_THING, MONS_LAUGHING_SKULL,
         MONS_MUMMY, MONS_VAMPIRE, MONS_WIGHT, MONS_WRAITH, MONS_SHADOW_WRAITH,
-        MONS_FREEZING_WRAITH, MONS_PHANTASMAL_WARRIOR, MONS_SHADOW
+        MONS_FREEZING_WRAITH, MONS_PHANTASMAL_WARRIOR, MONS_SHADOWGHAST
     };
 
     return RANDOM_ELEMENT(undead);
@@ -4616,8 +5723,8 @@ static void _do_high_level_summon(monster* mons, spell_type spell_cast,
 
         monster* summon = create_monster(
             mgen_data(which_mons, SAME_ATTITUDE(mons),
-                      target ? *target : mons->pos(), mons->foe)
-            .set_summoned(mons, duration, spell_cast, god));
+                      target ? *target : mons->pos(), mons->foe, MG_NONE, god)
+            .set_summoned(mons, spell_cast, summ_dur(duration)));
         if (summon && post_hook)
             post_hook(summon, target ? *target : mons->pos());
     }
@@ -4640,7 +5747,7 @@ static void _mons_summon_elemental(monster &mons, mon_spell_slot slot, bolt&)
     const int count = 1 + (spell_hd > 15) + random2(spell_hd / 7 + 1);
 
     for (int i = 0; i < count; i++)
-        _summon(mons, *mtyp, 3, slot);
+        _summon(mons, *mtyp, summ_dur(3), slot);
 }
 
 static void _mons_sticks_to_snakes(monster& mons, mon_spell_slot slot, bolt&)
@@ -4656,7 +5763,31 @@ static void _mons_sticks_to_snakes(monster& mons, mon_spell_slot slot, bolt&)
         type = MONS_BLACK_MAMBA;
 
     for (int i = 0; i < 2; ++i)
-        _summon(mons, type, 2, slot);
+        _summon(mons, type, summ_dur(2), slot);
+}
+
+static void _mons_shadow_puppet(monster& mons, mon_spell_slot slot, bolt&)
+{
+    const int pow = mons_spellpower(mons, SPELL_SHADOW_PUPPET);
+    const god_type god = _find_god(mons, slot.flags);
+    mgen_data mg = mgen_data(MONS_SHADOW_PUPPET, SAME_ATTITUDE((&mons)), mons.pos(),
+                             mons.foe, MG_NONE, god);
+    mg.set_summoned(&mons, slot.spell, summ_dur(2));
+    mg.hd = 1 + div_rand_round(pow, 15);
+    mg.hd += div_rand_round(max(0, pow - 80), 11);
+    create_monster(mg);
+}
+
+static void _mons_shadow_turret(monster& mons, mon_spell_slot slot, bolt&)
+{
+    const int pow = mons_spellpower(mons, SPELL_SHADOW_TURRET);
+    const god_type god = _find_god(mons, slot.flags);
+    mgen_data mg = mgen_data(MONS_SHADOW_TURRET, SAME_ATTITUDE((&mons)), mons.pos(),
+                             mons.foe, MG_NONE, god).set_range(1, 2);
+    mg.set_summoned(&mons, slot.spell, summ_dur(2), false);
+    mg.hd = 2 + div_rand_round(pow, 15);
+    mg.hd += div_rand_round(max(0, pow - 80), 11);
+    create_monster(mg);
 }
 
 static void _mons_summon_dancing_weapons(monster &mons, mon_spell_slot slot, bolt&)
@@ -4665,7 +5796,7 @@ static void _mons_summon_dancing_weapons(monster &mons, mon_spell_slot slot, bol
     const int count = random_range(2, 4);
     for (int i = 0; i < count; i++)
     {
-        monster* mon = _summon(mons, MONS_DANCING_WEAPON, 3, slot);
+        monster* mon = _summon(mons, MONS_DANCING_WEAPON, summ_dur(3), slot);
         if (mon)
             mon->add_ench(ENCH_HASTE);
     }
@@ -4673,7 +5804,7 @@ static void _mons_summon_dancing_weapons(monster &mons, mon_spell_slot slot, bol
 
 static void _cast_divine_armament(monster& mons, mon_spell_slot slot, bolt&)
 {
-    monster* weapon = _summon(mons, MONS_DANCING_WEAPON, 2, slot);
+    monster* weapon = _summon(mons, MONS_DANCING_WEAPON, summ_dur(2), slot);
 
     // If we created a base weapon, adjust it to match the caster
     if (weapon)
@@ -4682,7 +5813,7 @@ static void _cast_divine_armament(monster& mons, mon_spell_slot slot, bolt&)
                          : mons.get_experience_level() > 11 ? 2
                          : 1;
 
-        int pow = min(100, mons.get_experience_level() * 5);
+        int pow;
 
         // Choose weapon type consistently based on the caster
         item_def& wpn(*weapon->weapon());
@@ -4737,6 +5868,49 @@ static void _mons_cast_summon_illusion(monster* mons, spell_type spell)
     mons_summon_illusion_from(mons, foe, spell);
 }
 
+static void _cast_mortal_champion(monster* mons)
+{
+    ASSERT(mons->get_foe());
+
+    monster_type type = coinflip() ? MONS_SPRIGGAN_DEFENDER
+                                   : MONS_DEEP_ELF_BLADEMASTER;
+
+    if (monster *mortal = create_monster(
+            mgen_data(type, SAME_ATTITUDE(mons), mons->pos(), mons->foe, MG_NONE,
+                      mons->god)
+            .set_summoned(mons, SPELL_SUMMON_MORTAL_CHAMPION, summ_dur(3))))
+    {
+        // Replace their weapons with short blades of holy wrath- aside from
+        // feeling more holy, it avoids the spriggans' demon whips.
+        weapon_type wpn = WPN_RAPIER;
+        armour_type arm = ARM_PEARL_DRAGON_ARMOUR;
+
+        destroy_item(mortal->inv[MSLOT_WEAPON]);
+
+        if (type == MONS_SPRIGGAN_DEFENDER)
+        {
+            wpn = WPN_QUICK_BLADE;
+            if (mortal->inv[MSLOT_SHIELD] == NON_ITEM)
+            {
+                give_specific_item(mortal, items(false, OBJ_WEAPONS,
+                                   ARM_BUCKLER, 0, SPARM_FORBID_EGO));
+            }
+        }
+        else if (type == MONS_DEEP_ELF_BLADEMASTER)
+        {
+            destroy_item(mortal->inv[MSLOT_ALT_WEAPON]);
+            give_specific_item(mortal, items(false, OBJ_WEAPONS, wpn, 0, SPWPN_HOLY_WRATH));
+        }
+
+        give_specific_item(mortal, items(false, OBJ_WEAPONS, wpn, 0, SPWPN_HOLY_WRATH));
+        give_specific_item(mortal, items(false, OBJ_ARMOUR, arm, 0, SPARM_FORBID_EGO));
+
+        // Re-mark the items we just gave as summoned
+        mortal->mark_summoned();
+    }
+}
+
+
 static void _cast_vanquished_vanguard(monster* mons)
 {
     ASSERT(mons->get_foe());
@@ -4754,8 +5928,8 @@ static void _cast_vanquished_vanguard(monster* mons)
 
         if (monster *orc = create_monster(
                 mgen_data(MONS_SPECTRAL_THING, SAME_ATTITUDE(mons), fpos,
-                          mons->foe)
-                .set_summoned(mons, 3, SPELL_VANQUISHED_VANGUARD, mons->god)
+                          mons->foe, MG_NONE, mons->god)
+                .set_summoned(mons, SPELL_VANQUISHED_VANGUARD, summ_dur(3))
                 .set_base(type)))
         {
             weapon_type wpn = WPN_TRIDENT;
@@ -4782,6 +5956,9 @@ static void _cast_vanquished_vanguard(monster* mons)
 
             give_specific_item(orc, items(false, OBJ_WEAPONS, wpn, 0, SPWPN_FORBID_BRAND));
             give_specific_item(orc, items(false, OBJ_ARMOUR, arm, 0, SPARM_FORBID_EGO));
+
+            // Mark the items we just gave the orc as summoned
+            orc->mark_summoned();
         }
     }
 }
@@ -4798,7 +5975,7 @@ static bool _mons_cast_freeze(monster* mons)
 
     // We use non-random damage for monster Freeze so that the damage display
     // is simple to display to players without being misleading.
-    const int base_damage = freeze_damage(pow, false).roll();
+    const int base_damage = zap_damage(ZAP_FREEZE, pow, true, false).roll();
     const int damage = resist_adjust_damage(target, BEAM_COLD, base_damage);
 
     if (you.can_see(*target))
@@ -4823,11 +6000,139 @@ static bool _mons_cast_freeze(monster* mons)
 
     if (target->alive())
     {
-        target->expose_to_element(BEAM_COLD, damage);
+        target->expose_to_element(BEAM_COLD, damage, mons);
         _whack(*mons, *target);
     }
 
     return true;
+}
+
+static bool _mons_boulder_trace_line(const monster* caster, const coord_def& delta)
+{
+    coord_def spot = caster->pos() + delta;
+    if (feat_is_solid(env.grid(spot)) || env.grid(spot) == DNGN_LAVA || actor_at(spot))
+        return false;
+
+    // Boulders can travel a longer distance than this, but are much easier to
+    // avoid, so let's make monsters pay attention to near targets only.
+    bool found_enemy = false;
+    for (int i = 1; i < 6; ++i)
+    {
+        spot += delta;
+        if (feat_is_solid(env.grid(spot)) || env.grid(spot) == DNGN_LAVA)
+            break;
+
+        if (actor* act = actor_at(spot))
+        {
+            if (mons_aligned(caster, act))
+                return false;
+            else if (!act->is_firewood())
+                found_enemy = true;
+        }
+    }
+
+    return found_enemy;
+}
+
+static coord_def _mons_boulder_tracer(const monster* mons)
+{
+    const actor* foe = mons->get_foe();
+
+    // First check if the monster's foe is in a compass line with the caster
+    int foe_aim = -1;
+    if (foe && mons->can_see(*foe))
+    {
+        coord_def delta = foe->pos() - mons->pos();
+        if (abs(delta.x) == abs(delta.y) || delta.x == 0 || delta.y == 0)
+        {
+            // Convert aim to a compass direction
+            coord_def aim = delta.sgn();
+            for (int i = 0; i < 8; ++i)
+            {
+                if (Compass[i] == aim)
+                {
+                    foe_aim = i;
+                    break;
+                }
+            }
+        }
+    }
+
+    vector<int> order = {0, 1, 2, 3, 4, 5, 6, 7};
+    shuffle_array(order);
+
+    if (foe_aim >= 0)
+        if (_mons_boulder_trace_line(mons, Compass[foe_aim]))
+            return mons->pos() + Compass[foe_aim];
+
+    for (int aim : order)
+        if (_mons_boulder_trace_line(mons, Compass[aim]))
+            return mons->pos() + Compass[aim];
+
+    return coord_def();
+}
+
+// Checks if it is a reasonable idea to cast Spike Launcher now. Will prefer not
+// to cast if one is already active and in range of something, or if nothing
+// would be in range if it did cast.
+static ai_action::goodness _spike_launcher_goodness(const monster& caster)
+{
+    vector<coord_def> spots = find_spike_launcher_walls(caster.pos());
+    if (spots.empty())
+        return ai_action::impossible();
+
+    for (map_active_feature_marker* mark : env.markers.get_active_features(DNGN_SPIKE_LAUNCHER, caster.mid))
+        if (has_adjacent_enemy(mark->pos, caster))
+            return ai_action::bad();
+
+    for (const coord_def& spot : spots)
+        if (has_adjacent_enemy(spot, caster))
+            return ai_action::good();
+
+    return ai_action::bad();
+}
+
+static ai_action::goodness _stampede_goodness(const monster& caster)
+{
+    // Can only stampede if we're able to move and not already stampeding
+    if (caster.has_ench(ENCH_STAMPEDE) || caster.cannot_move() || caster.is_constricted() || caster.caught())
+        return ai_action::impossible();
+
+    // Can only stampede at visible foes.
+    const actor* foe = caster.get_foe();
+    if (!foe || !caster.can_see(*foe) || adjacent(caster.pos(), foe->pos()))
+        return ai_action::impossible();
+
+    // Can only stampede in a compass direction.
+    const coord_def delta = foe->pos() - caster.pos();
+    if (!(abs(delta.x) == abs(delta.y) || delta.x == 0 || delta.y == 0))
+        return ai_action::impossible();
+
+    // Now actually trace to see if it's possible to reach our foe from here.
+    const coord_def step = delta.sgn();
+    coord_def pos = caster.pos();
+    while (!adjacent(pos, foe->pos()))
+    {
+        pos += step;
+        if (actor_at(pos) || !monster_habitable_grid(&caster, pos))
+            return ai_action::impossible();
+    }
+
+    return ai_action::good();
+}
+
+static void _mons_start_stampede(monster& mon)
+{
+    const actor* foe = mon.get_foe();
+    const coord_def step = (foe->pos() - mon.pos()).sgn();
+
+    mon.add_ench(mon_enchant(ENCH_STAMPEDE, &mon, INFINITE_DURATION));
+    mon.props[STAMPEDE_DIRECTION_KEY].get_coord() = step;
+
+    if (you.can_see(mon))
+        mprf("%s starts stampeding towards %s.", mon.name(DESC_THE).c_str(), foe->name(DESC_THE).c_str());
+
+    mon_do_stampede(mon);
 }
 
 void setup_breath_timeout(monster* mons)
@@ -4839,91 +6144,184 @@ void setup_breath_timeout(monster* mons)
 
     dprf("breath timeout: %d", timeout);
 
-    mon_enchant breath_timeout = mon_enchant(ENCH_BREATH_WEAPON, 1, mons,
+    mon_enchant breath_timeout = mon_enchant(ENCH_BREATH_WEAPON, mons,
                                              timeout * BASELINE_DELAY);
     mons->add_ench(breath_timeout);
 }
 
+
 /**
- * Maybe mesmerise the player.
+ * Check if a given actor could be affected by a mesmerise effect. Does not
+ * check line of sight (the caller is assumed to have already checked this).
  *
- * This function decides whether or not it is possible for the player to become
- * mesmerised by mons. It will return a variety of values depending on whether
- * or not this can succeed or has succeeded; finally, it will add mons to the
- * player's list of beholders.
+ * @param targ            The actor to check.
+ * @param only_obvious    Whether to consider only properties that would be
+ *                        'obvious' to the caster (such as the target being
+ *                        confused), while ignoring ones they could not realize,
+ *                        such as the player having Clarity.
+ * @param check_hearing   Whether the target must be able to hear the source of
+ *                        the mesmerism (ie: for Siren Song).
  *
- * @param mons      The monster doing the mesmerisation.
- * @param actual    Whether or not we are actually casting the spell. If false,
- *                  no messages are emitted.
- * @return          0 if the player could be mesmerised but wasn't, 1 if the
- *                  player was mesmerised, -1 if the player couldn't be
- *                  mesmerised.
-**/
-static int _mons_mesmerise(monster* mons, bool actual)
+ * @return 0 if the target cannot be mesmerised. 1 if they could be (and already
+ *         are). 2 if they could be (and currently are not).
+ */
+static int _mesmerise_could_affect(const monster& source,
+                                   const actor& targ,
+                                   bool only_obvious,
+                                   bool check_hearing)
 {
-    ASSERT(mons); // XXX: change to monster &mons
-    bool already_mesmerised = you.beheld_by(*mons);
-
-    if (!you.visible_to(mons)             // Don't mesmerise while invisible.
-        || (!you.can_see(*mons)           // Or if we are, and you're aren't
-            && !already_mesmerised)       // already mesmerised by us.
-        || !player_can_hear(mons->pos())  // Or if you're silenced, or we are.
-        || you.berserk()                  // Or if you're berserk.
-        || mons->has_ench(ENCH_CONFUSION) // Or we're confused,
-        || mons_is_fleeing(*mons)          // fleeing,
-        || mons->pacified()               // pacified,
-        || mons->friendly())              // or friendly!
+    if (!could_harm_enemy(&source, &targ)
+        || targ.is_peripheral()
+        || targ.willpower() == WILL_INVULN
+        || targ.berserk()
+        || (!only_obvious && targ.clarity())
+        || (check_hearing && silenced(targ.pos())))
     {
-        return -1;
-    }
-
-    if (actual)
-    {
-        if (!already_mesmerised)
-        {
-            simple_monster_message(*mons, " attempts to bespell you!");
-            flash_view(UA_MONSTER, LIGHTMAGENTA);
-        }
-        else
-        {
-            mprf("%s draws you further into %s thrall.",
-                    mons->name(DESC_THE).c_str(),
-                    mons->pronoun(PRONOUN_POSSESSIVE).c_str());
-        }
-    }
-
-    const int pow = _ench_power(SPELL_MESMERISE, *mons);
-    const int will_check = you.check_willpower(mons, pow);
-
-    // Don't mesmerise if you pass an WL check or have clarity.
-    // If you're already mesmerised, you cannot resist further.
-    if ((will_check > 0 || you.clarity()
-         || you.duration[DUR_MESMERISE_IMMUNE]) && !already_mesmerised)
-    {
-        if (actual)
-        {
-            if (you.clarity())
-                canned_msg(MSG_YOU_UNAFFECTED);
-            else if (you.duration[DUR_MESMERISE_IMMUNE] && !already_mesmerised)
-                canned_msg(MSG_YOU_RESIST);
-            else
-                mprf("You%s", you.resist_margin_phrase(will_check).c_str());
-        }
-
         return 0;
     }
 
-    you.add_beholder(*mons);
+    if (const monster* mon = targ.as_monster())
+    {
+        if (mon->has_ench(ENCH_DAZED))
+            return 1;
+        else
+            return 2;
+    }
+    else
+    {
+        if (!only_obvious && you.duration[DUR_MESMERISE_IMMUNE])
+            return 0;
 
-    return 1;
+        if (check_hearing && !player_can_hear(source.pos()))
+            return 0;
+
+        // Note: even mesmerising a player in the middle of this doesn't stop
+        //       them leaving, but the messages look a little wierder.
+        if (player_stair_delay())
+            return 0;
+
+        // Features like statues and grates break mesmerism (to keep the player
+        // from potentially being softlocked by a monster behind grates), so
+        // don't try to mesmerise the player from such a position.
+        if (!cell_see_cell(you.pos(), source.pos(), LOS_SOLID_SEE))
+            return 0;
+
+        if (you.beheld_by(source))
+            return 1;
+        else
+            return 2;
+    }
+}
+
+static ai_action::goodness _mesmerise_is_effective(monster* mons,
+                                                   bool check_hearing)
+{
+    int effectiveness = 0;
+    for (actor_near_iterator ai(mons->pos(), LOS_NO_TRANS); ai; ++ai)
+    {
+        int check = _mesmerise_could_affect(*mons, **ai, true, check_hearing);
+        effectiveness = max(effectiveness, check);
+    }
+
+    // Attempt to mesmerise half as often if all targets in our range are
+    // already mesmerised.
+    if (effectiveness == 2 || (effectiveness == 1 && coinflip()))
+        return ai_action::good();
+
+    return ai_action::bad();
+}
+
+// Actually attempt to mesmerise all valid enemies in LoS.
+static void _mesmerise_los(monster& agent, int power, bool check_hearing)
+{
+    for (actor_near_iterator ai(agent.pos(), LOS_NO_TRANS); ai; ++ai)
+    {
+        // This duplicates some of _mesmerise_could_affect, but we want to
+        // print immunity messages for other types of immunity.
+        if (mons_aligned(&agent, *ai) || ai->is_peripheral())
+            continue;
+
+        if (!_mesmerise_could_affect(agent, **ai, false, check_hearing))
+        {
+            if (ai->is_player())
+                canned_msg(MSG_YOU_UNAFFECTED);
+            else
+                simple_monster_message(*ai->as_monster(), " is unaffected.");
+
+            continue;
+        }
+
+        const int resist = ai->check_willpower(&agent, power);
+
+        // Once mesmerised by a particular monster, you cannot resist anymore.
+        bool already_mesmerised = ai->is_player() ? you.beheld_by(agent)
+                                    : ai->as_monster()->has_ench(ENCH_DAZED);
+
+        if (resist > 0 && !already_mesmerised)
+        {
+            mprf("%s%s", ai->name(DESC_THE).c_str(), ai->resist_margin_phrase(resist).c_str());
+            continue;
+        }
+
+        if (ai->is_player())
+            you.add_beholder(agent);
+        else
+        {
+            monster* mons = ai->as_monster();
+            if (you.can_see(*mons))
+            {
+                if (mons->has_ench(ENCH_DAZED))
+                    mprf("%s trance deepens.", mons->name(DESC_ITS).c_str());
+                else
+                    mprf("%s is mesmerised by %s!", mons->name(DESC_THE).c_str(), agent.name(DESC_THE).c_str());
+            }
+
+            if (!mons->has_ench(ENCH_DAZED))
+                mons->add_ench(mon_enchant(ENCH_DAZED, &agent, random_range(50, 80)));
+            else
+            {
+                mon_enchant dazed = mons->get_ench(ENCH_DAZED);
+                dazed.duration = max(dazed.duration, min(100, dazed.duration + random_range(50, 80)));
+                mons->update_ench(dazed);
+            }
+        }
+    }
+}
+
+/**
+ * Maybe mesmerise the player and hostile monsters in LoS
+ *
+ * @param mons      The monster doing the mesmerisation.
+**/
+static void _mons_mesmerise(monster& mons)
+{
+    const msg_channel_type ch = (mons.friendly() ? MSGCH_FRIEND_SPELL
+                                                 : MSGCH_MONSTER_SPELL);
+    const bool already_mesmerised = you.beheld_by(mons);
+
+    string targ_msg = !mons_aligned(&mons, &you) ? "you"
+                : make_stringf("%s enemies", mons.pronoun(PRONOUN_POSSESSIVE).c_str());
+
+    if (!already_mesmerised)
+    {
+        if (you.see_cell(mons.pos()))
+        {
+            mprf(ch, "%s attempts to bespell %s!", mons.name(DESC_THE).c_str(), targ_msg.c_str());
+            flash_view(UA_MONSTER, LIGHTMAGENTA);
+        }
+    }
+    else
+    {
+        mprf(ch, "%s draws you further into %s thrall.",
+                mons.name(DESC_THE).c_str(),
+                mons.pronoun(PRONOUN_POSSESSIVE).c_str());
+    }
+
+    _mesmerise_los(mons, mons_spellpower(mons, SPELL_MESMERISE), false);
 }
 
 static ai_action::goodness _should_irradiate(const monster &mons)
 {
-    // make allied monsters extra reluctant to irradiate in melee.
-    if (mons.wont_attack() && adjacent(you.pos(), mons.pos()))
-        return ai_action::bad();
-
     bolt tracer;
     tracer.flavour = BEAM_MMISSILE;
     tracer.range = 0;
@@ -4932,8 +6330,10 @@ static ai_action::goodness _should_irradiate(const monster &mons)
     tracer.source = tracer.target = mons.pos();
     tracer.hit = AUTOMATIC_HIT;
     tracer.damage = dice_def(999, 1);
-    fire_tracer(&mons, tracer, true, true);
-    return mons_should_fire(tracer) ? ai_action::good() : ai_action::bad();
+    targeting_tracer target_tracer;
+    fire_tracer(&mons, target_tracer, tracer, true, true);
+    return mons_should_fire(tracer, target_tracer) ? ai_action::good()
+                                                   : ai_action::bad();
 }
 
 // Check whether targets might be scared.
@@ -4952,7 +6352,7 @@ static int _mons_cause_fear(monster* mons, bool actual)
 
     int retval = -1;
 
-    const int pow = _ench_power(SPELL_CAUSE_FEAR, *mons);
+    const int pow = mons_spellpower(*mons, SPELL_CAUSE_FEAR);
 
     if (mons->see_cell_no_trans(you.pos())
         && mons->can_see(you)
@@ -4991,9 +6391,9 @@ static int _mons_cause_fear(monster* mons, bool actual)
         // never affected, even though they aren't immune.
         // Will not further scare a monster that is already afraid.
         if (mons_invuln_will(**mi)
-            || !(mi->holiness() & MH_NATURAL)
-            || mons_is_firewood(**mi)
-            || mons_atts_aligned(mi->attitude, mons->attitude)
+            || mi->is_firewood()
+            || !mi->can_feel_fear(true)
+            || !could_harm_enemy(mons, *mi, actual)
             || mi->has_ench(ENCH_FEAR))
         {
             continue;
@@ -5014,7 +6414,7 @@ static int _mons_cause_fear(monster* mons, bool actual)
             continue;
         }
 
-        if (mi->add_ench(mon_enchant(ENCH_FEAR, 0, mons)))
+        if (mi->add_ench(mon_enchant(ENCH_FEAR, mons)))
         {
             retval = 1;
 
@@ -5035,7 +6435,7 @@ static int _mons_mass_confuse(monster* mons, bool actual)
 {
     int retval = -1;
 
-    const int pow = _ench_power(SPELL_MASS_CONFUSION, *mons);
+    const int pow = mons_spellpower(*mons, SPELL_MASS_CONFUSION);
 
     if (mons->see_cell_no_trans(you.pos())
         && mons->can_see(you)
@@ -5061,9 +6461,8 @@ static int _mons_mass_confuse(monster* mons, bool actual)
         if (*mi == mons)
             continue;
 
-        if (mons_invuln_will(**mi)
-            || mons_is_firewood(**mi)
-            || mons_atts_aligned(mi->temp_attitude(), mons->temp_attitude()))
+        if (mons_invuln_will(**mi) || mi->is_firewood()
+            || !could_harm_enemy(mons, *mi, actual))
         {
             continue;
         }
@@ -5097,46 +6496,53 @@ static coord_def _mons_fragment_target(const monster &mon)
         return target;
     const monster *mons = &mon; // TODO: rewriteme
     const int pow = mons_spellpower(*mons, SPELL_LRD);
+    const actor* foe = mon.get_foe();
+    if (!foe)
+        return target;
 
-    // Shadow casting should try to affect the same tile as the player.
-    if (mons_is_player_shadow(*mons))
-    {
-        bool temp;
-        bolt beam;
-        if (!setup_fragmentation_beam(beam, pow, mons, mons->target, true,
-                                      nullptr, temp))
-        {
-            return target;
-        }
-        return mons->target;
-    }
-
-    const int range = mons_spell_range(*mons, SPELL_LRD);
+    const int range = spell_range(SPELL_LRD, mons);
     int maxpower = 0;
     for (distance_iterator di(mons->pos(), true, true, range); di; ++di)
     {
-        bool temp;
-
-        if (!cell_see_cell(mons->pos(), *di, LOS_SOLID))
+        if (!cell_see_cell(mons->pos(), *di, LOS_NO_TRANS))
             continue;
 
         bolt beam;
-        if (!setup_fragmentation_beam(beam, pow, mons, *di, true, nullptr,
-                                      temp))
-        {
+        const char *what = nullptr;
+        if (!setup_fragmentation_beam(beam, pow, mons, *di, true, &what))
             continue;
-        }
 
         beam.range = range;
-        fire_tracer(mons, beam, true);
-        if (!mons_should_fire(beam))
+        targeting_tracer tracer;
+        fire_tracer(mons, tracer, beam, true);
+        if (!mons_should_fire(beam, tracer))
             continue;
 
-        if (beam.foe_info.count > 0
-            && beam.foe_info.power > maxpower)
+        if (tracer.foe_info.count > 0)
         {
-            maxpower = beam.foe_info.power;
-            target = *di;
+            int power = tracer.foe_info.power;
+
+            // Make hitting our primary target more attractive than elsewhere.
+            if (grid_distance(foe->pos(), *di) <= beam.ex_size)
+                power += foe->get_experience_level() * 2;
+
+            // Make exploding an enemy directly more valuable, especially if
+            // they're out primary target.
+            if (!what)
+            {
+                const actor* explode = actor_at(*di);
+                if (!mons_aligned(mons, explode))
+                    power += explode->get_experience_level() * (explode == foe ? 6 : 2);
+            }
+
+            // Make higher-damage materials more desireable to explode.
+            power = power * max(beam.damage.num, 3);
+
+            if (power > maxpower)
+            {
+                maxpower = power;
+                target = *di;
+            }
         }
     }
 
@@ -5160,7 +6566,7 @@ static void _blink_allies_encircle(const monster* mon)
     for (monster *ally : allies)
     {
         coord_def empty;
-        if (!find_habitable_spot_near(foepos, mons_base_type(*ally), 1, false, empty))
+        if (!find_habitable_spot_near(foepos, mons_base_type(*ally), 1, empty))
             continue;
         if (!ally->blink_to(empty))
             continue;
@@ -5232,19 +6638,19 @@ static branch_summon_pair _invitation_summons[] =
   { BRANCH_SHOALS,
     { // Shoals enemies
       {  1,   1,   60, FLAT, MONS_SNAPPING_TURTLE },
-      {  1,   1,   40, FLAT, MONS_MANTICORE },
-      {  1,   1,   20, FLAT, MONS_MERFOLK_AQUAMANCER },
+      {  1,   1,   40, FLAT, MONS_MERFOLK_SIREN },
+      {  1,   1,   20, FLAT, MONS_WATER_NYMPH },
     }},
   { BRANCH_ELF,
     { // Elf enemies
-      {  1,   1,   50, FLAT, MONS_DEEP_ELF_AIR_MAGE },
-      {  1,   1,   50, FLAT, MONS_DEEP_ELF_FIRE_MAGE },
+      {  1,   1,   50, FLAT, MONS_DEEP_ELF_ZEPHYRMANCER },
+      {  1,   1,   50, FLAT, MONS_DEEP_ELF_PYROMANCER },
       {  1,   1,   40, FLAT, MONS_DEEP_ELF_KNIGHT },
     }},
   { BRANCH_VAULTS,
     { // Vaults enemies
-      {  1,   1,   60, FLAT, MONS_VERY_UGLY_THING },
-      {  1,   1,   40, FLAT, MONS_IRONBOUND_FROSTHEART },
+      {  1,   1,   60, FLAT, MONS_POLTERGUARDIAN },
+      {  1,   1,   40, FLAT, MONS_IRONBOUND_PRESERVER },
       {  1,   1,   20, FLAT, MONS_VAULT_SENTINEL },
     }},
   { BRANCH_CRYPT,
@@ -5279,12 +6685,12 @@ static branch_summon_pair _planerend_summons[] =
     { // Crypt enemies
       {  1,   1,  100, FLAT, MONS_VAMPIRE_KNIGHT },
       {  1,   1,  100, FLAT, MONS_FLAYED_GHOST },
-      {  1,   1,   80, FLAT, MONS_REVENANT },
+      {  1,   1,   80, FLAT, MONS_REVENANT_SOULMONGER },
     }},
   { BRANCH_TOMB,
     { // Tomb enemies
       {  1,   1,   60, FLAT, MONS_ANCIENT_CHAMPION },
-      {  1,   1,  100, FLAT, MONS_SPHINX },
+      {  1,   1,  100, FLAT, MONS_GUARDIAN_SPHINX },
       {  1,   1,  100, FLAT, MONS_MUMMY_PRIEST },
     }},
   { BRANCH_ABYSS,
@@ -5356,7 +6762,7 @@ static void _branch_summon_helper(monster* mons, spell_type spell_cast)
             continue;
 
         mgen_data mg(type, SAME_ATTITUDE(mons), mons->pos(), mons->foe);
-        mg.set_summoned(mons, 1, spell_cast);
+        mg.set_summoned(mons, spell_cast, summ_dur(spell_cast == SPELL_PLANEREND ? 2 : 1));
         if (type == MONS_SLIME_CREATURE)
             mg.props[MGEN_BLOB_SIZE] = 5;
         create_monster(mg);
@@ -5366,13 +6772,13 @@ static void _branch_summon_helper(monster* mons, spell_type spell_cast)
 static void _cast_marshlight(monster &mons, mon_spell_slot, bolt&)
 {
     const int pow = mons_spellpower(mons, SPELL_MARSHLIGHT);
-    cast_foxfire(mons, pow, GOD_NO_GOD, false, true);
+    cast_foxfire(mons, pow, false, true);
 }
 
 static void _cast_foxfire(monster &mons, mon_spell_slot, bolt&)
 {
     const int pow = mons_spellpower(mons, SPELL_FOXFIRE);
-    cast_foxfire(mons, pow, GOD_NO_GOD, false, false);
+    cast_foxfire(mons, pow, false, false);
 }
 
 void mons_cast_flay(monster &caster, mon_spell_slot, bolt&)
@@ -5429,7 +6835,7 @@ static void _flay(const monster &caster, actor &defender, int damage)
         }
         else
         {
-            mon_enchant flayed(ENCH_FLAYED, 1, &caster, added_dur);
+            mon_enchant flayed(ENCH_FLAYED, &caster, added_dur);
             mon->add_ench(flayed);
         }
     }
@@ -5558,10 +6964,7 @@ static bool _spell_charged(monster *mons)
     if (ench.ench == ENCH_NONE || ench.degree < max_mons_charge(mons->type))
     {
         if (ench.ench == ENCH_NONE)
-        {
-            mons->add_ench(mon_enchant(ENCH_SPELL_CHARGED, 1, mons,
-                                       INFINITE_DURATION));
-        }
+            mons->add_ench(mon_enchant(ENCH_SPELL_CHARGED, mons, INFINITE_DURATION));
         else
         {
             ench.degree++;
@@ -5643,8 +7046,8 @@ static void _sheep_message(int num_sheep, int sleep_pow, bool seen, actor& foe)
         return;
 
     const string foe_name = foe.name(DESC_THE);
-    const auto chan = foe.as_monster()->friendly() ? MSGCH_MONSTER_SPELL
-                                                   : MSGCH_FRIEND_SPELL;
+    const auto chan = foe.friendly() ? MSGCH_MONSTER_SPELL
+                                     : MSGCH_FRIEND_SPELL;
     if (!seen)
     {
         if (!sleep_pow)
@@ -5707,7 +7110,10 @@ static void _dream_sheep_sleep(monster& mons, actor& foe)
 
     // Put the player to sleep.
     if (sleep_pow)
-        foe.put_to_sleep(&mons, sleep_pow, false);
+    {
+        const int dur = (sleep_pow / 20 + random_range(1, 3) + 3) * BASELINE_DELAY;
+        foe.put_to_sleep(&mons, dur, false);
+    }
 }
 
 // Draconian stormcaller upheaval. Simplified compared to the player version.
@@ -5720,15 +7126,11 @@ static void _mons_upheaval(monster& mons, actor& /*foe*/, bool randomize)
     beam.source_id   = mons.mid;
     beam.source_name = mons.name(DESC_THE).c_str();
     beam.thrower     = KILL_MON_MISSILE;
-    beam.range       = LOS_RADIUS;
-    beam.damage      = dice_def(3, 24);
+    beam.damage      = upheaval_damage();
     beam.foe_ratio   = random_range(20, 30);
     beam.hit         = AUTOMATIC_HIT;
     beam.glyph       = dchar_glyph(DCHAR_EXPLOSION);
     beam.loudness    = 10;
-#ifdef USE_TILE
-    beam.tile_beam   = -1;
-#endif
     beam.draw_delay  = 0;
     beam.target = mons.target;
     string message = "";
@@ -5736,23 +7138,26 @@ static void _mons_upheaval(monster& mons, actor& /*foe*/, bool randomize)
     switch (randomize ? random2(4) : 0)
     {
         case 0:
-            beam.name     = "blast of magma";
-            beam.flavour  = BEAM_LAVA;
-            beam.colour   = RED;
-            beam.hit_verb = "engulfs";
-            message       = "Magma suddenly erupts from the ground!";
+            beam.name      = "blast of magma";
+            beam.flavour   = BEAM_LAVA;
+            beam.colour    = RED;
+            beam.tile_beam = TILE_BOLT_MAGMA;
+            beam.hit_verb  = "engulfs";
+            message        = "Magma suddenly erupts from the ground!";
             break;
         case 1:
-            beam.name    = "blast of ice";
-            beam.flavour = BEAM_ICE;
-            beam.colour  = WHITE;
-            message      = "A blizzard blasts the area with ice!";
+            beam.name      = "blast of ice";
+            beam.flavour   = BEAM_ICE;
+            beam.colour    = WHITE;
+            beam.tile_beam = TILE_BOLT_ICEBLAST;
+            message        = "A blizzard blasts the area with ice!";
             break;
         case 2:
-            beam.name    = "cutting wind";
-            beam.flavour = BEAM_AIR;
-            beam.colour  = LIGHTGRAY;
-            message      = "A storm cloud blasts the area with cutting wind!";
+            beam.name      = "cutting wind";
+            beam.flavour   = BEAM_AIR;
+            beam.colour    = LIGHTGRAY;
+            beam.tile_beam = TILE_BOLT_STRONG_AIR;
+            message        = "A storm cloud blasts the area with cutting wind!";
             break;
         case 3:
             beam.name    = "blast of rubble";
@@ -5768,8 +7173,14 @@ static void _mons_upheaval(monster& mons, actor& /*foe*/, bool randomize)
     affected.push_back(beam.target);
 
     for (adjacent_iterator ai(beam.target); ai; ++ai)
-        if (in_bounds(*ai) && !cell_is_solid(*ai))
+    {
+        if (in_bounds(*ai) && !cell_is_solid(*ai)
+            // Proper Upheaval can't hit the caster
+            && (*ai != mons.pos() || !randomize))
+        {
             affected.push_back(*ai);
+        }
+    }
 
     shuffle_array(affected);
 
@@ -5797,7 +7208,7 @@ static void _mons_upheaval(monster& mons, actor& /*foe*/, bool randomize)
         switch (beam.flavour)
         {
             case BEAM_LAVA:
-                if (env.grid(pos) == DNGN_FLOOR && !actor_at(pos)
+                if (feat_is_floor(env.grid(pos)) && !actor_at(pos)
                     && (!made_lava || coinflip()))
                 {
                     temp_change_terrain(
@@ -5809,7 +7220,7 @@ static void _mons_upheaval(monster& mons, actor& /*foe*/, bool randomize)
                 }
                 break;
             case BEAM_AIR:
-                if (!cell_is_solid(pos) && !cloud_at(pos) && coinflip())
+                if (coinflip())
                     place_cloud(CLOUD_STORM, pos, random2(7), &mons);
                 break;
             default:
@@ -5834,7 +7245,7 @@ static void _mons_vortex(monster *mons)
     const int ench_dur = 60;
 
     mons->props[POLAR_VORTEX_KEY].get_int() = you.elapsed_time;
-    mon_enchant me(ENCH_POLAR_VORTEX, 0, mons, ench_dur);
+    mon_enchant me(ENCH_POLAR_VORTEX, mons, ench_dur);
     mons->add_ench(me);
 
     if (mons->has_ench(ENCH_FLIGHT))
@@ -5844,7 +7255,7 @@ static void _mons_vortex(monster *mons)
         mons->update_ench(me2);
     }
     else
-        mons->add_ench(mon_enchant(ENCH_FLIGHT, 0, mons, ench_dur));
+        mons->add_ench(mon_enchant(ENCH_FLIGHT, mons, ench_dur));
 }
 
 static bool _cast_dirge(monster& caster, bool check_only = false)
@@ -5903,9 +7314,9 @@ static bool _cast_dirge(monster& caster, bool check_only = false)
 
         // Both the might and the swiftness have the same duration.
         int buffRange = random_range(3, 5);
-        mons->add_ench(mon_enchant(ENCH_MIGHT, 1, &caster, buffRange
+        mons->add_ench(mon_enchant(ENCH_MIGHT, &caster, buffRange
                                                            * BASELINE_DELAY));
-        mons->add_ench(mon_enchant(ENCH_SWIFT, 1, &caster, buffRange
+        mons->add_ench(mon_enchant(ENCH_SWIFT, &caster, buffRange
                                                            * BASELINE_DELAY));
 
         if (mons->asleep())
@@ -5916,6 +7327,22 @@ static bool _cast_dirge(monster& caster, bool check_only = false)
     }
 
     return true;
+}
+
+// Some monsters wear armour but shouldn't wield weapons, so we can't just
+// check equipment status: check their attack types too.
+static bool _bestow_arms_attack_types_valid(monster* mon)
+{
+    bool valid = false;
+
+    for (int i = 0; i < MAX_NUM_ATTACKS; ++i)
+    {
+        const mon_attack_def attk = mons_attack_spec(*mon, 0);
+        if (attk.type == AT_HIT || attk.type == AT_WEAP_ONLY)
+            valid = true;
+    }
+
+    return valid;
 }
 
 static void _cast_bestow_arms(monster& caster)
@@ -5929,7 +7356,8 @@ static void _cast_bestow_arms(monster& caster)
     for (monster_near_iterator mi(caster.pos(), LOS_NO_TRANS); mi; ++mi)
     {
         if (mons_aligned(&caster, *mi) && !mi->has_ench(ENCH_ARMED)
-            && (mons_itemuse(**mi) >= MONUSE_STARTING_EQUIPMENT))
+            && (mons_itemuse(**mi) >= MONUSE_STARTING_EQUIPMENT)
+            && _bestow_arms_attack_types_valid(*mi))
         {
             // Skip enemies with unrandarts, which are special enough to not
             // replace.
@@ -5938,7 +7366,7 @@ static void _cast_bestow_arms(monster& caster)
 
             targs.push_back(*mi);
 
-            if (!mi->shield())
+            if (!mi->offhand_item())
                 two_hand_eligable = true;
 
             // Attempting to give a ranged weapon to a dual-wielder is strange
@@ -5958,9 +7386,9 @@ static void _cast_bestow_arms(monster& caster)
                         15, WPN_EVENINGSTAR,
                         15, WPN_DOUBLE_SWORD,
                         6, WPN_QUICK_BLADE,
-                        ranged_eligable && two_hand_eligable ? 8 : 0, WPN_LONGBOW,
-                        ranged_eligable && two_hand_eligable ? 7 : 0, WPN_TRIPLE_CROSSBOW,
-                        ranged_eligable ? 5 : 0, WPN_HAND_CANNON);
+                        ranged_eligable && two_hand_eligable ? 12 : 0, WPN_LONGBOW,
+                        ranged_eligable && two_hand_eligable ? 10 : 0, WPN_TRIPLE_CROSSBOW,
+                        ranged_eligable ? 8 : 0, WPN_HAND_CANNON);
 
     wpn.brand = random_choose_weighted(11, SPWPN_FLAMING,
                                        11, SPWPN_FREEZING,
@@ -5969,8 +7397,11 @@ static void _cast_bestow_arms(monster& caster)
                                        4,  SPWPN_CHAOS,
                                        1,  SPWPN_DISTORTION);
 
+    if (!is_range_weapon(wpn) && one_chance_in(10))
+        wpn.brand = get_special_brand_for(static_cast<weapon_type>(wpn.sub_type));
+
     wpn.plus = random_range(4, 9);
-    wpn.flags |= (ISFLAG_SUMMONED | ISFLAG_IDENT_MASK);
+    wpn.flags |= (ISFLAG_SUMMONED | ISFLAG_IDENTIFIED);
     wpn.quantity = 1;
 
     if (you.can_see(caster))
@@ -5979,7 +7410,7 @@ static void _cast_bestow_arms(monster& caster)
                                     pluralise(wpn.name(DESC_PLAIN, false, true)).c_str());
     }
 
-    int dur = random_range(12, 26) * BASELINE_DELAY;
+    int dur = random_range(20, 37) * BASELINE_DELAY;
 
     shuffle_array(targs);
     int count = random_range(5, 7);
@@ -6007,14 +7438,18 @@ static void _cast_bestow_arms(monster& caster)
         }
 
         give_specific_item(mon, clone);
-        mon->add_ench(mon_enchant(ENCH_ARMED, 1, &caster, dur));
-        flash_tile(mon->pos(), MAGENTA, 50);
+        mon->add_ench(mon_enchant(ENCH_ARMED, &caster, dur));
+
+        if (you.see_cell(mon->pos()))
+            flash_tile(mon->pos(), MAGENTA, 50);
 
         if (--count == 0)
             break;
     }
 
-    caster.add_ench(mon_enchant(ENCH_ARMED, 1, &caster, dur));
+    // Set cooldown (to prevent bestowing different types of arms to different
+    // subsets of visible allies).
+    caster.props[ARMS_COOLDOWN_KEY] = you.elapsed_time + dur;
 }
 
 static bool _mons_cast_prisms(monster& caster, actor& foe, int pow, bool check_only)
@@ -6026,7 +7461,7 @@ static bool _mons_cast_prisms(monster& caster, actor& foe, int pow, bool check_o
     vector<coord_def> pos;
     for (radius_iterator ri(foe.pos(), 2, C_SQUARE, LOS_NO_TRANS); ri; ++ri)
     {
-        if (grid_distance(caster.pos(), *ri) <= spell_range(SPELL_FULMINANT_PRISM, pow)
+        if (grid_distance(caster.pos(), *ri) <= spell_range(SPELL_FULMINANT_PRISM, &caster)
             && !actor_at(*ri) && !feat_is_solid(env.grid(*ri)))
         {
             // If we're just looking for a valid position, we found one.
@@ -6074,22 +7509,15 @@ static bool _mons_cast_hellfire_mortar(monster& caster, actor& foe, int pow, boo
     vector<coord_def> possible_targets;
     for (distance_iterator di(foe.pos(), true, true, 2); di; ++di)
     {
-        if (cell_see_cell(foe.pos(), *di, LOS_NO_TRANS))
+        if (in_bounds(*di) && cell_see_cell(foe.pos(), *di, LOS_NO_TRANS))
             possible_targets.push_back(*di);
     }
 
     coord_def found_target;
     for (size_t i = 0; i < possible_targets.size(); ++i)
     {
-        bolt tracer;
-        zappy(ZAP_HELLFIRE_MORTAR_DIG, pow, true, tracer);
-        tracer.range = LOS_RADIUS;
-        tracer.source = caster.pos();
-        tracer.target = possible_targets[i];
-        tracer.source_id = caster.mid;
-        tracer.origin_spell = SPELL_HELLFIRE_MORTAR;
-        tracer.is_tracer = true;
-        tracer.fire();
+        bolt tracer = bolt::path_tracer(caster.pos(), possible_targets[i],
+                                        LOS_RADIUS, SPELL_HELLFIRE_MORTAR);
 
         // Skip paths that are less than 3 tiles long (which generally requires
         // them to be 4 tiles long, since the last tile will be some obstruction)
@@ -6112,6 +7540,9 @@ static bool _mons_cast_hellfire_mortar(monster& caster, actor& foe, int pow, boo
         int useful_count = 0;
         for (size_t j = 0; j < len; ++j)
         {
+            if (!in_bounds(tracer.path_taken[j]))
+                break;
+
             // These tracers are from the perspective a possible morter at these spots,
             // but since that doesn't exist yet, we assume that the caster is firing
             // them. Possibly this doesn't result in exact results, but mostly should
@@ -6120,12 +7551,12 @@ static bool _mons_cast_hellfire_mortar(monster& caster, actor& foe, int pow, boo
             magma_tracer.source = tracer.path_taken[j];
             magma_tracer.target = foe.pos();
             magma_tracer.source_id = caster.mid;
-            magma_tracer.attitude = mons_attitude(caster);
-            magma_tracer.is_tracer = true;
+            magma_tracer.attitude = caster.attitude();
+            targeting_tracer magma_target_tracer;
             magma_tracer.foe_ratio = 100;
-            magma_tracer.fire();
+            magma_tracer.fire(magma_target_tracer);
 
-            if (mons_should_fire(magma_tracer))
+            if (mons_should_fire(magma_tracer, magma_target_tracer))
                 useful_count++;
 
             // This path has enough useful shots to take!
@@ -6157,6 +7588,168 @@ static bool _mons_cast_hellfire_mortar(monster& caster, actor& foe, int pow, boo
     return true;
 }
 
+static bool _cast_dominate_undead(const monster& caster, int pow, bool check_only)
+{
+    vector<actor*> targs;
+    for (actor_near_iterator ai(caster.pos()); ai; ++ai)
+    {
+        if (!(ai->holiness() & MH_UNDEAD)
+            || ai->willpower() == WILL_INVULN
+            || !could_harm_enemy(&caster, *ai, !check_only))
+        {
+            continue;
+        }
+
+        // Not friendly, but already 'charmed'
+        if (ai->is_player() && you.duration[DUR_VEXED])
+            continue;
+
+        // Found at least one valid target
+        if (check_only)
+            return true;
+
+        targs.push_back(*ai);
+    }
+
+    if (check_only && targs.empty())
+        return false;
+
+    for (actor* targ : targs)
+    {
+        if (targ->is_monster())
+        {
+            monster* mon = targ->as_monster();
+            const int res_margin = mon->check_willpower(&caster, pow);
+            if (res_margin > 0)
+            {
+                simple_monster_message(*mon,
+                    mon->resist_margin_phrase(res_margin).c_str());
+                continue;
+            }
+
+            simple_monster_message(*mon, " is compelled to serve!");
+            mon->add_ench(mon_enchant(caster.wont_attack() ? ENCH_CHARM : ENCH_HEXED, &caster));
+            flash_tile(mon->pos(), BLUE);
+        }
+        else if (targ->is_player())
+        {
+            const int res_margin = you.check_willpower(&caster, pow);
+            if (res_margin > 0)
+                canned_msg(MSG_YOU_RESIST);
+            else
+            {
+                const string msg = make_stringf("lash out against %s attempt to control you!",
+                                                caster.name(DESC_ITS).c_str());
+                you.vex(&caster, random_range(3, 5), caster.name(DESC_A).c_str(), msg);
+            }
+        }
+    }
+
+    return true;
+}
+
+static bool _mons_can_be_tempered(const monster& targ)
+{
+    if (!(targ.holiness() & MH_NONLIVING))
+        return false;
+
+    // We considerable LRD-able non-living monsters to be 'constructs',
+    // excepting gargoyles (too 'alive') and including dancing weapons.
+    if (targ.type == MONS_DANCING_WEAPON
+        || targ.type == MONS_HOARFROST_CANNON
+        || targ.type == MONS_SPLINTERFROST_BARRICADE
+        || (monster_type_is_fraggable(targ.type)
+            && mons_intel(targ) == I_BRAINLESS
+            && !targ.is_firewood()))
+    {
+        return true;
+    }
+
+    return false;
+}
+
+static bool _mon_cast_tempering(const monster& caster, bool check_only)
+{
+    // Find all possible targets (and return early, if we're just checking if
+    // one exists.)
+    // Monsters will only cast it on targets that are either injured or adjacent
+    // to an enemy (and get a little more flexibility about the kinds of things
+    // they're allowed to cast it on)
+    monster* targ = nullptr;
+    int valid = 0;
+    for (monster_near_iterator mi(caster.pos()); mi; ++mi)
+    {
+        if (!mons_aligned(&caster, *mi) || mi->has_ench(ENCH_TEMPERED)
+            || !_mons_can_be_tempered(**mi))
+        {
+            continue;
+        }
+
+        if (mi->hit_points < mi->max_hit_points)
+        {
+            if (check_only)
+                return true;
+            else if (one_chance_in(++valid))
+                targ = *mi;
+        }
+
+        for (adjacent_iterator ai(mi->pos()); ai; ++ai)
+        {
+            if (!caster.see_cell_no_trans(*ai))
+                continue;
+
+            if (actor* act = actor_at(*ai))
+            {
+                if (!mons_aligned(&caster, act))
+                {
+                    if (check_only)
+                        return true;
+                    else if (one_chance_in(++valid))
+                        targ = *mi;
+                }
+            }
+        }
+    }
+
+    if (!targ)
+        return false;
+
+    const int pow = mons_spellpower(caster, SPELL_ALL_PURPOSE_TEMPERING);
+    cast_percussive_tempering(caster, *targ, pow, false);
+
+    return true;
+}
+
+static bool _mons_splinterfrost_shell(const monster& caster, bool check_only)
+{
+    const actor* foe = caster.get_foe();
+    const coord_def aim = caster.pos() + (foe->pos() - caster.pos()).sgn();
+
+    if (check_only)
+    {
+        // Don't raise a barrier if our foe is the player and they are retreating.
+        if (foe->is_player() && grid_distance(you.pos(), caster.pos())
+                                > grid_distance(you.pos_at_turn_start, caster.pos()))
+        {
+            return false;
+        }
+
+        // Do a quick check to ensure that there is (probably) at least one placeable wall.
+        // (This can still fail in very crowded places where actors cannot be
+        // shifted away, but should generally be sufficient.)
+        vector<coord_def> spots = get_wall_ring_spots(caster.pos(), aim, 4, true);
+        for (coord_def& spot : spots)
+            if (!actor_at(spot) || !actor_at(spot)->is_stationary())
+                return true;
+
+        return false;
+    }
+
+    cast_splinterfrost_shell(caster, aim, mons_spellpower(caster, SPELL_SPLINTERFROST_SHELL), false);
+
+    return true;
+}
+
 /**
  *  Make this monster cast a spell
  *
@@ -6182,12 +7775,12 @@ void mons_cast(monster* mons, bolt pbolt, spell_type spell_cast,
     {
         const vector<spell_type> *breaths = soh_breath_spells(spell_cast);
         ASSERT(breaths);
-        ASSERT(mons->heads() == (int)breaths->size());
 
         for (spell_type head_spell : *breaths)
         {
-            if (!mons->get_foe())
+            if (!mons->alive() || !mons->get_foe())
                 return;
+
             setup_mons_cast(mons, pbolt, head_spell);
             mons_cast(mons, pbolt, head_spell, slot_flags, do_noise);
         }
@@ -6231,7 +7824,7 @@ void mons_cast(monster* mons, bolt pbolt, spell_type spell_cast,
     // single calculation permissible {dlb}
     const spell_flags flags = get_spell_flags(spell_cast);
     actor* const foe = mons->get_foe();
-    const mons_spell_logic* logic = map_find(spell_to_logic, spell_cast);
+    const mons_spell_logic* logic = _get_spell_logic(*mons, spell_cast);
     const mon_spell_slot slot = {spell_cast, 0, slot_flags};
 
     int sumcount = 0;
@@ -6246,6 +7839,7 @@ void mons_cast(monster* mons, bolt pbolt, spell_type spell_cast,
     ASSERT(map_bounds(pbolt.target) || !(flags & spflag::targeting_mask));
 
     if (spell_cast == SPELL_PORTAL_PROJECTILE
+        || spell_cast == SPELL_MESMERISE
         || logic && (logic->flags & MSPELL_NO_AUTO_NOISE))
     {
         do_noise = false;       // Spell itself does the messaging.
@@ -6268,6 +7862,9 @@ void mons_cast(monster* mons, bolt pbolt, spell_type spell_cast,
     {
     default:
         break;
+
+    case SPELL_CANTRIP:
+        return;
 
     case SPELL_WATERSTRIKE:
     {
@@ -6293,31 +7890,58 @@ void mons_cast(monster* mons, bolt pbolt, spell_type spell_cast,
     }
 
     case SPELL_AIRSTRIKE:
+    case SPELL_SLEETSTRIKE:
     {
-        pbolt.flavour = BEAM_AIR;
+        pbolt.flavour = spell_cast == SPELL_SLEETSTRIKE ? BEAM_ICE : BEAM_AIR;
 
         int empty_space = 0;
         ASSERT(foe);
         for (adjacent_iterator ai(foe->pos()); ai; ++ai)
-            if (!monster_at(*ai) && !cell_is_solid(*ai))
+            if (!actor_at(*ai) && !cell_is_solid(*ai))
                 empty_space++;
 
-        int damage_taken = empty_space * 2
-                         + random2avg(2 + div_rand_round(splpow, 7), 2);
+        const int space_factor = spell_cast == SPELL_SLEETSTRIKE ? 3 : 2;
+        int damage_taken = empty_space * space_factor
+                                + base_airstrike_damage(splpow, false).roll();
         damage_taken = foe->beam_resists(pbolt, damage_taken, false);
 
         damage_taken = foe->apply_ac(damage_taken);
 
         if (you.can_see(*foe))
         {
-                mprf("The air twists around and strikes %s%s",
-                     foe->name(DESC_THE).c_str(),
-                     attack_strength_punctuation(damage_taken).c_str());
+            tileidx_t tile = TILE_BOLT_DEFAULT_WHITE;
+
+            mprf("%s and strikes %s%s%s",
+                 airstrike_intensity_display(empty_space, tile).c_str(),
+                 foe->name(DESC_THE).c_str(),
+                 spell_cast == SPELL_SLEETSTRIKE ? " with frigid sleet" : "",
+                 attack_strength_punctuation(damage_taken).c_str());
+
+            flash_tile(foe->pos(), WHITE, 60, tile);
         }
 
         foe->hurt(mons, damage_taken, BEAM_MISSILE, KILLED_BY_BEAM,
-                  "", "by the air");
+                  "", spell_cast == SPELL_SLEETSTRIKE ? "by frigid sleet"
+                                                      : "by the air");
         _whack(*mons, *foe);
+
+        if (spell_cast == SPELL_SLEETSTRIKE && foe->alive())
+        {
+            if (foe->is_player() && !you.duration[DUR_FROZEN])
+            {
+                mprf(MSGCH_WARN, "You are encased in ice.");
+                you.duration[DUR_FROZEN] = (random_range(5, 8)) * BASELINE_DELAY;
+            }
+            else if (monster* monfoe = foe->as_monster())
+            {
+                if (!monfoe->has_ench(ENCH_FROZEN))
+                {
+                    simple_monster_message(*monfoe, " is flash-frozen.");
+                    monfoe->add_ench(mon_enchant(ENCH_FROZEN, mons));
+                }
+            }
+        }
+
         return;
     }
 
@@ -6331,9 +7955,15 @@ void mons_cast(monster* mons, bolt pbolt, spell_type spell_cast,
             return;
         if (foe->is_player())
             mpr("The long-dead rise up around you.");
-        else if (you.can_see(*foe))
+        else if (you.see_cell(foe->pos()))
             mprf("The long-dead rise up around %s.", foe->name(DESC_THE).c_str());
         _cast_vanquished_vanguard(mons);
+        return;
+
+    case SPELL_SUMMON_MORTAL_CHAMPION:
+        if (!foe)
+            return;
+        _cast_mortal_champion(mons);
         return;
 
     case SPELL_HAUNT:
@@ -6346,7 +7976,7 @@ void mons_cast(monster* mons, bolt pbolt, spell_type spell_cast,
         return;
 
     case SPELL_MARTYRS_KNELL:
-        cast_martyrs_knell(mons, splpow, GOD_NO_GOD, false);
+        cast_martyrs_knell(mons, splpow, false);
         return;
 
     // SPELL_SLEEP_GAZE ;)
@@ -6357,7 +7987,7 @@ void mons_cast(monster* mons, bolt pbolt, spell_type spell_cast,
     case SPELL_CONFUSION_GAZE:
     {
         ASSERT(foe);
-        const int res_margin = foe->check_willpower(mons, splpow / ENCH_POW_FACTOR);
+        const int res_margin = foe->check_willpower(mons, splpow);
         if (res_margin > 0)
         {
             if (you.can_see(*foe))
@@ -6374,33 +8004,37 @@ void mons_cast(monster* mons, bolt pbolt, spell_type spell_cast,
     }
 
     case SPELL_WOODWEAL:
-        if (mons->heal(35 + random2(mons->spell_hd(spell_cast) * 3)))
-            simple_monster_message(*mons, " is healed.");
-        break;
-
-    case SPELL_MAJOR_HEALING:
-        if (mons->heal(50 + random2avg(mons->spell_hd(spell_cast) * 10, 2)))
+    {
+        const int amount = random_range(
+            WOODWEAL_MIN, _woodweal_max(mons->spell_hd(spell_cast)));
+        if (mons->heal(amount))
             simple_monster_message(*mons, " is healed.");
         return;
+    }
+
+    case SPELL_MAJOR_HEALING:
+    {
+        const int amount = random_range(
+            MAJOR_HEALING_MIN, _major_healing_max(mons->spell_hd(spell_cast)), 2);
+        if (mons->heal(amount))
+            simple_monster_message(*mons, " is healed.");
+        return;
+    }
 
     case SPELL_BERSERKER_RAGE:
         mons->props.erase(BROTHERS_KEY);
         mons->go_berserk(true);
         return;
 
-#if TAG_MAJOR_VERSION == 34
-    // Replaced with monster-specific version.
-    case SPELL_SWIFTNESS:
-#endif
-    case SPELL_SPRINT:
+    case SPELL_FLEETFOOT:
         mons->add_ench(ENCH_SWIFT);
-        simple_monster_message(*mons, " puts on a burst of speed!");
+        simple_monster_message(*mons, " movement is quickened by the wind!", true);
         return;
 
     case SPELL_SILENCE:
         mons->add_ench(ENCH_SILENCE);
-        invalidate_agrid(true);
-        simple_monster_message(*mons, "'s surroundings become eerily quiet.");
+        invalidate_agrid();
+        simple_monster_message(*mons, " surroundings become eerily quiet.", true);
         return;
 
     case SPELL_CALL_TIDE:
@@ -6408,8 +8042,7 @@ void mons_cast(monster* mons, bolt pbolt, spell_type spell_cast,
         {
             const int tide_duration = BASELINE_DELAY
                 * random_range(80, 200, 2);
-            mons->add_ench(mon_enchant(ENCH_TIDE, 0, mons,
-                                       tide_duration));
+            mons->add_ench(mon_enchant(ENCH_TIDE, mons, tide_duration));
             mons->props[TIDE_CALL_TURN].get_int() = you.num_turns;
             if (simple_monster_message(*
                     mons,
@@ -6441,8 +8074,9 @@ void mons_cast(monster* mons, bolt pbolt, spell_type spell_cast,
             const monster_type mon = (one_chance_in(3) ? MONS_BAT
                                                        : RANDOM_ELEMENT(rats));
             create_monster(
-                mgen_data(mon, SAME_ATTITUDE(mons), mons->pos(), mons->foe)
-                .set_summoned(mons, 5, spell_cast, god));
+                mgen_data(mon, SAME_ATTITUDE(mons), mons->pos(), mons->foe,
+                          MG_NONE, god)
+                .set_summoned(mons, spell_cast, summ_dur(5)));
         }
         return;
 
@@ -6456,8 +8090,8 @@ void mons_cast(monster* mons, bolt pbolt, spell_type spell_cast,
         {
             create_monster(
                 mgen_data(RANDOM_MOBILE_MONSTER, SAME_ATTITUDE(mons),
-                          mons->pos(), mons->foe)
-                          .set_summoned(mons, 5, spell_cast, god)
+                          mons->pos(), mons->foe, MG_NONE, god)
+                          .set_summoned(mons, spell_cast, summ_dur(5))
                           .set_place(place));
         }
         return;
@@ -6502,25 +8136,25 @@ void mons_cast(monster* mons, bolt pbolt, spell_type spell_cast,
         {
             create_monster(
                 mgen_data(summon_any_demon(RANDOM_DEMON_COMMON, true),
-                          SAME_ATTITUDE(mons), mons->pos(), mons->foe)
-                .set_summoned(mons, duration, spell_cast, god));
+                          SAME_ATTITUDE(mons), mons->pos(), mons->foe, MG_NONE, god)
+                .set_summoned(mons, spell_cast, summ_dur(duration)));
         }
         return;
 
     case SPELL_MONSTROUS_MENAGERIE:
-        cast_monstrous_menagerie(mons, splpow, mons->god);
+        cast_monstrous_menagerie(mons, splpow);
         return;
 
     case SPELL_SUMMON_SPIDERS:
-        summon_spiders(*mons, splpow, mons->god);
+        summon_spiders(*mons, splpow);
         return;
 
     case SPELL_CALL_IMP:
         duration  = min(2 + mons->spell_hd(spell_cast) / 5, 6);
         create_monster(
             mgen_data(MONS_CERULEAN_IMP,
-                      SAME_ATTITUDE(mons), mons->pos(), mons->foe)
-            .set_summoned(mons, duration, spell_cast, god));
+                      SAME_ATTITUDE(mons), mons->pos(), mons->foe, MG_NONE, god)
+            .set_summoned(mons, spell_cast, summ_dur(duration)));
         return;
 
     case SPELL_SUMMON_MINOR_DEMON: // class 5 demons
@@ -6531,33 +8165,32 @@ void mons_cast(monster* mons, bolt pbolt, spell_type spell_cast,
         {
             create_monster(
                 mgen_data(summon_any_demon(RANDOM_DEMON_LESSER, true),
-                          SAME_ATTITUDE(mons), mons->pos(), mons->foe)
-                .set_summoned(mons, duration, spell_cast, god));
+                          SAME_ATTITUDE(mons), mons->pos(), mons->foe, MG_NONE, god)
+                .set_summoned(mons, spell_cast, summ_dur(duration)));
         }
         return;
 
-    case SPELL_SUMMON_UFETUBUS:
-        sumcount2 = 2 + random2(2);
-
-        duration  = min(2 + mons->spell_hd(spell_cast) / 5, 6);
+    case SPELL_UFETUBI_SWARM:
+        sumcount2 = random_range(3, 4);
 
         for (sumcount = 0; sumcount < sumcount2; ++sumcount)
         {
-            create_monster(
-                mgen_data(MONS_UFETUBUS, SAME_ATTITUDE(mons), mons->pos(),
-                          mons->foe)
-                .set_summoned(mons, duration, spell_cast, god));
+            mgen_data mg(MONS_UFETUBUS, SAME_ATTITUDE(mons), mons->pos(),
+                         mons->foe, MG_NONE, god);
+            mg.set_summoned(mons, spell_cast, summ_dur(3));
+            if (monster* ufetubus = create_monster(mg))
+                ufetubus->add_ench(mon_enchant(ENCH_BERSERK, ufetubus, INFINITE_DURATION));
         }
         return;
 
     case SPELL_SUMMON_SIN_BEAST:  // Geryon
         create_monster(
             mgen_data(MONS_SIN_BEAST, SAME_ATTITUDE(mons), mons->pos(),
-                      mons->foe).set_summoned(mons, 3, spell_cast, god));
+                      mons->foe, MG_NONE, god).set_summoned(mons, spell_cast, summ_dur(3)));
         return;
 
     case SPELL_SUMMON_ICE_BEAST:
-        _summon(*mons, MONS_ICE_BEAST, 5, slot);
+        _summon(*mons, MONS_ICE_BEAST, summ_dur(5), slot);
         return;
 
     case SPELL_SUMMON_MUSHROOMS:   // Summon a ring of icky crawling fungi.
@@ -6565,29 +8198,16 @@ void mons_cast(monster* mons, bolt pbolt, spell_type spell_cast,
         if (!foe)
             return;
         sumcount2 = 2 + random2(mons->spell_hd(spell_cast) / 4 + 1);
+
         duration  = min(2 + mons->spell_hd(spell_cast) / 5, 6);
         for (int i = 0; i < sumcount2; ++i)
         {
-            // Attempt to place adjacent to target first, and only at a wider
-            // radius if no adjacent spots can be found
-            coord_def empty;
-            find_habitable_spot_near(foe->pos(),
-                                     MONS_WANDERING_MUSHROOM, 1, false, empty);
-            if (empty.origin())
-            {
-                find_habitable_spot_near(foe->pos(),
-                                         MONS_WANDERING_MUSHROOM, 2, false, empty);
-            }
-
-            // Can't find any room, so stop trying
-            if (empty.origin())
-                return;
-
             create_monster(
                 mgen_data(one_chance_in(3) ? MONS_DEATHCAP
                                            : MONS_WANDERING_MUSHROOM,
-                          SAME_ATTITUDE(mons), empty, mons->foe, MG_FORCE_PLACE)
-                .set_summoned(mons, duration, spell_cast, god));
+                          SAME_ATTITUDE(mons), foe->pos(), mons->foe, MG_FORCE_PLACE,
+                          god).set_summoned(mons, spell_cast, summ_dur(duration))
+                              .set_range(1, 2));
         }
         return;
 
@@ -6597,28 +8217,20 @@ void mons_cast(monster* mons, bolt pbolt, spell_type spell_cast,
         return;
 
     case SPELL_MALIGN_GATEWAY:
-        if (!can_cast_malign_gateway())
-        {
-            dprf("ERROR: %s can't cast malign gateway, but is casting anyway! "
-                 "Counted %d gateways.", mons->name(DESC_THE).c_str(),
-                 count_malign_gateways());
-        }
         cast_malign_gateway(mons, 200);
         return;
 
     case SPELL_CONJURE_BALL_LIGHTNING:
     {
-        const int hd = mons->spell_hd(spell_cast);
-        const int pow = mons_power_for_hd(spell_cast, hd);
+        const int pow = mons_spellpower(*mons, spell_cast);
         const int n = 3;
         for (int i = 0; i < n; ++i)
         {
             mgen_data mg = mgen_data(MONS_BALL_LIGHTNING, SAME_ATTITUDE(mons),
-                                     mons->pos(), mons->foe)
-                            .set_summoned(mons, 0, spell_cast, god);
+                                     mons->pos(), mons->foe, MG_NONE, god)
+                            .set_summoned(mons, spell_cast, random_range(40, 70), false, false);
             mg.hd = mons_ball_lightning_hd(pow);
-            if (monster *ball = create_monster(mg))
-                ball->add_ench(ENCH_SHORT_LIVED);
+            create_monster(mg);
         }
         return;
     }
@@ -6628,20 +8240,17 @@ void mons_cast(monster* mons, bolt pbolt, spell_type spell_cast,
         const int hd = mons->spell_hd(spell_cast);
         const spell_type spell = living_spell_type_for(mons->type);
         const int n = living_spell_count(spell, true);
-        // XXX: will crash if wizmode player tries to cast?
-        ASSERT(spell != SPELL_NO_SPELL);
         for (int i = 0; i < n; ++i)
         {
             mgen_data mg = mgen_data(MONS_LIVING_SPELL, SAME_ATTITUDE(mons),
-                                     mons->pos(), mons->foe)
-                            .set_summoned(mons, 1, spell_cast, god);
+                                     mons->pos(), mons->foe, MG_NONE, god)
+                            .set_summoned(mons, spell_cast, summ_dur(1));
             mg.props[CUSTOM_SPELL_LIST_KEY].get_vector().push_back(spell);
             mg.hd = hd;
             create_monster(mg);
         }
         return;
     }
-
 
     case SPELL_SUMMON_UNDEAD:
         _do_high_level_summon(mons, spell_cast, _pick_undead_summon,
@@ -6651,12 +8260,7 @@ void mons_cast(monster* mons, bolt pbolt, spell_type spell_cast,
 
     case SPELL_BROTHERS_IN_ARMS:
     {
-        // Invocation; don't use spell_hd
-        int power = (mons->get_hit_dice() * 20)
-                          + random2(mons->get_hit_dice() * 5);
-        power -= random2(mons->get_hit_dice() * 5); // force a sequence point
         monster_type to_summon;
-
         if (mons->type == MONS_SPRIGGAN_BERSERKER)
         {
             monster_type berserkers[] = { MONS_POLAR_BEAR, MONS_ELEPHANT,
@@ -6666,12 +8270,12 @@ void mons_cast(monster* mons, bolt pbolt, spell_type spell_cast,
         else
         {
             monster_type berserkers[] = { MONS_BLACK_BEAR, MONS_OGRE, MONS_TROLL,
-                                           MONS_TWO_HEADED_OGRE, MONS_DEEP_TROLL };
+                                          MONS_TWO_HEADED_OGRE, MONS_DEEP_TROLL };
             to_summon = RANDOM_ELEMENT(berserkers);
         }
 
-        summon_berserker(power, mons, to_summon);
-        mons->props[BROTHERS_KEY].get_int()++;
+        if (summon_berserker(mons, to_summon))
+            mons->props[BROTHERS_KEY].get_int()++;
         return;
     }
 
@@ -6680,7 +8284,7 @@ void mons_cast(monster* mons, bolt pbolt, spell_type spell_cast,
         return;
 
     case SPELL_MESMERISE:
-        _mons_mesmerise(mons);
+        _mons_mesmerise(*mons);
         return;
 
     case SPELL_CAUSE_FEAR:
@@ -6704,8 +8308,8 @@ void mons_cast(monster* mons, bolt pbolt, spell_type spell_cast,
 
         create_monster(
             mgen_data(summon_any_demon(RANDOM_DEMON_GREATER, true),
-                      SAME_ATTITUDE(mons), mons->pos(), mons->foe)
-            .set_summoned(mons, duration, spell_cast, god));
+                      SAME_ATTITUDE(mons), mons->pos(), mons->foe, MG_NONE, god)
+            .set_summoned(mons, spell_cast, summ_dur(duration)));
         return;
 
     // Journey -- Added in Summon Lizards
@@ -6727,8 +8331,8 @@ void mons_cast(monster* mons, bolt pbolt, spell_type spell_cast,
             {
                 create_monster(
                     mgen_data(type, SAME_ATTITUDE(mons), mons->pos(),
-                              mons->foe)
-                    .set_summoned(mons, duration, spell_cast, god));
+                              mons->foe, MG_NONE, god)
+                    .set_summoned(mons, spell_cast, summ_dur(duration)));
             }
         }
         return;
@@ -6738,7 +8342,7 @@ void mons_cast(monster* mons, bolt pbolt, spell_type spell_cast,
         return;
 
     case SPELL_BATTLESPHERE:
-        cast_battlesphere(mons, min(splpow, 200), mons->god, false);
+        cast_battlesphere(mons, min(splpow, 200), false);
         return;
 
     case SPELL_POLAR_VORTEX:
@@ -6750,6 +8354,8 @@ void mons_cast(monster* mons, bolt pbolt, spell_type spell_cast,
     case SPELL_SUMMON_HOLIES: // Holy monsters.
         sumcount2 = 1 + random2(2); // sequence point
         sumcount2 += random2(mons->spell_hd(spell_cast) / 4 + 1);
+        // Account for the summon cap.
+        sumcount2 = clamp_to_unsummoned_limit(sumcount2, mons, spell_cast);
 
         duration  = min(2 + mons->spell_hd(spell_cast) / 5, 6);
         for (int i = 0; i < sumcount2; ++i)
@@ -6758,8 +8364,8 @@ void mons_cast(monster* mons, bolt pbolt, spell_type spell_cast,
                 mgen_data(random_choose_weighted(
                             100, MONS_ANGEL,     80,  MONS_CHERUB,
                             50,  MONS_DAEVA,      1,  MONS_OPHAN),
-                          SAME_ATTITUDE(mons), mons->pos(), mons->foe)
-                .set_summoned(mons, duration, spell_cast, god));
+                          SAME_ATTITUDE(mons), mons->pos(), mons->foe,
+                          MG_NONE, god).set_summoned(mons, spell_cast, summ_dur(duration)));
         }
         return;
 
@@ -6808,11 +8414,12 @@ void mons_cast(monster* mons, bolt pbolt, spell_type spell_cast,
                                         60, MONS_GOLDEN_EYE,
                                         40, MONS_SHINING_EYE,
                                         20, MONS_GREAT_ORB_OF_EYES,
-                                        10, MONS_EYE_OF_DEVASTATION);
+                                        10, MONS_EYE_OF_DEVASTATION,
+                                        10, MONS_EYE_OF_DRAINING);
 
             create_monster(
-                mgen_data(mon, SAME_ATTITUDE(mons), mons->pos(), mons->foe)
-                .set_summoned(mons, duration, spell_cast, god));
+                mgen_data(mon, SAME_ATTITUDE(mons), mons->pos(), mons->foe,
+                          MG_NONE, god).set_summoned(mons, spell_cast, summ_dur(duration)));
         }
         return;
 
@@ -6834,7 +8441,7 @@ void mons_cast(monster* mons, bolt pbolt, spell_type spell_cast,
         duration = (8 + random2avg(mons->spell_hd(spell_cast) * 3 / 2, 2))
                    * BASELINE_DELAY;
 
-        mons->add_ench(mon_enchant(ENCH_AWAKEN_FOREST, 0, mons, duration));
+        mons->add_ench(mon_enchant(ENCH_AWAKEN_FOREST, mons, duration));
         // Actually, it's a boolean marker... save for a sanity check.
         env.forest_awoken_until = you.elapsed_time + duration;
 
@@ -6852,15 +8459,15 @@ void mons_cast(monster* mons, bolt pbolt, spell_type spell_cast,
         cast_summon_hydra(mons, splpow, god);
         return;
 
-    case SPELL_SUMMON_LIGHTNING_SPIRE:
+    case SPELL_FORGE_LIGHTNING_SPIRE:
     {
-        monster* spire = _summon(*mons, MONS_LIGHTNING_SPIRE, 2, slot);
+        monster* spire = _summon(*mons, MONS_LIGHTNING_SPIRE, summ_dur(2), slot, false);
         if (spire && !silenced(spire->pos()))
             mpr("An electric hum fills the air.");
         return;
     }
 
-    case SPELL_FIRE_SUMMON:
+    case SPELL_HELLFIRE_COURT:
         sumcount2 = 1 + random2(mons->spell_hd(spell_cast) / 5 + 1);
 
         duration = min(2 + mons->spell_hd(spell_cast) / 10, 6);
@@ -6873,22 +8480,22 @@ void mons_cast(monster* mons, bolt pbolt, spell_type spell_cast,
                                        1, MONS_BRIMSTONE_FIEND);
 
             create_monster(
-                mgen_data(mon, SAME_ATTITUDE(mons), mons->pos(), mons->foe)
-                .set_summoned(mons, duration, spell_cast, god));
+                mgen_data(mon, SAME_ATTITUDE(mons), mons->pos(), mons->foe,
+                          MG_NONE, god).set_summoned(mons, spell_cast, summ_dur(duration)));
         }
         return;
 
     case SPELL_SUMMON_TZITZIMITL:
-        _summon(*mons, MONS_TZITZIMITL, 2, slot);
+        _summon(*mons, MONS_TZITZIMITL, summ_dur(2), slot);
         return;
 
     case SPELL_SUMMON_HELL_SENTINEL:
-        _summon(*mons, MONS_HELL_SENTINEL, 2, slot);
+        _summon(*mons, MONS_HELL_SENTINEL, summ_dur(2), slot);
         return;
 
     case SPELL_WORD_OF_RECALL:
     {
-        mon_enchant chant_timer = mon_enchant(ENCH_WORD_OF_RECALL, 1, mons, 30);
+        mon_enchant chant_timer = mon_enchant(ENCH_WORD_OF_RECALL, mons, 30);
         mons->add_ench(chant_timer);
         return;
     }
@@ -6903,9 +8510,9 @@ void mons_cast(monster* mons, bolt pbolt, spell_type spell_cast,
         {
             if (_can_injury_bond(*mons, **mi))
             {
-                mon_enchant bond = mon_enchant(ENCH_INJURY_BOND, 1, mons,
-                                               40 + random2(80));
-                mi->add_ench(bond);
+                mon_enchant bond = mon_enchant(ENCH_INJURY_BOND, mons,
+                                               70 + random2(80));
+                mi->add_ench(bond, false);
             }
         }
 
@@ -6918,8 +8525,8 @@ void mons_cast(monster* mons, bolt pbolt, spell_type spell_cast,
         for (sumcount = 0; sumcount < sumcount2; sumcount++)
         {
             create_monster(mgen_data(MONS_LOST_SOUL, SAME_ATTITUDE(mons),
-                                     mons->pos(), mons->foe)
-                           .set_summoned(mons, 2, spell_cast, god));
+                                     mons->pos(), mons->foe, MG_NONE, god)
+                           .set_summoned(mons, spell_cast, summ_dur(2)));
         }
         return;
 
@@ -6945,15 +8552,8 @@ void mons_cast(monster* mons, bolt pbolt, spell_type spell_cast,
         _awaken_vines(mons);
         return;
 
-    case SPELL_WALL_OF_BRAMBLES:
-        // If we can't cast this for some reason (can be expensive to determine
-        // at every call to _monster_spell_goodness), refund the energy for it so that
-        // the caster can do something else
-        if (!_wall_of_brambles(mons))
-        {
-            mons->speed_increment +=
-                get_monster_data(mons->type)->energy_usage.spell;
-        }
+    case SPELL_CAGE_OF_BRAMBLES:
+        _cage_of_brambles(mons);
         return;
 
     case SPELL_WIND_BLAST:
@@ -6986,7 +8586,7 @@ void mons_cast(monster* mons, bolt pbolt, spell_type spell_cast,
         if (swap && is_range_weapon(*swap) && (!weapon || !is_range_weapon(*weapon)))
             mons->swap_weapons();
         mons_cast_noise(mons, pbolt, spell_cast, slot_flags);
-        handle_throw(mons, pbolt, true, false);
+        handle_throw(mons, pbolt, true, false, true);
         return;
     }
 
@@ -6994,8 +8594,8 @@ void mons_cast(monster* mons, bolt pbolt, spell_type spell_cast,
         cast_ignite_poison(mons, splpow, false);
         return;
 
-    case SPELL_BLACK_MARK:
-        _cast_black_mark(mons);
+    case SPELL_SIGN_OF_RUIN:
+        cast_sign_of_ruin(*mons, foe->pos(), random_range(25, 35) * BASELINE_DELAY);
         return;
 
     case SPELL_BLINK_ALLIES_AWAY:
@@ -7033,7 +8633,14 @@ void mons_cast(monster* mons, bolt pbolt, spell_type spell_cast,
     {
         const int num_vipers = 1 + random2(mons->spell_hd(spell_cast) / 5 + 1);
         for (int i = 0; i < num_vipers; ++i)
-            _summon(*mons, MONS_MANA_VIPER, 2, slot);
+            _summon(*mons, MONS_MANA_VIPER, summ_dur(2), slot);
+        return;
+    }
+
+    case SPELL_MURKY_LEGION:
+    {
+        for (int i = 0; i < 2; ++i)
+            _summon(*mons, MONS_GLOWMURK_GHAST, summ_dur(1), slot);
         return;
     }
 
@@ -7042,17 +8649,19 @@ void mons_cast(monster* mons, bolt pbolt, spell_type spell_cast,
         const int max_scorps = 1 + div_rand_round(splpow, 42);
         const int num_scorps = random_range(1, max_scorps);
         for (int i = 0; i < num_scorps; ++i)
-            _summon(*mons, MONS_SCORPION, 2, slot);
-        break;
+            _summon(*mons, MONS_SCORPION, summ_dur(2), slot);
+        return;
     }
 
     case SPELL_SUMMON_EMPEROR_SCORPIONS:
     {
         const int num_scorps = 1 + random2(mons->spell_hd(spell_cast) / 5 + 1);
         for (int i = 0; i < num_scorps; ++i)
-            _summon(*mons, MONS_EMPEROR_SCORPION, 5, slot);
+            _summon(*mons, MONS_EMPEROR_SCORPION, summ_dur(5), slot);
         return;
     }
+
+
 
     case SPELL_BATTLECRY:
         _battle_cry(*mons, SPELL_BATTLECRY);
@@ -7074,10 +8683,10 @@ void mons_cast(monster* mons, bolt pbolt, spell_type spell_cast,
         _incite_monsters(mons, true);
         return;
 
-    case SPELL_SPELLFORGED_SERVITOR:
+    case SPELL_SPELLSPARK_SERVITOR:
     {
         const int pow = 7 * mons->spell_hd(spell_cast);
-        monster* servitor = _summon(*mons, MONS_SPELLFORGED_SERVITOR, 4, slot);
+        monster* servitor = _summon(*mons, MONS_SPELLSPARK_SERVITOR, summ_dur(4), slot, false);
         if (servitor)
             init_servitor(servitor, mons, pow);
         else if (you.can_see(*mons))
@@ -7101,28 +8710,28 @@ void mons_cast(monster* mons, bolt pbolt, spell_type spell_cast,
         _siren_sing(mons, true);
         return;
 
-    case SPELL_REPEL_MISSILES:
-        simple_monster_message(*mons, " begins repelling missiles!");
-        mons->add_ench(mon_enchant(ENCH_REPEL_MISSILES, 1, mons, INFINITE_DURATION));
+    case SPELL_DEFLECT_MISSILES:
+        simple_monster_message(*mons, " begins deflecting missiles!");
+        mons->add_ench(mon_enchant(ENCH_DEFLECT_MISSILES, mons, INFINITE_DURATION));
         return;
 
     case SPELL_SUMMON_SCARABS:
     {
         const int num_scarabs = 1 + random2(mons->spell_hd(spell_cast) / 5 + 1);
         for (int i = 0; i < num_scarabs; ++i)
-            _summon(*mons, MONS_DEATH_SCARAB, 2, slot);
+            _summon(*mons, MONS_DEATH_SCARAB, summ_dur(2), slot);
         return;
     }
 
     case SPELL_CLEANSING_FLAME:
-        simple_monster_message(*mons, " channels a blast of cleansing flame!");
         cleansing_flame(5 + (5 * mons->spell_hd(spell_cast) / 12),
                         cleansing_flame_source::spell, mons->pos(), mons);
         return;
 
     case SPELL_ENTROPIC_WEAVE:
         ASSERT(foe);
-        foe->corrode_equipment("the entropic weave");
+        flash_tile(foe->pos(), YELLOW, 120, TILE_BOLT_ENTROPIC_WEAVE);
+        foe->corrode(mons, "the entropic weave");
         return;
 
     case SPELL_SUMMON_EXECUTIONERS:
@@ -7130,16 +8739,20 @@ void mons_cast(monster* mons, bolt pbolt, spell_type spell_cast,
         const int num_exec = 1 + random2(mons->spell_hd(spell_cast) / 5 + 1);
         duration = min(2 + mons->spell_hd(spell_cast) / 10, 6);
         for (int i = 0; i < num_exec; ++i)
-            _summon(*mons, MONS_EXECUTIONER, duration, slot);
+            _summon(*mons, MONS_EXECUTIONER, summ_dur(duration), slot);
         return;
     }
 
-    case SPELL_DOOM_HOWL:
-        _doom_howl(*mons);
-        break;
+    case SPELL_OBLIVION_HOWL:
+        _oblivion_howl(*mons);
+        return;
 
     case SPELL_CALL_OF_CHAOS:
         _mons_call_of_chaos(*mons);
+        return;
+
+    case SPELL_AWAKEN_FLESH:
+        _mons_awaken_flesh(*mons, splpow);
         return;
 
     case SPELL_PRAYER_OF_BRILLIANCE:
@@ -7155,7 +8768,7 @@ void mons_cast(monster* mons, bolt pbolt, spell_type spell_cast,
             if (mons_can_bind_soul(mons, *mi))
             {
                 mi->add_ench(
-                    mon_enchant(ENCH_BOUND_SOUL, 0, mons,
+                    mon_enchant(ENCH_BOUND_SOUL, mons,
                                 random_range(10, 30) * BASELINE_DELAY));
             }
         }
@@ -7167,7 +8780,7 @@ void mons_cast(monster* mons, bolt pbolt, spell_type spell_cast,
         const monster_type servants[] = { MONS_EXECUTIONER, MONS_GREEN_DEATH,
                                           MONS_BLIZZARD_DEMON, MONS_BALRUG,
                                           MONS_CACODEMON };
-        _summon(*mons, RANDOM_ELEMENT(servants), 5, slot);
+        _summon(*mons, RANDOM_ELEMENT(servants), summ_dur(5), slot);
         return;
     }
 
@@ -7181,16 +8794,42 @@ void mons_cast(monster* mons, bolt pbolt, spell_type spell_cast,
 
     case SPELL_SPORULATE:
     {
-        mgen_data mgen (MONS_BALLISTOMYCETE_SPORE,
-                mons->friendly() ? BEH_FRIENDLY : BEH_HOSTILE, mons->pos(),
-                mons->foe);
-        mgen.set_summoned(mons, 0, SPELL_SPORULATE);
+        mgen_data mgen (MONS_BALLISTOMYCETE_SPORE, SAME_ATTITUDE(mons),
+                        mons->pos(), mons->foe);
+        mgen.set_summoned(mons, SPELL_SPORULATE, random_range(40, 70), false, false);
         // Add 1HD to the spore for each additional HD the spawner has.
         mgen.hd = mons_class_hit_dice(MONS_BALLISTOMYCETE_SPORE) +
             max(0, mons->spell_hd() - mons_class_hit_dice(mons->type));
 
-        if (monster* const spore = create_monster(mgen))
-            spore->add_ench(ENCH_SHORT_LIVED);
+        create_monster(mgen);
+
+        return;
+    }
+
+    case SPELL_LAUNCH_SPORANGIUM:
+    {
+        mgen_data mgen (MONS_CAUSTIC_SPORANGIUM, SAME_ATTITUDE(mons),
+                        mons->pos(), mons->foe, MG_FORCE_PLACE);
+        mgen.set_summoned(mons, SPELL_LAUNCH_SPORANGIUM, random_range(90, 220), false, false);
+
+        // Since this is used by a wall monster, if we're actually trying to
+        // harm something specific, prefer to avoid placing the sporangium on
+        // the wrong side of the wall to be able to hit them.
+        for (fair_adjacent_iterator ai(mons->pos()); ai; ++ai)
+        {
+            if (!feat_is_solid(env.grid(*ai)) && !actor_at(*ai)
+                && cell_see_cell(*ai, foe->pos(), LOS_NO_TRANS))
+            {
+                mgen.pos = *ai;
+                mgen.flags |= MG_FORCE_PLACE;
+                break;
+            }
+        }
+        if (mgen.pos.origin())
+            return;
+
+        if (create_monster(mgen))
+            simple_monster_message(*mons, " launches a sporangium.");
 
         return;
     }
@@ -7202,7 +8841,7 @@ void mons_cast(monster* mons, bolt pbolt, spell_type spell_cast,
         return;
 
     case SPELL_STOKE_FLAMES:
-        _summon(*mons, MONS_CREEPING_INFERNO, 2, slot);
+        _summon(*mons, MONS_CREEPING_INFERNO, summ_dur(2), slot);
         return;
 
     case SPELL_BOMBARD:
@@ -7228,14 +8867,24 @@ void mons_cast(monster* mons, bolt pbolt, spell_type spell_cast,
 
     case SPELL_MANIFOLD_ASSAULT:
         cast_manifold_assault(*mons, mons_spellpower(*mons, SPELL_MANIFOLD_ASSAULT), false);
+        if (mons->has_ench(ENCH_PARADOX_TOUCHED) && one_chance_in(3))
+            mons->blink();
         return;
 
     case SPELL_REGENERATE_OTHER:
         _cast_regenerate_other(mons);
         return;
 
+    case SPELL_MASS_REGENERATION:
+        _cast_mass_regeneration(mons);
+        return;
+
     case SPELL_BESTOW_ARMS:
         _cast_bestow_arms(*mons);
+        return;
+
+    case SPELL_TOUCH_OF_PARADOX:
+        _cast_touch_of_paradox(mons);
         return;
 
     case SPELL_FULMINANT_PRISM:
@@ -7276,7 +8925,7 @@ spell_type living_spell_type_for(monster_type mtyp)
     case MONS_FROSTBOUND_TOME:
         return SPELL_ICEBLAST;
     default:
-        return SPELL_NO_SPELL;
+        return SPELL_CANTRIP;
     }
 }
 
@@ -7332,14 +8981,17 @@ static void _speech_keys(vector<string>& key_list,
     // We don't include "real" or "gestures" here since that can be
     // be determined from the monster type; or "targeted" since that
     // can be determined from the spell.
-    key_list.push_back(spell_name + " "
-                       + mons_type_name(mons->type, DESC_PLAIN) + cast_str);
-    key_list.push_back(spell_name + " "
-                       + mons_type_name(mons_species(mons->type), DESC_PLAIN)
-                       + cast_str);
-    key_list.push_back(spell_name + " "
-                       + mons_type_name(mons_genus(mons->type), DESC_PLAIN)
-                       + cast_str);
+
+    // No "the Serpent of Hell". (Its genus doesn't start with "the ", but
+    // just in case that changes...)
+    string mon_type = remove_prepended_the(mons_type_name(mons->type, DESC_PLAIN));
+    string spe_type = remove_prepended_the(mons_type_name(mons_species(mons->type), DESC_PLAIN));
+    string gen_type = remove_prepended_the(mons_type_name(mons_genus(mons->type), DESC_PLAIN));
+
+    key_list.push_back(spell_name + " " + mon_type + cast_str);
+    key_list.push_back(spell_name + " " + spe_type + cast_str);
+    key_list.push_back(spell_name + " " + gen_type + cast_str);
+
     if (wizard)
     {
         key_list.push_back(make_stringf("%s %swizard%s",
@@ -7380,11 +9032,9 @@ static void _speech_keys(vector<string>& key_list,
     const unsigned int num_spell_keys = key_list.size();
 
     // Next the monster type name, then species name, then genus name.
-    key_list.push_back(mons_type_name(mons->type, DESC_PLAIN) + cast_str);
-    key_list.push_back(mons_type_name(mons_species(mons->type), DESC_PLAIN)
-                       + cast_str);
-    key_list.push_back(mons_type_name(mons_genus(mons->type), DESC_PLAIN)
-                       + cast_str);
+    key_list.push_back(mon_type + cast_str);
+    key_list.push_back(spe_type + cast_str);
+    key_list.push_back(gen_type + cast_str);
 
     // Last, generic wizard, priest or magical.
     if (wizard)
@@ -7471,12 +9121,13 @@ static void _speech_fill_target(string& targ_prep, string& target,
     targ_prep = "at";
     target    = "nothing";
 
-    bolt tracer = pbolt;
+    bolt tracer_beam = pbolt;
+    targeting_tracer tracer;
     // For a targeted but rangeless spell make the range positive so that
     // fire_tracer() will fill out path_taken.
     if (pbolt.range == 0 && pbolt.target != mons->pos())
-        tracer.range = ENV_SHOW_DIAMETER;
-    fire_tracer(mons, tracer);
+        tracer_beam.range = ENV_SHOW_DIAMETER;
+    fire_tracer(mons, tracer, tracer_beam);
 
     if (pbolt.target == you.pos())
         target = "you";
@@ -7487,7 +9138,7 @@ static void _speech_fill_target(string& targ_prep, string& target,
     else if (mons->foe == MHITNOT && !mons_is_confused(*mons, true))
         target = "NONEXISTENT FOE";
     else if (!invalid_monster_index(mons->foe)
-             && env.mons[mons->foe].type == MONS_NO_MONSTER)
+             && invalid_monster(&env.mons[mons->foe]))
     {
         target = "DEAD FOE";
     }
@@ -7527,10 +9178,7 @@ static void _speech_fill_target(string& targ_prep, string& target,
             if (targ_prep == "at")
             {
                 if (env.grid(pbolt.target) != DNGN_FLOOR)
-                {
-                    target = feature_description(env.grid(pbolt.target),
-                                                 NUM_TRAPS, "", DESC_THE);
-                }
+                    target = feature_description(env.grid(pbolt.target), "", DESC_THE);
                 else
                     target = "thin air";
             }
@@ -7540,7 +9188,7 @@ static void _speech_fill_target(string& targ_prep, string& target,
 
         bool mons_targ_aligned = false;
 
-        for (const coord_def &pos : tracer.path_taken)
+        for (const coord_def &pos : tracer_beam.path_taken)
         {
             if (pos == mons->pos())
                 continue;
@@ -7775,11 +9423,11 @@ static bool _will_throw_ally(const monster& thrower, const monster& throwee)
     switch (thrower.type)
     {
     case MONS_ROBIN:
-        return throwee.mons_species() == MONS_GOBLIN;
+        return mons_genus(throwee.type) == MONS_GOBLIN;
     case MONS_POLYPHEMUS:
         return mons_genus(throwee.type) == MONS_YAK;
     case MONS_IRON_GIANT:
-        return !mons_is_conjured(throwee.type);
+        return !throwee.is_peripheral();
     default:
         return false;
     }
@@ -7794,7 +9442,7 @@ static monster* _find_ally_to_throw(const monster &mons)
     int furthest_dist = -1;
 
     monster* best = nullptr;
-    for (fair_adjacent_iterator ai(mons.pos(), true); ai; ++ai)
+    for (fair_adjacent_iterator ai(mons.pos()); ai; ++ai)
     {
         monster* throwee = monster_at(*ai);
 
@@ -7804,13 +9452,8 @@ static monster* _find_ally_to_throw(const monster &mons)
             continue;
         }
 
-        // Don't try to throw anything constricted.
-        if (throwee->is_constricted())
-            continue;
-
-        // Don't try to throw tentacles or their parts.
-        // Both too big and too easy to disconnect.
-        if (mons_is_tentacle_or_tentacle_segment(throwee->type))
+        // Don't try to throw anything constricted or stationary.
+        if (throwee->is_constricted() || throwee->is_stationary())
             continue;
 
         // otherwise throw whoever's furthest from our target.
@@ -7848,15 +9491,11 @@ static void _throw_ally_to(const monster &thrower, monster &throwee,
     actor* foe = thrower.get_foe();
     ASSERT(foe);
 
-    const coord_def old_pos = throwee.pos();
     const bool thrower_seen = you.can_see(thrower);
     const bool throwee_was_seen = you.can_see(throwee);
     const bool throwee_will_be_seen = throwee.visible_to(&you)
                                       && you.see_cell(chosen_dest);
     const bool throwee_seen = throwee_was_seen || throwee_will_be_seen;
-
-    if (!(throwee.flags & MF_WAS_IN_VIEW))
-        throwee.seen_context = SC_THROWN_IN;
 
     if (thrower_seen || throwee_seen)
     {
@@ -7866,28 +9505,17 @@ static void _throw_ally_to(const monster &thrower, monster &throwee,
                                    "out of sight";
 
         mprf("%s throws %s %s!",
-             (thrower_seen ? thrower.name(DESC_THE).c_str() : "Something"),
-             (throwee_seen ? throwee.name(DESC_THE, true).c_str() : "something"),
+             thrower.name(DESC_THE).c_str(),
+             throwee.name(DESC_THE).c_str(),
              destination.c_str());
 
-        bolt beam;
-        beam.range   = INFINITE_DISTANCE;
-        beam.hit     = AUTOMATIC_HIT;
-        beam.flavour = BEAM_VISUAL;
-        beam.source  = thrower.pos();
-        beam.target  = chosen_dest;
-        beam.glyph   = mons_char(throwee.type);
-        const monster_info mi(&throwee);
-        beam.colour  = mi.colour();
-
-        beam.draw_delay = 30; // Make beam animation somewhat slower than normal.
-        beam.aimed_at_spot = true;
+        bolt beam = bolt::visual_beam(thrower.pos(), chosen_dest, 30,
+                                      mons_class_colour(throwee.type));
+        beam.glyph = mons_char(throwee.type);
         beam.fire();
     }
 
-    throwee.move_to_pos(chosen_dest);
-    throwee.apply_location_effects(old_pos);
-    throwee.check_redraw(old_pos);
+    throwee.move_to(chosen_dest, MV_DEFAULT, true);
 
     const string killed_by = make_stringf("Hit by %s thrown by %s",
                                           throwee.name(DESC_A, true).c_str(),
@@ -7898,6 +9526,7 @@ static void _throw_ally_to(const monster &thrower, monster &throwee,
 
     // wake sleepy goblins
     behaviour_event(&throwee, ME_DISTURB, &thrower, throwee.pos());
+    throwee.finalise_movement();
 }
 
 static int _throw_ally_site_score(const monster& thrower, const actor& /*throwee*/,
@@ -7926,60 +9555,13 @@ static void _maybe_throw_ally(const monster &mons)
 }
 
 /**
- * Check if a siren or merfolk avatar should sing its song.
- *
- * @param mons   The singing monster.
- * @param avatar Whether to use the more powerful "avatar song".
- * @return       Whether the song should be sung.
- */
-static ai_action::goodness _siren_goodness(monster* mons, bool avatar)
-{
-    // Don't behold observer in the arena.
-    if (crawl_state.game_is_arena())
-        return ai_action::impossible();
-
-    // Don't behold player already half down or up the stairs.
-    if (player_stair_delay())
-    {
-        dprf("Taking stairs, don't mesmerise.");
-        return ai_action::impossible();
-    }
-
-    // Won't sing if either of you silenced, or it's friendly,
-    // confused, fleeing, or leaving the level.
-    if (mons->has_ench(ENCH_CONFUSION)
-        || mons_is_fleeing(*mons)
-        || mons->pacified()
-        || mons->friendly()
-        || !player_can_hear(mons->pos()))
-    {
-        return ai_action::bad();
-    }
-
-    // Don't even try on berserkers. Sirens know their limits.
-    // (merfolk avatars should still sing since their song has other effects)
-    if (!avatar && you.berserk())
-        return ai_action::bad();
-
-    // If the mer is trying to mesmerise you anew, only sing half as often.
-    if (!you.beheld_by(*mons) && mons->foe == MHITYOU && you.can_see(*mons)
-        && coinflip())
-    {
-        return ai_action::bad();
-    }
-
-    // We can do it!
-    return ai_action::good();
-}
-
-/**
- * Have a monster attempt to cast Doom Howl.
+ * Have a monster attempt to cast Oblivion Howl.
  *
  * @param mon   The howling monster.
  */
-static void _doom_howl(monster &mon)
+static void _oblivion_howl(monster &mon)
 {
-    const int pow = _ench_power(SPELL_DOOM_HOWL, mon);
+    const int pow = mons_spellpower(mon, SPELL_OBLIVION_HOWL);
     const int willpower = you.check_willpower(&mon, pow);
     const string effect = willpower > 0 ?
                             make_stringf("but you%s",
@@ -7989,16 +9571,19 @@ static void _doom_howl(monster &mon)
          mon.name(DESC_THE).c_str(),
          silenced(mon.pos()) ? "silent" : "terrible",
          effect.c_str());
-    noisy(spell_effect_noise(SPELL_DOOM_HOWL), mon.pos(), mon.mid);
+    noisy(spell_effect_noise(SPELL_OBLIVION_HOWL), mon.pos(), mon.mid);
     if (willpower <= 0)
     {
-        you.duration[DUR_DOOM_HOWL] = random_range(120, 180);
-        mon.props[DOOM_HOUND_HOWLED_KEY] = true;
+        flash_tile(you.pos(), BLACK, 120, TILE_BOLT_OBLIVION_HOWL);
+        you.duration[DUR_OBLIVION_HOWL] = random_range(120, 180);
+        mon.props[OBLIVION_HOUND_HOWLED_KEY] = true;
     }
 }
 
 /**
- * Have a siren or merfolk avatar attempt to mesmerize the player.
+ * Have a siren or merfolk avatar attempt to sing, potentially mesmerising the
+ * player, dazing hostile monsters in LoS, and maybe even attracting some
+ * drowned souls.
  *
  * @param mons   The singing monster.
  * @param avatar Whether to use the more powerful "avatar song".
@@ -8006,20 +9591,20 @@ static void _doom_howl(monster &mon)
 static void _siren_sing(monster* mons, bool avatar)
 {
     const msg_channel_type spl = (mons->friendly() ? MSGCH_FRIEND_SPELL
-                                                       : MSGCH_MONSTER_SPELL);
+                                                   : MSGCH_MONSTER_SPELL);
     const bool already_mesmerised = you.beheld_by(*mons);
 
     noisy(LOS_DEFAULT_RANGE, mons->pos(), mons->mid);
 
     if (avatar && !mons->has_ench(ENCH_MERFOLK_AVATAR_SONG))
-        mons->add_ench(mon_enchant(ENCH_MERFOLK_AVATAR_SONG, 0, mons, 70));
+        mons->add_ench(mon_enchant(ENCH_MERFOLK_AVATAR_SONG, mons, 70));
 
     if (you.can_see(*mons))
     {
         const char * const song_adj = already_mesmerised ? "its luring"
                                                          : "a haunting";
         const string song_desc = make_stringf(" chants %s song.", song_adj);
-        simple_monster_message(*mons, song_desc.c_str(), spl);
+        simple_monster_message(*mons, song_desc.c_str(), false, spl);
     }
     else
     {
@@ -8027,32 +9612,9 @@ static void _siren_sing(monster* mons, bool avatar)
                           already_mesmerised ? "a luring song" :
                           coinflip()         ? "a haunting song"
                                              : "an eerie melody");
-
-        // If you're already mesmerised by an invisible siren, it
-        // can still prolong the enchantment.
-        if (!already_mesmerised)
-            return;
     }
 
-    // power is the same for siren & avatar song, so just use siren
-    const int pow = _ench_power(SPELL_SIREN_SONG, *mons);
-    const int willpower = you.check_willpower(mons, pow);
-
-    // Once mesmerised by a particular monster, you cannot resist anymore.
-    if (you.duration[DUR_MESMERISE_IMMUNE]
-        || !already_mesmerised
-           && (willpower > 0 || you.clarity()))
-    {
-        if (you.clarity())
-            canned_msg(MSG_YOU_UNAFFECTED);
-        else if (you.duration[DUR_MESMERISE_IMMUNE] && !already_mesmerised)
-            canned_msg(MSG_YOU_RESIST);
-        else
-            mprf("You%s", you.resist_margin_phrase(willpower).c_str());
-        return;
-    }
-
-    you.add_beholder(*mons);
+    _mesmerise_los(*mons, mons_spellpower(*mons, SPELL_SIREN_SONG), true);
 }
 
 // Checks to see if a particular spell is worth casting in the first place.
@@ -8061,13 +9623,15 @@ ai_action::goodness monster_spell_goodness(monster* mon, spell_type spell)
     actor *foe = mon->get_foe();
     const bool friendly = mon->friendly();
 
-    if (!foe && (get_spell_flags(spell) & spflag::targeting_mask))
+    if (get_spell_flags(spell) & spflag::dummy)
         return ai_action::impossible();
 
-    // Keep friendly summoners from spamming summons constantly.
-    if (friendly && !foe && spell_typematch(spell, spschool::summoning))
-        return ai_action::bad();
-
+    if (!foe
+        && !(get_spell_flags(spell) & spflag::helpful)
+        && (get_spell_flags(spell) & spflag::targeting_mask))
+    {
+        return ai_action::impossible();
+    }
 
     // Don't use abilities while rolling.
     if (mon->has_ench(ENCH_ROLLING))
@@ -8077,23 +9641,31 @@ ai_action::goodness monster_spell_goodness(monster* mon, spell_type spell)
     if (foe && foe->is_player() && you.duration[DUR_TIME_STEP])
         return ai_action::impossible();
 
-    if (!mon->wont_attack())
-    {
-        if (spell_harms_area(spell) && env.sanctuary_time > 0)
+    if (spell_harms_target(spell) && is_sanctuary(mon->target))
             return ai_action::impossible();
 
-        if (spell_harms_target(spell) && is_sanctuary(mon->target))
-            return ai_action::impossible();
+    // Nobody should cast anything offensive inside a sanctuary.
+    if (is_sanctuary(mon->pos())
+        && !(get_spell_flags(spell)
+                 & (spflag::helpful | spflag::selfench | spflag::recovery | spflag::escape)))
+    {
+        return ai_action::bad();
     }
 
     // Don't bother casting a summon spell if we're already at its cap
-    if (summons_are_capped(spell)
-        && count_summons(mon, spell) >= summons_limit(spell, false))
+    // (Marionettes pass their summons onto the player, so count for them instead)
+    if (summons_are_capped(spell))
     {
-        return ai_action::impossible();
+        if (mon->attitude() == ATT_MARIONETTE)
+        {
+            if (count_summons(&you, spell) >= summons_limit(spell, false))
+                return ai_action::impossible();
+        }
+        else if (count_summons(mon, spell) >= summons_limit(spell, false))
+            return ai_action::impossible();
     }
 
-    const mons_spell_logic* logic = map_find(spell_to_logic, spell);
+    const mons_spell_logic* logic = _get_spell_logic(*mon, spell);
     if (logic && logic->calc_goodness)
         return logic->calc_goodness(*mon);
 
@@ -8122,26 +9694,15 @@ ai_action::goodness monster_spell_goodness(monster* mon, spell_type spell)
         ASSERT(foe);
         return _negative_energy_spell_goodness(foe);
 
-    case SPELL_DEATH_RATTLE:
-    case SPELL_MIASMA_BREATH:
-        ASSERT(foe);
-        return ai_action::good_or_bad(!foe->res_miasma() && !no_clouds);
-
     case SPELL_DISPEL_UNDEAD:
     case SPELL_DISPEL_UNDEAD_RANGE:
-        // [ds] How is dispel undead intended to interact with vampires?
-        // Currently if the vampire's undead state returns MH_UNDEAD it
-        // affects the player.
         ASSERT(foe);
         return ai_action::good_or_bad(!!(foe->holiness() & MH_UNDEAD));
 
     case SPELL_BERSERKER_RAGE:
         return ai_action::good_or_impossible(mon->needs_berserk(false));
 
-#if TAG_MAJOR_VERSION == 34
-    case SPELL_SWIFTNESS:
-#endif
-    case SPELL_SPRINT:
+    case SPELL_FLEETFOOT:
         return ai_action::good_or_impossible(!mon->has_ench(ENCH_SWIFT));
 
     case SPELL_MAJOR_HEALING:
@@ -8173,6 +9734,9 @@ ai_action::goodness monster_spell_goodness(monster* mon, spell_type spell)
     case SPELL_BLINK_OTHER_CLOSE:
         return _foe_effect_viable(*mon, DUR_DIMENSION_ANCHOR, ENCH_DIMENSION_ANCHOR);
 
+    case SPELL_SOJOURNING_BOLT:
+        return ai_action::good_or_impossible(_sojourning_bolt_goodness(*mon).first);
+
     case SPELL_DREAM_DUST:
         return _foe_sleep_viable(*mon);
 
@@ -8195,9 +9759,12 @@ ai_action::goodness monster_spell_goodness(monster* mon, spell_type spell)
         return ai_action::good_or_bad((!mon->friendly() || mon->get_foe())
                                       && !find_battlesphere(mon));
 
+    case SPELL_LAUNCH_SPORANGIUM:
+        return ai_action::good_or_bad(foe != nullptr);
+
     case SPELL_INJURY_BOND:
         for (monster_near_iterator mi(mon, LOS_NO_TRANS); mi; ++mi)
-            if (_can_injury_bond(*mon, **mi))
+            if (_can_injury_bond(*mon, **mi) && !mi->has_ench(ENCH_INJURY_BOND))
                 return ai_action::good(); // We found at least one target; that's enough.
         return ai_action::bad();
 
@@ -8212,9 +9779,7 @@ ai_action::goodness monster_spell_goodness(monster* mon, spell_type spell)
         return ai_action::bad();
 
     case SPELL_AWAKEN_VINES:
-        return ai_action::good_or_impossible(
-                    (!mon->has_ench(ENCH_AWAKEN_VINES)
-                        || mon->props[VINES_AWAKENED_KEY].get_int() <= 3)
+        return ai_action::good_or_impossible(count_summons(mon, SPELL_AWAKEN_VINES) <= 3
                     && _awaken_vines(mon, true)); // test cast: would anything happen?
 
     case SPELL_WATERSTRIKE:
@@ -8222,20 +9787,22 @@ ai_action::goodness monster_spell_goodness(monster* mon, spell_type spell)
         return ai_action::good_or_impossible(feat_is_water(env.grid(foe->pos())));
 
     // Don't use unless our foe is close to us and there are no allies already
-    // between the two of us
+    // between the two of us. (Otherwise, we will probably hurt those allies
+    // by making them collide with our intended foe.)
     case SPELL_WIND_BLAST:
         ASSERT(foe);
         if (foe->pos().distance_from(mon->pos()) < 4)
         {
             bolt tracer;
             tracer.target = foe->pos();
-            tracer.range  = LOS_RADIUS;
-            tracer.hit    = AUTOMATIC_HIT;
-            fire_tracer(mon, tracer);
+            tracer.damage = dice_def(1, 100);
+            tracer.pierce = true;
+            tracer.aimed_at_spot = true;
+            targeting_tracer target_tracer;
+            fire_tracer(mon, target_tracer, tracer);
 
-            actor* act = actor_at(tracer.path_taken.back());
-            // XX does this handle multiple actors?
-            return ai_action::good_or_bad(!act || !mons_aligned(mon, act));
+            return ai_action::good_or_bad(target_tracer.foe_info.count > 0
+                                          && target_tracer.friend_info.count == 0);
         }
         else
             return ai_action::bad(); // no close foe
@@ -8263,12 +9830,7 @@ ai_action::goodness monster_spell_goodness(monster* mon, spell_type spell)
         return ai_action::impossible();
 
     case SPELL_MESMERISE:
-        // Don't spam mesmerisation if you're already mesmerised
-        // TODO: is this really the right place for randomization like this?
-        // or is there a better way to handle repeated mesmerise? Long-run:
-        // the goodness should be lower in this case which would prioritize
-        // better actions, if actions were calculated comparatively.
-        return ai_action::good_or_bad(!you.beheld_by(*mon) || coinflip());
+        return _mesmerise_is_effective(mon, false);
 
     case SPELL_DISCHARGE:
         // TODO: possibly check for friendlies nearby?
@@ -8284,8 +9846,10 @@ ai_action::goodness monster_spell_goodness(monster* mon, spell_type spell)
         return ai_action::good_or_bad(handle_throw(mon, beam, true, true));
     }
 
-    case SPELL_BLACK_MARK:
-        return ai_action::good_or_impossible(!mon->has_ench(ENCH_BLACK_MARK));
+    case SPELL_SIGN_OF_RUIN:
+        return ai_action::good_or_impossible(foe &&
+                                             cast_sign_of_ruin(*mon, foe->pos(), 1, true)
+                                                == spret::success);
 
     case SPELL_BLINK_ALLIES_AWAY:
         ASSERT(foe);
@@ -8388,10 +9952,7 @@ ai_action::goodness monster_spell_goodness(monster* mon, spell_type spell)
                                                           { return true; }));
 
     case SPELL_CORRUPTING_PULSE:
-        if (you.visible_to(mon) && friendly)
-            return ai_action::bad(); // don't zap player
-        else
-            return ai_action::good_or_bad(_trace_los(mon, _mutation_vulnerable));
+        return _should_cast_corrupting_pulse(*mon);
 
     case SPELL_POLAR_VORTEX:
         if (mon->has_ench(ENCH_POLAR_VORTEX) || mon->has_ench(ENCH_POLAR_VORTEX_COOLDOWN))
@@ -8415,8 +9976,7 @@ ai_action::goodness monster_spell_goodness(monster* mon, spell_type spell)
         }
 
     case SPELL_IGNITE_POISON:
-        return ai_action::good_or_bad(
-            cast_ignite_poison(mon, 0, false, true) == spret::success);
+        return ai_action::good_or_bad(ignite_poison_net_work(mon) > 0);
 
     case SPELL_GLACIATE:
         ASSERT(foe);
@@ -8424,16 +9984,13 @@ ai_action::goodness monster_spell_goodness(monster* mon, spell_type spell)
             _glaciate_tracer(mon, mons_spellpower(*mon, spell), foe->pos()));
 
     case SPELL_MALIGN_GATEWAY:
-        return ai_action::good_or_bad(can_cast_malign_gateway());
+        return ai_action::good_or_bad(can_cast_malign_gateway(*mon));
 
     case SPELL_SIREN_SONG:
-        return _siren_goodness(mon, false);
+        return _mesmerise_is_effective(mon, true);
 
-    case SPELL_AVATAR_SONG:
-        return _siren_goodness(mon, true);
-
-    case SPELL_REPEL_MISSILES:
-        return ai_action::good_or_impossible(!mon->has_ench(ENCH_REPEL_MISSILES));
+    case SPELL_DEFLECT_MISSILES:
+        return ai_action::good_or_impossible(!mon->has_ench(ENCH_DEFLECT_MISSILES));
 
     case SPELL_CONFUSION_GAZE:
         // why is this handled here unlike other gazes?
@@ -8446,14 +10003,15 @@ ai_action::goodness monster_spell_goodness(monster* mon, spell_type spell)
                                    5 + (7 * mon->spell_hd(spell)) / 12,
                                    cleansing_flame_source::spell,
                                    mon->pos(), mon);
-        fire_tracer(mon, tracer, true);
-        return ai_action::good_or_bad(mons_should_fire(tracer));
+        targeting_tracer target_tracer;
+        fire_tracer(mon, target_tracer, tracer, true);
+        return ai_action::good_or_bad(mons_should_fire(tracer, target_tracer));
     }
 
-    case SPELL_DOOM_HOWL:
+    case SPELL_OBLIVION_HOWL:
         ASSERT(foe);
-        if (!foe->is_player() || you.duration[DUR_DOOM_HOWL]
-                || mon->props[DOOM_HOUND_HOWLED_KEY]
+        if (!foe->is_player() || you.duration[DUR_OBLIVION_HOWL]
+                || mon->props[OBLIVION_HOUND_HOWLED_KEY]
                 || mon->is_summoned())
         {
             return ai_action::impossible();
@@ -8462,6 +10020,9 @@ ai_action::goodness monster_spell_goodness(monster* mon, spell_type spell)
 
     case SPELL_CALL_OF_CHAOS:
         return ai_action::good_or_bad(_mons_call_of_chaos(*mon, true));
+
+    case SPELL_AWAKEN_FLESH:
+        return ai_action::good_or_bad(_mons_awaken_flesh(*mon, 0, true));
 
     case SPELL_PRAYER_OF_BRILLIANCE:
         if (!foe || !mon->can_see(*foe))
@@ -8477,15 +10038,26 @@ ai_action::goodness monster_spell_goodness(monster* mon, spell_type spell)
 
     case SPELL_BIND_SOULS:
         for (monster_near_iterator mi(mon, LOS_NO_TRANS); mi; ++mi)
+        {
+            if (*mi == mon)
+                continue;
             if (mons_can_bind_soul(mon, *mi))
                 return ai_action::good();
+        }
         return ai_action::bad();
 
     case SPELL_REGENERATE_OTHER:
+    case SPELL_MASS_REGENERATION:
+        return _ally_needs_regeneration(*mon);
+
+    case SPELL_TOUCH_OF_PARADOX:
+        if (!foe || !mon->can_see(*foe))
+            return ai_action::bad();
+
         for (monster_near_iterator mi(mon, LOS_NO_TRANS); mi; ++mi)
         {
-            if (mons_aligned(mon, *mi) && mi->hit_points < mi->max_hit_points
-                && !mi->has_ench(ENCH_REGENERATION))
+            if (*mi != mon && mons_aligned(mon, *mi)
+                && mons_has_attacks(**mi) && !mi->has_ench(ENCH_PARADOX_TOUCHED))
             {
                 return ai_action::good();
             }
@@ -8493,12 +10065,14 @@ ai_action::goodness monster_spell_goodness(monster* mon, spell_type spell)
         return ai_action::bad();
 
     case SPELL_POISONOUS_CLOUD:
-    case SPELL_FREEZING_CLOUD:
     case SPELL_MEPHITIC_CLOUD:
     case SPELL_NOXIOUS_CLOUD:
     case SPELL_SPECTRAL_CLOUD:
     case SPELL_FLAMING_CLOUD:
     case SPELL_CHAOS_BREATH:
+    case SPELL_DEATH_RATTLE:
+    case SPELL_MIASMA_BREATH:
+    case SPELL_RAVENOUS_SWARM:
         return ai_action::good_or_impossible(!no_clouds);
 
     case SPELL_MARCH_OF_SORROWS:
@@ -8525,14 +10099,18 @@ ai_action::goodness monster_spell_goodness(monster* mon, spell_type spell)
 
     case SPELL_BESTOW_ARMS:
     {
-        // The self-buff acts as a sort of cooldown, also.
-        if (mon->has_ench(ENCH_ARMED))
+        // Don't use while on cooldown
+        if (mon->props.exists(ARMS_COOLDOWN_KEY)
+            && you.elapsed_time < mon->props[ARMS_COOLDOWN_KEY].get_int())
+        {
             return ai_action::impossible();
+        }
 
         for (monster_near_iterator mi(mon->pos(), LOS_NO_TRANS); mi; ++mi)
         {
             if (mons_aligned(mon, *mi) && !mi->has_ench(ENCH_ARMED)
-                && (mons_itemuse(**mi) >= MONUSE_STARTING_EQUIPMENT))
+                && (mons_itemuse(**mi) >= MONUSE_STARTING_EQUIPMENT)
+                && _bestow_arms_attack_types_valid(*mi))
             {
                 return ai_action::good();
             }
@@ -8556,12 +10134,12 @@ ai_action::goodness monster_spell_goodness(monster* mon, spell_type spell)
 
     case SPELL_HELLFIRE_MORTAR:
     {
-        if (hellfire_mortar_active(*mon))
-            return ai_action::impossible();
-
         return ai_action::good_or_impossible(
             _mons_cast_hellfire_mortar(*mon, *mon->get_foe(), 100, true));
     }
+
+    case SPELL_CAGE_OF_BRAMBLES:
+        return ai_action::good_or_impossible(!mon->has_ench(ENCH_BRAMBLE_COOLDOWN));
 
 #if TAG_MAJOR_VERSION == 34
     case SPELL_SUMMON_SWARM:
@@ -8569,7 +10147,6 @@ ai_action::goodness monster_spell_goodness(monster* mon, spell_type spell)
     case SPELL_ANIMATE_DEAD:
     case SPELL_SIMULACRUM:
     case SPELL_DEATHS_DOOR:
-    case SPELL_DAZZLING_FLASH:
     case SPELL_OZOCUBUS_ARMOUR:
     case SPELL_TELEPORT_SELF:
 #endif

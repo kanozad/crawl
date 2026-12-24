@@ -22,6 +22,10 @@ struct spellbook_contents
     string label;
     /// The spells contained in the book (or 'book').
     vector<spell_type> spells;
+    /// Whether this 'book' is for a wand
+    bool is_wand;
+
+    spellbook_contents(bool _is_wand = false) : label(), spells(), is_wand(_is_wand) {}
 };
 
 typedef vector<spellbook_contents> spellset;
@@ -38,3 +42,4 @@ void write_spellset(const spellset &spells,
                        const monster_info *mon_owner = nullptr);
 string describe_item_spells(const item_def &item);
 string terse_spell_list(const item_def &item);
+string spell_effect_string(spell_type spell, const monster_info* mon_owner, bool is_wand = false);

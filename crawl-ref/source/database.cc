@@ -85,8 +85,10 @@ static TextDB AllDBs[] =
             "commands.txt",
             "clouds.txt",
             "status.txt",
+            "monstatus.txt",
             "mutations.txt",
-            "passives.txt", }),
+            "passives.txt",
+            "egos.txt", }),
 
     TextDB("gamestart", "descript/",
           { "species.txt",
@@ -107,8 +109,11 @@ static TextDB AllDBs[] =
             "wpnnoise.txt", // noisy weapon speech
             "insult.txt",   // imp/demon taunts
             "godspeak.txt", // god speech
-            "monname.txt"   // names for Beogh apostles and Hep ancestors
-                            // and weapon spirits
+            "monname.txt",  // names for Beogh apostles and Hep ancestors
+                            // and weapon spirits, plus graffiti authors
+            "colourname.txt", // colour/colour pattern names
+            "graffiti.txt", // graffiti
+            "miscast.txt",  // spell miscasts
             }),
 
     TextDB("shout", "database/",
@@ -120,7 +125,11 @@ static TextDB AllDBs[] =
           { "miscname.txt", // names for miscellaneous things
             "godname.txt",  // god-related names (mostly His Xomminess)
             "montitle.txt", // titles for monsters (i.e. uniques)
-            "decorlines.txt", //  miscellaneous lines for walking on decoration
+            "decorlines.txt", // miscellaneous lines for walking on decoration
+            "monname.txt",  // names for Beogh apostles and Hep ancestors
+                            // and weapon spirits, plus graffiti authors, again
+            "colourname.txt", // colour/colour pattern names, again
+            "graffiti.txt", // graffiti, again
             "gizmo.txt",    // name-assembling for gizmos
             }),
 
@@ -140,6 +149,10 @@ static TextDB AllDBs[] =
           { "hints.txt",    // hints mode
             "tutorial.txt", // tutorial mode
             }),
+
+    TextDB("egos", "descript/",
+          { "egos.txt",     // weapon/armour/missile egos
+            }),
 };
 
 static TextDB& DescriptionDB = AllDBs[0];
@@ -152,6 +165,7 @@ static TextDB& QuotesDB      = AllDBs[6];
 static TextDB& HelpDB        = AllDBs[7];
 static TextDB& FAQDB         = AllDBs[8];
 static TextDB& HintsDB       = AllDBs[9];
+static TextDB& EgosDB        = AllDBs[10];
 
 static string _db_cache_path(string db, const char *lang)
 {
@@ -271,14 +285,14 @@ void TextDB::_regenerate_db()
     shutdown();
     if (_parent)
     {
-#ifdef DEBUG_DIAGNOSTICS
+#if defined(DEBUG_DIAGNOSTICS) && !(defined(TARGET_COMPILER_VC) && defined(USE_TILE))
         printf("Regenerating db: %s [%s]\n", _db_name, Options.lang_name);
 #endif
         mprf(MSGCH_PLAIN, "Regenerating db: %s [%s]", _db_name, Options.lang_name);
     }
     else
     {
-#ifdef DEBUG_DIAGNOSTICS
+#if defined(DEBUG_DIAGNOSTICS) && !(defined(TARGET_COMPILER_VC) && defined(USE_TILE))
         printf("Regenerating db: %s\n", _db_name);
 #endif
         mprf(MSGCH_PLAIN, "Regenerating db: %s", _db_name);
@@ -920,4 +934,12 @@ string getMiscString(const string &misc, const string &suffix)
 string getHintString(const string &key)
 {
     return unwrap_desc(_query_database(HintsDB, key, true, true));
+}
+
+/////////////////////////////////////////////////////////////////////////////
+// Egos DB specific functions.
+
+string getEgoString(const string &key)
+{
+    return unwrap_desc(_query_database(EgosDB, key, true, true));
 }

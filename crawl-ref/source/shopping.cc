@@ -20,6 +20,7 @@
 #include "english.h"
 #include "env.h"
 #include "files.h"
+#include "god-wrath.h"
 #include "invent.h"
 #include "item-name.h"
 #include "item-prop.h"
@@ -39,6 +40,7 @@
 #include "stepdown.h"
 #include "stringutil.h"
 #include "tag-version.h"
+#include "terrain.h"
 #ifdef USE_TILE_LOCAL
 #include "tilereg-crt.h"
 #endif
@@ -48,9 +50,29 @@
 
 ShoppingList shopping_list;
 
+// Hack to make the cost of certain items (consumables) scale more severely with
+// depth. Currently applies to all potions, scrolls, and wands. I have set this
+// up for more complicated handling if we want to restrict to certain subtypes
+// later on. - hellmonk
+static bool _item_has_extra_greed(const item_def& item)
+{
+    switch (item.base_type)
+    {
+        case OBJ_POTIONS:
+        case OBJ_SCROLLS:
+        case OBJ_WANDS:
+            return true;
+        default:
+            return false;
+    }
+}
+
 static int _shop_get_item_value(const item_def& item, int greed, bool id)
 {
     int result = (greed * item_value(item, id) / 10);
+
+    if (_item_has_extra_greed(item) && id)
+        result = max(result, result * (15 + greed) / 30);
 
     return max(result, 1);
 }
@@ -165,6 +187,9 @@ int artefact_value(const item_def &item)
     if (prop[ARTP_SLOW])
         ret -= 8;
 
+    if (prop[ARTP_SILENCE])
+        ret -= 8;
+
     if (prop[ARTP_FRAGILE])
         ret -= 8;
 
@@ -182,17 +207,26 @@ int artefact_value(const item_def &item)
         if (prop[i])
             ret += 8;
 
+    if (prop[ARTP_ENHANCE_FORGECRAFT])
+        ret += 8;
+
     return (ret > 0) ? ret : 0;
+}
+
+bool have_voucher()
+{
+    if (you.attribute[ATTR_VOUCHER] > 0)
+            return true;
+    return false;
 }
 
 unsigned int item_value(item_def item, bool ident)
 {
     // Note that we pass item in by value, since we want a local
     // copy to mangle as necessary.
-    item.flags = (ident) ? (item.flags | ISFLAG_IDENT_MASK) : (item.flags);
+    item.flags = (ident) ? (item.flags | ISFLAG_IDENTIFIED) : (item.flags);
 
-    if (is_unrandom_artefact(item)
-        && item_ident(item, ISFLAG_KNOW_PROPERTIES))
+    if (is_unrandom_artefact(item))
     {
         const unrandart_entry *entry = get_unrand_entry(item.unrand_idx);
         if (entry->value != 0)
@@ -206,7 +240,7 @@ unsigned int item_value(item_def item, bool ident)
     case OBJ_WEAPONS:
         valued += weapon_base_price((weapon_type)item.sub_type);
 
-        if (item_type_known(item))
+        if (item.is_identified())
         {
             switch (get_weapon_brand(item))
             {
@@ -249,33 +283,30 @@ unsigned int item_value(item_def item, bool ident)
             valued /= 10;
         }
 
-        if (item_ident(item, ISFLAG_KNOW_PLUSES))
+        if (item.is_identified())
             valued += 50 * item.plus;
 
         if (is_artefact(item))
         {
-            if (item_type_known(item))
+            if (item.is_identified())
                 valued += (7 * artefact_value(item));
             else
                 valued += 50;
         }
-        else if (item_type_known(item)
+        else if (item.is_identified()
                  && get_equip_desc(item) != 0) // ???
         {
             valued += 20;
         }
-        else if (!(item.flags & ISFLAG_IDENT_MASK)
-                 && (get_equip_desc(item) != 0))
-        {
+        else if (!item.is_identified() && (get_equip_desc(item) != 0))
             valued += 30; // un-id'd "glowing" - arbitrary added cost
-        }
 
         break;
 
     case OBJ_MISSILES:          // ammunition
         valued += missile_base_price((missile_type)item.sub_type);
 
-        if (item_type_known(item))
+        if (item.is_identified())
         {
             switch (get_ammo_brand(item))
             {
@@ -292,6 +323,7 @@ unsigned int item_value(item_def item, bool ident)
             case SPMSL_FRENZY:
             case SPMSL_SILVER:
             case SPMSL_DISPERSAL:
+            case SPMSL_DISJUNCTION:
 #if TAG_MAJOR_VERSION == 34
             case SPMSL_PARALYSIS:
             case SPMSL_PENETRATION:
@@ -320,7 +352,7 @@ unsigned int item_value(item_def item, bool ident)
     case OBJ_ARMOUR:
         valued += armour_base_price((armour_type)item.sub_type);
 
-        if (item_type_known(item))
+        if (item.is_identified())
         {
             const int sparm = get_armour_ego_type(item);
             switch (sparm)
@@ -330,10 +362,26 @@ unsigned int item_value(item_def item, bool ident)
                 valued += 250;
                 break;
 
+            case SPARM_GLASS:
+            case SPARM_PYROMANIA:
+            case SPARM_STARDUST:
+            case SPARM_MESMERISM:
+            case SPARM_GUILE:
+            case SPARM_ATTUNEMENT:
+                valued += 200;
+                break;
+
+            case SPARM_ICE:
+            case SPARM_FIRE:
+            case SPARM_AIR:
+            case SPARM_EARTH:
+                valued += 100;
+
             case SPARM_COLD_RESISTANCE:
             case SPARM_DEXTERITY:
             case SPARM_FIRE_RESISTANCE:
             case SPARM_SEE_INVISIBLE:
+            case SPARM_SNIPING:
             case SPARM_INTELLIGENCE:
             case SPARM_FLYING:
             case SPARM_STEALTH:
@@ -343,23 +391,30 @@ unsigned int item_value(item_def item, bool ident)
             case SPARM_PROTECTION:
             case SPARM_HURLING:
             case SPARM_REPULSION:
-            case SPARM_PRESERVATION:
+            case SPARM_CORROSION_RESISTANCE:
             case SPARM_SHADOWS:
             case SPARM_RAMPAGING:
             case SPARM_INFUSION:
             case SPARM_LIGHT:
             case SPARM_ENERGY:
+            case SPARM_PARRYING:
+            case SPARM_MAYHEM:
                 valued += 50;
+                break;
+
+            case SPARM_COMMAND:
+            case SPARM_DEATH:
+            case SPARM_RESONANCE:
+                valued += 35;
                 break;
 
             case SPARM_POSITIVE_ENERGY:
             case SPARM_POISON_RESISTANCE:
+            case SPARM_ARCHERY:
             case SPARM_REFLECTION:
             case SPARM_SPIRIT_SHIELD:
             case SPARM_HARM:
             case SPARM_RAGE:
-            case SPARM_MAYHEM:
-            case SPARM_GUILE:
                 valued += 20;
                 break;
 
@@ -369,28 +424,25 @@ unsigned int item_value(item_def item, bool ident)
             }
         }
 
-        if (item_ident(item, ISFLAG_KNOW_PLUSES))
+        if (item.is_identified())
             valued += 50 * item.plus;
 
         if (is_artefact(item))
         {
-            if (item_type_known(item))
+            if (item.is_identified())
                 valued += (7 * artefact_value(item));
             else
                 valued += 50;
         }
-        else if (item_type_known(item) && get_equip_desc(item) != 0)
+        else if (item.is_identified() && get_equip_desc(item) != 0)
             valued += 20;  // ???
-        else if (!(item.flags & ISFLAG_IDENT_MASK)
-                 && (get_equip_desc(item) != 0))
-        {
+        else if (!item.is_identified() && (get_equip_desc(item) != 0))
             valued += 30; // un-id'd "glowing" - arbitrary added cost
-        }
 
         break;
 
     case OBJ_WANDS:
-        if (!item_type_known(item))
+        if (!item.is_identified())
             valued += 40;
         else
         {
@@ -428,7 +480,7 @@ unsigned int item_value(item_def item, bool ident)
         break;
 
     case OBJ_POTIONS:
-        if (!item_type_known(item))
+        if (!item.is_identified())
             valued += 9;
         else
         {
@@ -446,13 +498,13 @@ unsigned int item_value(item_def item, bool ident)
             case POT_MAGIC:
             case POT_INVISIBILITY:
             case POT_CANCELLATION:
+            case POT_HEAL_WOUNDS:
             case POT_AMBROSIA:
             case POT_MUTATION:
                 valued += 80;
                 break;
 
             case POT_BERSERK_RAGE:
-            case POT_HEAL_WOUNDS:
             case POT_ENLIGHTENMENT:
                 valued += 50;
                 break;
@@ -468,7 +520,7 @@ unsigned int item_value(item_def item, bool ident)
                 valued += 30;
                 break;
 
-            case POT_DEGENERATION:
+            case POT_MOONSHINE:
                 valued += 10;
                 break;
 
@@ -478,7 +530,7 @@ unsigned int item_value(item_def item, bool ident)
         break;
 
     case OBJ_SCROLLS:
-        if (!item_type_known(item))
+        if (!item.is_identified())
             valued += 10;
         else
         {
@@ -492,10 +544,11 @@ unsigned int item_value(item_def item, bool ident)
             case SCR_TORMENT:
             case SCR_SILENCE:
             case SCR_BRAND_WEAPON:
+            case SCR_BLINKING:
+            case SCR_BUTTERFLIES:
                 valued += 95;
                 break;
 
-            case SCR_BLINKING:
             case SCR_ENCHANT_ARMOUR:
             case SCR_ENCHANT_WEAPON:
             case SCR_REVELATION:
@@ -508,7 +561,6 @@ unsigned int item_value(item_def item, bool ident)
             case SCR_POISON:
             case SCR_VULNERABILITY:
             case SCR_FOG:
-            case SCR_BUTTERFLIES:
                 valued += 40;
                 break;
 
@@ -534,12 +586,12 @@ unsigned int item_value(item_def item, bool ident)
         break;
 
     case OBJ_JEWELLERY:
-        if (!item_type_known(item))
+        if (!item.is_identified())
             valued += 50;
         else
         {
             // Variable-strength rings.
-            if (jewellery_type_has_plusses(item.sub_type))
+            if (jewellery_type_has_pluses(item.sub_type))
             {
                 // Formula: price = 5n(n+1)
                 // n is the power. (The base variable is equal to n.)
@@ -582,11 +634,12 @@ unsigned int item_value(item_def item, bool ident)
                 case AMU_MANA_REGENERATION:
                 case AMU_ACROBAT:
                 case AMU_REFLECTION:
+                case AMU_WILDSHAPE:
+                case AMU_CHEMISTRY:
+                case AMU_DISSIPATION:
                     valued += 300;
                     break;
 
-                case RING_FIRE:
-                case RING_ICE:
                 case RING_PROTECTION_FROM_COLD:
                 case RING_PROTECTION_FROM_FIRE:
                 case RING_WILLPOWER:
@@ -594,7 +647,7 @@ unsigned int item_value(item_def item, bool ident)
                     break;
 
                 case RING_MAGICAL_POWER:
-                case RING_LIFE_PROTECTION:
+                case RING_POSITIVE_ENERGY:
                 case RING_POISON_RESISTANCE:
                 case RING_RESIST_CORROSION:
                     valued += 200;
@@ -635,6 +688,7 @@ unsigned int item_value(item_def item, bool ident)
         {
         case MISC_HORN_OF_GERYON:
         case MISC_ZIGGURAT:
+        case MISC_SHOP_VOUCHER:
             valued += 5000;
             break;
 
@@ -660,38 +714,63 @@ unsigned int item_value(item_def item, bool ident)
         {
         case TALISMAN_DEATH:
         case TALISMAN_STORM:
-            valued += 800;
+            valued += 550;
             break;
 
         case TALISMAN_DRAGON:
         case TALISMAN_STATUE:
-            valued += 600;
-            break;
-
-        case TALISMAN_MAW:
-        case TALISMAN_SERPENT:
+        case TALISMAN_VAMPIRE:
+        case TALISMAN_HIVE:
+        case TALISMAN_SPHINX:
         case TALISMAN_BLADE:
             valued += 300;
             break;
 
-        case TALISMAN_FLUX:
-            valued += 250;
+        case TALISMAN_MAW:
+        case TALISMAN_SERPENT:
+        case TALISMAN_EEL:
+        case TALISMAN_WEREWOLF:
+        case TALISMAN_FORTRESS:
+            valued += 150;
             break;
 
-        case TALISMAN_BEAST:
+        case TALISMAN_RIMEHORN:
+        case TALISMAN_SPIDER:
+        case TALISMAN_AQUA:
+        case TALISMAN_SCARAB:
+        case TALISMAN_MEDUSA:
+        case TALISMAN_SPORE:
+        case TALISMAN_JADE:
+        case TALISMAN_MIST:
+            valued += 125;
+            break;
+
+        case TALISMAN_PROTEAN:
+            valued += 100;
+            break;
+
+        case TALISMAN_QUILL:
+        case TALISMAN_INKWELL:
+        case TALISMAN_VISION:
+        case TALISMAN_GECKO:
         default:
-            valued += 200;
+            valued += 75;
             break;
         }
         if (is_artefact(item))
         {
             // XXX placeholder
-            if (item_type_known(item))
+            if (item.is_identified())
                 valued += artefact_value(item) * (valued / 10);
             else
                 valued += valued / 16;
         }
 
+        break;
+
+    // There's only one bauble type, for now...
+    case OBJ_BAUBLES:
+        valued += 25;
         break;
 
     case OBJ_BOOKS:
@@ -700,25 +779,34 @@ unsigned int item_value(item_def item, bool ident)
         const book_type book = static_cast<book_type>(item.sub_type);
         if (book == BOOK_MANUAL)
             return 800;
+        else if (book == BOOK_PARCHMENT)
+        {
+            int level = spell_difficulty(static_cast<spell_type>(item.plus));
+            // more expensive per spell than books
+            valued = level * level * 6 + 34;
+        }
 #if TAG_MAJOR_VERSION == 34
-        if (book == BOOK_BUGGY_DESTRUCTION)
+        else if (book == BOOK_BUGGY_DESTRUCTION)
             break;
 #endif
-        int levels = 0;
-        const vector<spell_type> spells = spells_in_book(item);
-        for (spell_type spell : spells)
-            levels += spell_difficulty(spell);
-        // Level 9 spells are worth 4x level 1 spells.
-        valued += levels * 20 + spells.size() * 20;
+        else
+        {
+            const vector<spell_type> spells = spells_in_book(item);
+            for (spell_type spell : spells)
+            {
+                const int lv = spell_difficulty(spell);
+                valued += pow(lv, 1.75) * 6 + 30;
+            }
+        }
         break;
     }
 
     case OBJ_STAVES:
-        valued = item_type_known(item) ? 250 : 120;
+        valued = item.is_identified() ? 250 : 120;
         if (is_artefact(item))
         {
             // XX placeholder
-            if (item_type_known(item))
+            if (item.is_identified())
                 valued += (7 * artefact_value(item));
             else
                 valued += 50;
@@ -753,8 +841,7 @@ bool is_worthless_consumable(const item_def &item)
     case OBJ_POTIONS:
         switch (item.sub_type)
         {
-        // Blood potions are worthless because they are easy to make.
-        case POT_DEGENERATION:
+        case POT_MOONSHINE:
             return true;
         default:
             return false;
@@ -779,17 +866,39 @@ static int _count_identical(const vector<item_def>& stock, const item_def& item)
     return count;
 }
 
+int shop_owned_consumable_count(const item_def& item)
+{
+    if (item.base_type == OBJ_WANDS)
+    {
+        if (!item_type_known(item))
+            return 0;
+
+        for (const item_def& inv : you.inv)
+            if (inv.base_type == OBJ_WANDS && inv.sub_type == item.sub_type)
+                return inv.charges;
+        return 0;
+    }
+
+    for (const item_def& inv : you.inv)
+        if (items_stack(inv, item))
+            return inv.quantity;
+
+    return 0;
+}
+
 /** Buy an item from a shop!
  *
  *  @param shop  the shop to purchase from.
  *  @param pos   where the shop is located
  *  @param index the index of the item to buy in shop.stock
+ *  @param cost  the price to deduct for this item
+ *  @param voucher use a voucher instead of paying the item cost
  *  @returns true if it went in your inventory, false otherwise.
  */
-static bool _purchase(shop_struct& shop, const level_pos& pos, int index)
+static bool _purchase(shop_struct& shop, const level_pos& pos, int index,
+                      int cost, bool voucher)
 {
     item_def item = shop.stock[index]; // intentional copy
-    const int cost = item_price(item, shop);
     shop.stock.erase(shop.stock.begin() + index);
 
     // Remove from shopping list if it's unique
@@ -810,21 +919,35 @@ static bool _purchase(shop_struct& shop, const level_pos& pos, int index)
     // But take no further similar notes.
     item.flags |= ISFLAG_NOTED_GET;
 
-    if (fully_identified(item))
+    if (item.is_identified())
         item.flags |= ISFLAG_NOTED_ID;
 
-    you.del_gold(cost);
+    // Don't upgrade item with Lucky mutation if it can't fit in our pack.
+    item.flags |= ISFLAG_SEEN;
+
+    // Record milestones for purchasing especially notable items (runes,
+    // gems, the Orb).
+    milestone_check(item);
+
+    if (!voucher)
+        you.del_gold(cost);
+    else
+        you.attribute[ATTR_VOUCHER]--;
 
     you.attribute[ATTR_PURCHASES] += cost;
 
     origin_purchased(item);
 
-    if (shoptype_identifies_stock(shop.type)
-        || item_type_is_equipment(item.base_type)
-        || item.base_type == OBJ_TALISMANS)
+    // Unidentified potions/scrolls are the only shop items that don't become
+    // auto-ID'd when the player purchases them. (But identified potions/scrolls
+    // should still be re-identified, so the player can potentially learn their
+    // type.)
+    if ((item.base_type != OBJ_POTIONS && item.base_type != OBJ_SCROLLS)
+         || item.is_identified())
+
     {
-        // Identify the item and its type.
-        // This also takes the ID note if necessary.
+        // (Re-)identify the item. This also takes the ID note if necessary.
+        item.flags &= ~ISFLAG_IDENTIFIED;
         identify_item(item);
     }
 
@@ -873,6 +996,7 @@ class ShopMenu : public InvMenu
     vector<int> bought_indices;
 
     int selected_cost(bool use_shopping_list=false) const;
+    int max_cost(bool use_shopping_list=false) const;
 
     void init_entries();
     void update_help();
@@ -901,7 +1025,6 @@ class ShopEntry : public InvEntry
 
     string get_text() const override
     {
-        const int cost = item_price(*item, menu.shop);
         const int total_cost = menu.selected_cost();
         const bool on_list = shopping_list.is_on_list(*item, &menu.pos);
         // Colour stock as follows:
@@ -922,7 +1045,10 @@ class ShopEntry : public InvEntry
         const string keystr = colour_to_str(keycol);
         const string itemstr =
             colour_to_str(menu_colour(text, item_prefix(*item, false), tag, false));
-        return make_stringf(" <%s>%c %c </%s><%s>%4d gold   %s%s</%s>",
+        const int owned = shop_owned_consumable_count(*item);
+        const string ownedstr =
+            owned > 0 ? make_stringf(" (owned: %d)", owned) : "";
+        return make_stringf(" <%s>%c %c </%s><%s>%4d gold   %s%s%s</%s>",
                             keystr.c_str(),
                             hotkeys[0],
                             selected() ? '+' : on_list ? '$' : '-',
@@ -931,6 +1057,7 @@ class ShopEntry : public InvEntry
                             cost,
                             text.c_str(),
                             shop_item_unknown(*item) ? " (unknown)" : "",
+                            ownedstr.c_str(),
                             itemstr.c_str());
     }
 
@@ -944,10 +1071,11 @@ class ShopEntry : public InvEntry
 public:
     ShopEntry(const item_def& i, ShopMenu& m)
         : InvEntry(i),
-          menu(m)
+          menu(m), cost(item_price(i, m.shop))
     {
         show_background = false;
     }
+    const int cost;
 };
 
 // XX why is this MF_QUIET_SELECT?
@@ -990,16 +1118,34 @@ int ShopMenu::selected_cost(bool use_shopping_list) const
 {
     int cost = 0;
     for (auto item : selected_entries())
-        cost += item_price(*dynamic_cast<ShopEntry*>(item)->item, shop);
+        cost += dynamic_cast<ShopEntry*>(item)->cost;
     if (use_shopping_list && cost == 0)
     {
         for (auto item : items)
         {
-            const item_def& it = *dynamic_cast<ShopEntry*>(item)->item;
-            if (shopping_list.is_on_list(it, &pos))
-                cost += item_price(it, shop);
+            auto e = dynamic_cast<ShopEntry*>(item);
+            if (shopping_list.is_on_list(*e->item, &pos))
+                cost += e->cost;
         }
     }
+    return cost;
+}
+
+int ShopMenu::max_cost(bool use_shopping_list) const
+{
+    int cost = 0;
+    for (auto item : selected_entries())
+        cost = max(cost, dynamic_cast<ShopEntry*>(item)->cost);
+    if (use_shopping_list && cost == 0)
+    {
+        for (auto item : items)
+        {
+            auto e = dynamic_cast<ShopEntry*>(item);
+            if (shopping_list.is_on_list(*e->item, &pos))
+                cost = max(cost, e->cost);
+        }
+    }
+
     return cost;
 }
 
@@ -1010,20 +1156,22 @@ void ShopMenu::update_help()
     //You have 2000 gold pieces. After the purchase, you will have 1802 gold pieces.
     //[Esc] exit          [Tab] buy|examine items     [a-j] mark item for purchase
     //[/] sort (type)     [Enter] buy marked items    [A-J] put item on shopping list
-    string top_line = make_stringf("<yellow>You have %d gold piece%s.",
+    const bool voucher = have_voucher();
+    string top_line = make_stringf("<yellow>You have %d gold piece%s%s.",
                                    you.gold,
-                                   you.gold != 1 ? "s" : "");
+                                   you.gold != 1 ? "s" : "",
+                                   voucher ? " and a voucher" : "");
     const int total_cost = !can_purchase ? 0 : selected_cost(true);
     if (total_cost > you.gold)
     {
-        if (crawl_state.game_is_descent())
+        int max = max_cost(true);
+        if (voucher && total_cost - max <= you.gold)
         {
             top_line += "<lightred>";
             top_line +=
-                make_stringf(" Purchasing will put you in debt for %d gold"
-                             " piece%s.",
-                             total_cost - you.gold,
-                             (total_cost - you.gold != 1) ? "s" : "");
+                make_stringf(" Purchasing will use your shop voucher and %d gold piece%s.",
+                             total_cost - max,
+                             (total_cost - max != 1) ? "s" : "");
             top_line += "</lightred>";
         }
         else
@@ -1132,11 +1280,11 @@ void ShopMenu::purchase_selected()
         buying_from_list = true;
         for (auto item : items)
         {
-            const item_def& it = *dynamic_cast<ShopEntry*>(item)->item;
-            if (shopping_list.is_on_list(it, &pos))
+            auto e = dynamic_cast<ShopEntry*>(item);
+            if (shopping_list.is_on_list(*e->item, &pos))
             {
                 selected.push_back(item);
-                cost += item_price(it, shop);
+                cost += e->cost;
             }
         }
     }
@@ -1148,20 +1296,10 @@ void ShopMenu::purchase_selected()
     const bool too_expensive = (cost > you.gold);
     if (too_expensive)
     {
-        if (!crawl_state.game_is_descent())
+        if (!have_voucher() || cost - max_cost(buying_from_list) > you.gold)
         {
             more = formatted_string::parse_string(make_stringf(
                     "<%s>You don't have enough money.</%s>\n",
-                    col.c_str(),
-                    col.c_str()));
-            more += old_more;
-            update_more();
-            return;
-        }
-        else if (you.props.exists(DESCENT_DEBT_KEY))
-        {
-            more = formatted_string::parse_string(make_stringf(
-                    "<%s>You're in debt! Pay it off first.</%s>\n",
                     col.c_str(),
                     col.c_str()));
             more += old_more;
@@ -1174,7 +1312,7 @@ void ShopMenu::purchase_selected()
                col.c_str(),
                buying_from_list ? " in shopping list" : "",
                cost,
-               too_expensive ? "This will put you in debt!" : "",
+               too_expensive ? "This will use your shop voucher." : "",
                Options.easy_confirm == easy_confirm_type::none ? "Y" : "y",
                col.c_str()));
     more += old_more;
@@ -1198,6 +1336,9 @@ void ShopMenu::purchase_selected()
     map<int,int> tmp_l_p = you.last_pickup;
     you.last_pickup.clear();
 
+    bool use_voucher = false;
+    int voucher_value = too_expensive ? max_cost(buying_from_list) : 0;
+
     // Will iterate backwards through the shop (because of the earlier sort).
     // This means we can erase() from shop.stock (since it only invalidates
     // pointers to later elements), but nothing else.
@@ -1205,12 +1346,18 @@ void ShopMenu::purchase_selected()
     {
         const int i = static_cast<item_def*>(entry->data) - shop.stock.data();
         item_def& item(shop.stock[i]);
+        const int price = dynamic_cast<ShopEntry*>(entry)->cost;
         // Can happen if the price changes due to id status
-        if (item_price(item, shop) > you.gold && !crawl_state.game_is_descent())
+        if (price > you.gold && price != voucher_value)
             continue;
+
+        use_voucher = price == voucher_value;
+        if (use_voucher)
+            voucher_value = 0;
+
         const int quant = item.quantity;
 
-        if (!_purchase(shop, pos, i))
+        if (!_purchase(shop, pos, i, price, use_voucher))
         {
             // The purchased item didn't fit into your
             // knapsack.
@@ -1247,7 +1394,7 @@ void ShopMenu::resort()
         for (const auto entry : items)
         {
             const auto item = dynamic_cast<ShopEntry*>(entry)->item;
-            if (is_known_artefact(*item))
+            if (is_artefact(*item) && item->is_identified())
                 list.insert({item->name(DESC_QUALNAME, false, id), entry});
             else
             {
@@ -1262,10 +1409,10 @@ void ShopMenu::resort()
     }
     case ORDER_PRICE:
         sort(begin(items), end(items),
-             [this](MenuEntry* a, MenuEntry* b)
+             [](MenuEntry* a, MenuEntry* b)
              {
-                 return item_price(*dynamic_cast<ShopEntry*>(a)->item, shop)
-                        < item_price(*dynamic_cast<ShopEntry*>(b)->item, shop);
+                 return dynamic_cast<ShopEntry*>(a)->cost
+                        < dynamic_cast<ShopEntry*>(b)->cost;
              });
         break;
     case ORDER_ALPHABETICAL:
@@ -1296,7 +1443,7 @@ bool ShopMenu::examine_index(int i)
         items[i])->item));
     if (shoptype_identifies_stock(shop.type))
     {
-        item.flags |= (ISFLAG_IDENT_MASK | ISFLAG_NOTED_ID
+        item.flags |= (ISFLAG_IDENTIFIED | ISFLAG_NOTED_ID
                        | ISFLAG_NOTED_GET);
     }
     describe_item_popup(item);
@@ -1359,9 +1506,10 @@ bool ShopMenu::process_key(int keyin)
             for (auto entry : selected)
             {
                 const item_def& item = *dynamic_cast<ShopEntry*>(entry)->item;
+                auto cost = dynamic_cast<ShopEntry*>(entry)->cost;
                 entry->selected_qty = 0;
                 if (!shopping_list.is_on_list(item, &pos))
-                    shopping_list.add_thing(item, item_price(item, shop), &pos);
+                    shopping_list.add_thing(item, cost, &pos);
             }
         }
         else if (can_purchase)
@@ -1395,7 +1543,7 @@ bool ShopMenu::process_key(int keyin)
         if (shopping_list.is_on_list(item, &pos))
             shopping_list.del_thing(item, &pos);
         else
-            shopping_list.add_thing(item, item_price(item, shop), &pos);
+            shopping_list.add_thing(item, entry->cost, &pos);
         update_help();
         update_menu(true);
         return true;
@@ -1438,6 +1586,7 @@ void shop()
     {
         const int cost = item_price(item, shop);
         culled |= shopping_list.cull_identical_items(item, cost);
+        maybe_mark_set_known(item.base_type, item.sub_type);
     }
     if (culled)
         more(); // make sure all messages appear before menu
@@ -1475,15 +1624,15 @@ void destroy_shop_at(coord_def p)
 {
     if (shop_at(p))
     {
+        unnotice_feature(level_pos(level_id::current(), p));
         env.shop.erase(p);
         env.grid(p) = DNGN_ABANDONED_SHOP;
-        unnotice_feature(level_pos(level_id::current(), p));
     }
 }
 
-shop_struct *shop_at(const coord_def& where)
+shop_struct *shop_at(const coord_def& where, bool force_lookup)
 {
-    if (env.grid(where) != DNGN_ENTER_SHOP)
+    if (env.grid(where) != DNGN_ENTER_SHOP && !force_lookup)
         return nullptr;
 
     auto it = env.shop.find(where);
@@ -1562,7 +1711,7 @@ string shop_name(const shop_struct& shop)
     {
         uint32_t seed = static_cast<uint32_t>(shop.keeper_name[0])
             | (static_cast<uint32_t>(shop.keeper_name[1]) << 8)
-            | (static_cast<uint32_t>(shop.keeper_name[1]) << 16);
+            | (static_cast<uint32_t>(shop.keeper_name[2]) << 16);
 
         sh_name += apostrophise(make_name(seed)) + " ";
     }
@@ -1596,11 +1745,13 @@ bool shoptype_identifies_stock(shop_type type)
            && type != SHOP_GENERAL_ANTIQUE;
 }
 
+// Returns whether the type of an identified item in a shop is otherwise
+// unknown to the player (and it should be marked "(unknown)").
 bool shop_item_unknown(const item_def &item)
 {
     return item_type_has_ids(item.base_type)
-           && item_type_known(item)
-           && !get_ident_type(item)
+           && !item_type_known(item)
+           && item.is_identified()
            && !is_artefact(item);
 }
 
@@ -1694,11 +1845,11 @@ bool ShoppingList::add_thing(const item_def &item, int cost,
         return false;
     }
 
-    CrawlHashTable *thing = new CrawlHashTable();
-    (*thing)[SHOPPING_THING_COST_KEY] = cost;
-    (*thing)[SHOPPING_THING_POS_KEY]  = pos;
-    (*thing)[SHOPPING_THING_ITEM_KEY] = item;
-    list->push_back(*thing);
+    CrawlHashTable thing;
+    thing[SHOPPING_THING_COST_KEY] = cost;
+    thing[SHOPPING_THING_POS_KEY]  = pos;
+    thing[SHOPPING_THING_ITEM_KEY] = item;
+    list->push_back(CrawlStoreValue(thing));
     refresh();
 
     return true;
@@ -1818,15 +1969,15 @@ bool ShoppingList::cull_identical_items(const item_def& item, int cost)
         // Only these are really interchangeable.
         break;
     case OBJ_MISCELLANY:
-        // ... and a few of these.
-        if (!is_xp_evoker(item))
+        // Evokers are useless to purchase at max charge, but useful otherwise.
+        if (!is_xp_evoker(item) || evoker_plus(item.sub_type) != MAX_EVOKER_ENCHANT)
             return 0;
         break;
     default:
         return 0;
     }
 
-    if (!item_type_known(item) || is_artefact(item))
+    if (!item.is_identified() || is_artefact(item))
         return 0;
 
     // Ignore stat-modification rings which reduce a stat, since they're
@@ -1864,7 +2015,7 @@ bool ShoppingList::cull_identical_items(const item_def& item, int cost)
             continue;
         }
 
-        if (!item_type_known(list_item) || is_artefact(list_item))
+        if (!item.is_identified() || is_artefact(list_item))
             continue;
 
         // Don't prompt to remove rings with strictly better pluses
@@ -1875,19 +2026,17 @@ bool ShoppingList::cull_identical_items(const item_def& item, int cost)
             const bool has_plus = jewellery_has_pluses(item);
             const int delta_p = item.plus - list_item.plus;
             if (has_plus
-                && item_ident(list_item, ISFLAG_KNOW_PLUSES)
-                && (!item_ident(item, ISFLAG_KNOW_PLUSES)
-                     || delta_p < 0))
+                && list_item.is_identified()
+                && (!item.is_identified() || delta_p < 0))
             {
                 continue;
             }
         }
 
-        // Don't prompt to remove known manuals when the new one is unknown
-        // or for a different skill.
-        if (item.is_type(OBJ_BOOKS, BOOK_MANUAL)
-            && item_type_known(list_item)
-            && (!item_type_known(item) || item.plus != list_item.plus))
+        // Don't prompt to remove known manuals when the new one is for a
+        // different skill, or parchment of different spells.
+        if ((item.is_type(OBJ_BOOKS, BOOK_MANUAL) || item.is_type(OBJ_BOOKS, BOOK_PARCHMENT))
+            && item.plus != list_item.plus)
         {
             continue;
         }
@@ -2057,29 +2206,54 @@ void ShoppingList::spells_added_to_library(const vector<spell_type>& spells, boo
     del_thing_at_indices(indices_to_del);
 }
 
-void ShoppingList::remove_dead_shops()
+void ShoppingList::remove_gozag_shops()
 {
     // Only restore the excursion at the very end.
     level_excursion le;
 
-    set<level_pos> shops_to_remove;
-
-    for (CrawlHashTable &thing : *list)
+    // We don't want to be iterating over *list when calling
+    // gozag_abandon_shops_on_level as it can remove items from it stuffing up
+    // the iteration. So gather all the levels first.
+    set<level_id> levels_with_shopping;
+    for (const CrawlHashTable& thing : *list)
     {
         const level_pos place = thing_pos(thing);
-        le.go_to(place.id); // thereby running DACT_REMOVE_GOZAG_SHOPS
-        const shop_struct *shop = shop_at(place.pos);
-
-        if (!shop)
-            shops_to_remove.insert(place);
+        levels_with_shopping.insert(place.id);
     }
 
-    for (auto pos : shops_to_remove)
-        forget_pos(pos);
+    for (level_id level : levels_with_shopping)
+    {
+        le.go_to(level);
+        // Alternatively, this could call catchup_dactions. But that might
+        // have other side effects.
+        gozag_abandon_shops_on_level();
+    }
 
     // Prices could have changed.
     refresh();
 }
+
+#if TAG_MAJOR_VERSION == 34
+void ShoppingList::remove_dead_shops()
+{
+    remove_gozag_shops();
+
+    // Only restore the excursion at the very end.
+    level_excursion le;
+
+    set<level_pos> shops_to_remove;
+    for (const CrawlHashTable& thing : *list)
+    {
+        const level_pos place = thing_pos(thing);
+        le.go_to(place.id);
+        if (orig_terrain(place.pos) != DNGN_ENTER_SHOP)
+            shops_to_remove.insert(place);
+    }
+
+    for (level_pos place : shops_to_remove)
+        forget_pos(place);
+}
+#endif
 
 vector<shoplist_entry> ShoppingList::entries()
 {
@@ -2208,8 +2382,10 @@ public:
 
     string get_keyhelp(bool) const override
     {
-        string s = make_stringf("<yellow>You have %d gold pieces</yellow>\n"
-                                "<lightgrey>", you.gold);
+        const bool voucher = have_voucher();
+        string s = make_stringf("<yellow>You have %d gold pieces%s</yellow>\n"
+                                "<lightgrey>", you.gold,
+                                voucher ? " and a voucher." : "");
 
         if (view_only)
             s += "Choose to examine item  ";
@@ -2285,15 +2461,21 @@ void ShoppingList::fill_out_menu(Menu& shopmenu)
         const int cost = thing_cost(thing);
         const bool unknown = thing_is_item(thing)
                              && shop_item_unknown(get_thing_item(thing));
+        const int owned = thing_is_item(thing)
+                          ? shop_owned_consumable_count(get_thing_item(thing))
+                          : 0;
+        const string ownedstr =
+            owned > 0 ? make_stringf(" (owned: %d)", owned) : "";
 
         const string etitle =
             make_stringf(
-                "%*s%5d gold  %s%s",
+                "%*s%5d gold  %s%s%s",
                 longest,
                 describe_thing_pos(thing).c_str(),
                 cost,
                 name_thing(thing, DESC_A).c_str(),
-                unknown ? " (unknown)" : "");
+                unknown ? " (unknown)" : "",
+                ownedstr.c_str());
 
         MenuEntry *me = new MenuEntry(etitle, MEL_ITEM, 1, hotkey);
         me->data = &thing;

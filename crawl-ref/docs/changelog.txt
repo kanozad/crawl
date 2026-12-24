@@ -1,3 +1,1942 @@
+Stone Soup 0.35.0 (20261203)
+----------------------------
+
+Highlights
+----------
+* A new species: Gale Centaurs, customisable descendants of the Four Winds.
+* Two new shapeshifting backgrounds: Mystics and Stalkers.
+* A new portal: Gulch.
+* Xom has gotten a major overhaul and many other gods have received adjustments.
+* Many new unrands can be found throughout the Dungeon.
+
+Artefacts
+---------
+* New weapon unrands:
+ - "Carina at Dusk", a +9 giant spiked club of concussion that launches
+   shooting stars when it knocks enemies away.
+ - the coolibah bardiche, a +6 bardiche of entangling that floods constricted
+   foes and immerses them in toxic bogs.
+ - "Fimbulwinter", a +9 athame of freezing which inflicts Doom on monsters
+   injured by the wielder's cold damage.
+ - Hana's Scimitar, a +10 scimitar of valour that grants a universal spell
+   enhancer at 80% or more MP.
+ - The Staff of Five Virtues, a +5 lajatang of rebuke that provides additional
+   SH when meeting various skill and stat requirements.
+ - The Stagehand's Sword, a +7 devious short sword that can grant temporary
+   invisibility on attacks depending on how devious its wielder is.
+* New armour unrands:
+ - the arcane splint mail, a +8 chain mail with the Archery ego that
+   applies halo debuffs to enemies hit by ranged weapons or throwing missiles.
+ - the bone scales, a +6 set of pearl dragon scales with increased encumbrance
+   and a Bane in exchange for a Death ego, +3 Slay, +6 SH, and rPois.
+ - the fire dragon occultist's scales and ice dragon arcanist scales, +5 and
+   +6 sets of fire / ice dragon scales that help with casting Fire / Ice Magic
+   and apply the Exposed debuff to enemies you injure with fire / cold damage.
+ - the Forgewarden's cuirass, a +12 plate armour with the Resonance ego and a
+   Forgecraft enhancer that drains piety when first equipped and lowers further
+   piety gains.
+ - the ghost crab claws, a pair of +2 gloves that prevent using weapons or
+   offhand equipment in exchange for a Necromancy enhancer, stat boosts, and a
+   chance to produce spectral mist clouds when striking foes or casting spells.
+ - the swamp witch's dragon scales, a +5 set of swamp dragon scales that
+   inflicts poison upon enemies the wearer afflicts with debuffs.
+* New shield unrand: the Boreal Bulwark, a tower shield that makes the wearer
+  Indomitable when badly wounded.
+* The Amulet of the Four Winds has been renamed the Amulet of Tranquillity.
+* The Glaive of Prune is now the Partisan of Prune, and is otherwise unchanged
+  aside from the new base weapon type.
+* The Warlock's Mirror can now also reflect explosive projectiles (like
+  fireballs).
+* The Wrath of Trog now has the sundering brand in addition to its antimagic
+  brand, can sunder faster while its wielder is berserk, and preserves some of
+  the wielder's sundering charge when not attacking while berserk.
+* Zephyr has been reworked completely: it is now a +0 longbow of {Dex+5 Fly}
+  with the new Salvo property, which makes firing it also fire additional
+  shots at up to four other unobstructed foes in range.
+
+Branches, Environment
+---------------------
+* The Shoals now contains more decorative vaults, as well as increased
+  chances to see decorative vaults each game on the last two floors.
+* A new timed portal: the Gulch, appearing in the Vaults.
+  - Entering the Gulch inflicts three transient bad mutations.
+  - It contains seven new enemies, many of them chaotic mutant beasts and
+    abandoned experiments, focusing on debuffs, poison, and antimagic.
+  - Its layout features heavily randomised tunnels and intersections with mould
+    patches, stacks of scrap, and only occasional strips of water.
+  - Item rewards weight poison, Alchemy, Hexes, Forgecraft, and potions more
+    heavily.
+  - Gulches always contain a purified mutation catalyst, a new level feature
+    which can be interacted with to gain a single random good mutation
+    (which doesn't restrict equipment slots).
+* New terrain type: patches of mould, which automatically sprout fungus on top
+  of themselves and slowly regrow it whenever it dies.
+* Mutagenic fog clouds now apply magic contamination to monsters, which will
+  explode violently after standing in them for several turns.
+* Zot traps can no longer paralyse the player.
+* The Abyss has received multiple changes:
+  * The guaranteed entrance has been moved from Depths to D:13-15, where it
+    appears as part of a serial vault, with many new entry vaults added.
+  * The Abyssal rune now requires a minimum amount of exploration within the
+    Abyss before it can spawn. Scrolls of teleportation always move the player
+    further away from the rune.
+  * Abyss:1 is mildly easier than before, while Abyss:5-7 are somewhat harder.
+* Troves now contain better weapons, a small additional chance for manuals,
+  and more reliably offer bardings to the species which can wear them.
+* Ziggurats now provide fewer potions of experience and more potions of mutation
+  after fully completing each Ziggurat.
+* Ziggurats now reward approximately three times as much exploration piety.
+
+Character
+---------
+* New species: Gale Centaurs, half-human half-horse descendants of the Four
+  Winds, who are empowered by rampaging towards foes and can trample whole
+  groups of them backwards.
+  - They have +10% base hp, large size, Hooves 3 and Deformed Body innate
+    mutations, as well as innate Rampaging
+  - At XL 1, rampaging towards monsters grants the Stampede status, allowing you
+    to trample groups of enemies backwards, as long as you keep moving.
+  - At XL 5, you begin embodying one of the Four Winds based on your highest
+    skill, granting additional benefits when rampaging:
+    - North Wind: You rapidly regenerate 70% of all damage taken while
+      rampaging. (Granted by Unarmed Combat and all melee weapon skills besides
+      Short Blades.)
+    - South Wind: You have +50% stealth while rampaging and successful stabs
+      grant you the Tailwind status, making your next rampage movement instant.
+      (Granted by Short Blades and Stealth.)
+    - West Wind: Rampaging while wielding a ranged weapon fires a powerful
+      penetrating shot that pushes enemies backwards and also grants you a
+      charge of Salvo, making your non-rampage attacks fire additional shots at
+      up to four other targets. (Granted by Ranged Weapons.)
+    - East Wind: Rampaging restores a small amount of MP and makes all enemies
+      within 2 tiles of you Exposed, increasing the damage and accuracy of
+      spells and abilities against them for a short while. (Granted by any
+      spell school skill.)
+  - New autofight_stampede option: allows autofight to trample forward while you
+    have the Stampede status.
+* New background: Mystics, shapeshifting spellcasters whose book includes new
+  spells of all four elements. They start with vision and jade talismans and
+  their playstyle encourages them to stay mobile on the battlefield and
+  reshape it to serve them.
+* New background: Stalkers, stealthy shapeshifters who use their gecko and mist
+  talismans, as well as a supply of centipede baubles, to evade or debilitate
+  their foes before dispatching them with lethal precision.
+* Djinni and Gargoyles are no longer immune to the draining weapon brand,
+  Vampiric Draining, Drain Life, Fear, Soul Splinter, or Umbral Torchlight.
+* Felids may now start as Hexslingers.
+* Gnolls have received multiple changes.
+  - Spellcasting and all magic aptitudes are decreased by 1. Shapeshifting, all
+    weapon aptitudes, and Invocations are increased by 1.
+  - Gnoll skills at XL 1 are heavily reduced, but train rapidly over the first
+    few experience levels (approximately catching up to their old levels by
+    XL 7-10)
+* Mountain dwarves may now use scrolls of brand weapon on randarts.
+* Oni now get their cleaving attack on drinking any potion, rather than just
+  healing potions.
+* Oni now have -1 Polearms aptitude (down from +0).
+* Poltergeist Trickster AC decays faster and has greater diminishing returns
+  when the bonus is high.
+* Revenant's spellclaw attacks while Enkindled now properly heal from enhancer
+  staff damage.
+* Revenants now have -2 Staves and Evocations aptitude (down from -1).
+* Vine Stalkers are now fully plants, which grants them immunity to blinding and
+  sleep and allows allied plants to fire through them while worshipping Fedhas.
+* Chaos Knights now start with a scroll of summoning in addition to their
+  scroll of butterflies.
+* Monks now also start with a potion of enlightenment.
+* Hexslingers now start with a scroll of fear instead of a scroll of poison.
+* Hunters now also start with two scrolls of poison.
+* New mutation: spark swarm, which makes fire and electric damage you deal
+  have a high chance to outline foes in light.
+* Removed species: Armataurs.
+
+Gods
+----
+* All piety decay and piety costs for receiving most god gifts has been
+  removed. Piety gain has been adjusted such that most gods should see
+  little change from this, though Sif Muna's and Trog's piety gain should
+  increase.
+* Worshippers are completely forbidden from using or equipping items and spells
+  directly hated by their god, rather than enforcing penance.
+* Divine Recall abilities (provided by Beogh, Hepliaklqana, and Yredelemnul)
+  now try to reliably place allies next to the player rather than failing
+  to move them at all when two or three tiles away.
+* Ashenzari's Curse Item ability has been renamed and rethemed to Ritual of
+  Binding. Rather than offering boosts to two random groups of related skills,
+  Ashenzari offers boosts to three different individual skills (aside from melee
+  weapons and ranged weapons, which remain grouped).
+* Elyvilon has received several changes:
+  * 3* worshippers can now use Divine Alms, which costs MP but no piety. This
+    ability heals a single ally, cleanses them of the same debuffs as
+    Purification, and briefly extends the summon duration of anything it heals.
+  * Heal Other has been renamed to Pacify and now only works on hostile
+    monsters.
+  * Divine Vigour has now been replaced with Aura of Vigour, which now doubles
+    the health of all allies in sight of the player, in addition to its previous
+    effect.
+  * Elyvilon's worshippers are now prevented from directly harming neutral
+    monsters (such as those they have pacified).
+* Gozag's Potion Petition ability has been renamed to Purchase Blessing (with
+  no mechanical changes).
+* Hepliaklqana's knight ancestor has received multiple changes.
+  * At XL 15, they can bind enemies they hit with their melee attack in place.
+  * At XL 19, they learn Bolster (giving them Might + Resistance) instead of
+    Haste.
+  * At XL 24, they get an additional +25% HP.
+* Hepliaklqana's battlemage ancestor has been replaced with an elementalist
+  ancestor, which casts destructive magic more frequently and prefers to avoid
+  approaching enemies on its own, but is much frailer in melee.
+  * At XL 1, they cast Shock, Stone Arrow, and Deflect Missiles.
+  * At XL 15, they replace Shock with Iceblast and Bolt of Magma.
+  * At XL 19, they replace Stone Arrow with Lee's Rapid Deconstruction and gain
+    increased damage on all spells.
+  * At XL 24, they replace Iceblast and Bolt of Magma with Permafrost Eruption
+    and Plasma Beam.
+* Nemelex's Elements card now summons lindwurms and mountainshells instead of
+  molten gargoyles and war gargoyles.
+* Okawaru no longer gifts orbs.
+* Sif Muna has received multiple major changes:
+  * They now reward piety for exploration instead of kills.
+  * The rate of gifting books is no longer affected by piety above 5* (in
+    general, this means receiving books slightly earlier, and ability usage
+    no longer reducing the number of gifts received).
+  * They no longer use the Invocations skill. The success rate and power of
+    Channel Magic and Divine Exegesis now depend on Spellcasting skill instead.
+  * Divine Exegesis now briefly grants the Repeat Exegesis ability, allowing
+    you to repeatedly cast the same spell at a greatly reduced piety cost.
+* Trog's Brothers in Arms now scales with XL instead of piety, and can now
+  also summon elephants, death yaks, skysharks, dire elephants, and ettins.
+* Trog now fully forbids all but gnolls training magic skills, and permits
+  worshippers to read scrolls of amnesia.
+* Xom has been wildly reworked:
+  - Xom mood and boredom have both been removed. Nearly all Xom actions that
+    have long-term effects (eg: mutations and item gifts) will happen only
+    as the player explores the dungeon and not randomly over time otherwise.
+   - Xom's piety stars now track tension to give an extremely loose display
+     of how likely it is for Xom to intervene in the current situation.
+   - Xom's amusement commentary are now entirely flavour messages.
+  - Xom will now periodically gift worshippers one of several chaos blessings,
+    long-term permanent buffs that rotate every few floors as the player gains
+    XP
+    - Battleshape, spawning a strange object that boosts both melee and spells.
+    - Cleaving+?, providing cleaving + previously weapon-type-locked brands.
+    - Eisegesis, letting you cast a randomly-assigned contaminating spell.
+    - Guardian, foisting upon you a reviving ally without friendly fire.
+    - Protean, spawning XL-scaled aspiring flesh when you take heavy damage.
+    - Sneaky, letting you disguise yourself to stab the unaware.
+    - Spellstride, letting you rampage to leave a trail of living spells.
+    - Troupe, letting you raise slain foes as dancing mannequins.
+  - Many new other effects:
+   - Exploration, positive: joke consumables, very long arms,
+                            random skill knowledge.
+   - Exploration, negative: chaotic floor reinforcements, Duel?,
+                            hall of mirrors, minibanes.
+   - Noncombat: Generating traps, stair kill-locks.
+   - Midcombat: Mass blinkitis & blinding, mass chaos lace & vexing.
+  - Other notable Xom effect changes:
+   - Random teleports towards monsters no longer happen randomly out of combat,
+     but only with accumulated exploration interest.
+   - Random midcombat autocast spells now scale more heavily in choice to one's
+     experience level, rather than just tension.
+   - Random temporary summons (hostile or friendly) are now somewhat weaker at
+     XL 1-7 and somewhat stronger at XL 14-21.
+   - Good mutation gifts are now mildly less likely the more good mutations
+     one has, but also more actively remove bad mutations.
+   - Xom's bazaars now contain chaotic talismans (which attach chaos brands to
+     1/6 of all attacks) and chaotic artefact armour (which have a chance
+     scaling to damage taken to randomly buff or debuff the attacker).
+   - Xom's hyper-buffing an ally effect is even stronger than previously.
+  - Xom rewards monks and faded altar petitioners first worshipping Xom with
+    joke consumables.
+  - Removed effects: Stealth doubling on entering new floors, random noise on
+    entering new floors.
+* The Shining One has received a few ally-centered changes:
+  - Cleansing Flame is now harmless to all allies (instead of only holy ones).
+  - Summoned allies (no matter their type) will never expire while fighting evil
+    monsters.
+  - Their previous ally blessing effects have been replaced. Now, whenever the
+    player kills a monster themselves, there is a piety-based chance for TSO to
+    provide one of two blessings to an ally:
+    - Fervor: Causes that ally to perform 3 immediate actions.
+    - Protection: Gives the Divine Shield effect to an injured ally, granting
+      them similar protection as when the player uses it.
+
+Interface and Options
+---------------------
+* Targeting for ranged weapons, throwing, and many spells (both when done
+  manually and via autofight) is now better at avoiding plants and
+  statues, and ranged combat will prefer shots that include additional
+  enemies in their path, where possible.
+* It is now possible to deliberately aim non-penetrating attacks past
+  plants and other firewood.
+* Examining jellies and other acidic slimes now displays the acid splash
+  damage for hitting them in melee.
+* Examining venomous monsters now displays how much poison their attacks could
+  inflict.
+* Examining weapons now also mentions when shields would slow down their
+  attack delay.
+* Examining castable spells now estimates what skill level would be required to
+  reach a 10% failure rate (in your current equipment) and how many XL it would
+  take to train that much.
+* Examining castable spells that don't do damage now regularly describes the
+  scaling of spellpower on their effects.
+* The mon_glyph option now supports elemental colours.
+* The in-game look-up help now also includes weapon egos, armour egos, and
+  missile egos.
+* Stash search (ctrl-f) now sorts by categories (putting items before features)
+  and then distance, rather than solely by distance.
+* Screen flashes from casting Olgreb's Toxic Radiance, Ozocubu's Refrigeration,
+  slime creatures merging, and lost souls triggering have all been toned down.
+* New option: alt_shatter_animation, which provides a different visual effect
+  for Shatter without any screenshake, set by default as true on Webtiles and
+  false otherwise.
+* New option: longwalk_range, which allows customising the maximum distance
+  pressing shift+[direction] can move the player.
+
+Items
+-----
+* New weapon: athames, uncommon one-handed short blades that deal additional
+  damage to foes suffering from debuffs (and can have the highest base damage
+  of any short blade against sufficiently afflicted foes.)
+* New talismans:
+ - Tier 1:
+  - gecko talismans, providing Hypnogecko Form. This melds gloves, boots, and
+    body armour, and also makes the wearer cold-blooded. In exchange, it
+    provides a small amount of Regen, increased stealth, and whenever the wearer
+    becomes significantly injured, they will automatically shed their tail as
+    a hypnotic distraction - forcing enemies to attack it and enabling
+    distraction stabs. This tail regrows with exploration, rather than time.
+  - vision talismans, providing Vision Form. This melds headwear, gloves, and
+    rings, but provides +1 LOS radius, Int+3, SInv, and the ability to see
+    glimmer clouds left behind after anybody casts spells. Stepping onto
+    glimmer clouds consumes them to fire a weak but irresistible and undodgeable
+    projectile.
+ - Tier 2:
+  - jade talismans, providing Jademantle Form. This melds headwear and cloaks,
+    but creates four jade crystals that flank the caster's diagonals as they
+    travel. Casting elemental spells causes these crystals to damage nearby
+    enemies and, when all four are triggered, also increases the wearer's
+    resistances. In addition, this form increases one's skill at elemental
+    magic, but reduces skill in other forms of magic.
+  - mist talismans, providing Mistmane Form. This melds headwear and slows
+    spellcasting, but causes melee attacks made after drinking potions to spray
+    blasts of clouds whose type depends on the potion drunk. It also passively
+    collects potions of mist unique to the form which allow you to briefly
+    become insubstantial.
+* New bauble: centipede baubles, which temporarily replaces your weapon with a
+  reaching venomous short blade for a finite number of attacks, after which it
+  falls off as a temporary centipede ally. Its enchantment and strength improves
+  with your Shapeshifting skill, eventually being able to slow or even paralyse
+  enemies.
+* Great maces, giant clubs, and triple swords now have +1 base damage.
+* Bardiches, executioner's axes, and giant spiked clubs now have +2 base damage.
+* Armour of Archery now has 66% less encumbrance reduction for the purposes of
+  ranged weapons (up from 50% less), and boosts ranged weapon damage by 1% per
+  point of Armour skill.
+* Armour of Resonance now only provides its damage boost when adjacent to a
+  Forgecraft construct, but this boost is increased to 2% per level of
+  Forgecraft skill.
+* Potions of experience now provide less skill at low experience levels and much
+  more at higher experience levels.
+* Potions of lignification now transform players into sacred banyan trees, which
+  have rN+++ and rTorment.
+
+Monsters
+--------
+* The Gulch comes with many new monsters:
+  - Fungal shamblers, which raise up to 3 burstshrooms behind those they hit
+    in melee.
+  - Mongrel wurms, crossbreed drakes with Harpoon Shot, Scorch, and strong
+    poison bites.
+  - Roaming sludgefish, which hurl sludge and launch bolts of antimagic.
+  - Rusted inspectors, magic-weakening constructs with corrosive melee.
+  - Scrapshell chimeras, durable summoners capable of unleashing swarms of
+    mutagenic ghosts.
+  - Sewage sovereigns, monstrous pigs who stampede rapidly over their foes.
+  - Telencephalons, floating brain experiments with psychokinetic retaliation
+    effects.
+* New unique: Boreas, a Gale Centaur scion of the North Wind.
+* New unique: Goji, a spear-wielding goblin riding a ghost moth.
+* Other new monsters:
+  - abyssal acolytes, which grant their allies Manifold Assault.
+  - heralds of the abyss, which warp space and open Malign Gateways.
+* Monster invisibility (and the interface related to it) has received changes:
+  - The UI now displays unambiguous information when an invisible monster is
+    known to be in a specific location (for example, because you walked into
+    it), as well as remembering the presence of nearby invisible monsters whose
+    specific location is currently unknown to the player.
+    - This allows autofight to work seamlessly in many more cases than before,
+      as well as allowing one to examine the known details of currently
+      invisible monsters.
+  - Monsters casting the Invisibility spell are now immediately displaced up to
+    two tiles from their original position (though only to places they could
+    reach by normal movement).
+  - Deep elf knights, draconian knights, ogre mages, and Erolcha have had their
+    Invisibility spell replaced with Phase Shift, which gives them +15 EV and
+    hides their health state unless whoever attacks them has SInv.
+  - Shadow wraiths are mildly stronger and now have unique Lurking behaviour,
+    replacing invisibility: when alerted by a player (through noise or sight),
+    they can choose to reveal themselves near the player's location a short
+    while afterwards. Prior to that point, they cannot be detected or interacted
+    with by any means (besides Ashenzari).
+* Hell knights no longer cast Blink at low HP.
+* Josephina can now cast Dominate Undead.
+* Kirke can no longer cast Invisibility at low HP.
+* Merfolk aquamancers and revenant soulmongers can now cast Blink even
+  when not at low HP.
+* Orbs of entropy now do slightly less Acid Ball damage.
+* Quicksilver elementals are now amorphous, making them immune to
+  constriction-themed effects and resistant to Shatter.
+* Screaming refractions are now nonliving, rather than undead.
+* Thorn hunters have completely new briar patch behaviour, now entrapping
+  their foes inside small rings of briars as well as surrounding themselves
+  defensively whenever their foe gets close or injures them.
+* Will-o-the-wisps are now immune to fire.
+* Ynoxinuls now summon berserk ufetubi.
+* Monsters are no longer prevented from flanking and swooping while berserk.
+* Monsters are mildly more likely to be found wearing bardings and sphinxes
+  can now be found wearing bardings.
+* Monsters can now pick up and wear one piece of auxiliary armour as long
+  as the player hasn't seen that armour yet.
+* Plant monsters are no longer immune to torment, fear, or berserk, and many
+  can be raised as zombies or spectrals.
+* All stationary plants are now will-immune and the willpower of many other
+  plant monsters was increased.
+* Player ghosts now can cast Construct Spike Launcher and Splinterfrost Shell.
+* Many monster glyphs have been reorganised and now use Unicode characters
+  by default.
+* Player ghosts and player illusions of dual-wielders are still reduced to
+  wielding one weapon, but they now keep either their main weapon or their
+  offhand weapon instead of always keeping their main weapon.
+
+Spells
+------
+* New spells:
+  - Ice Thorns (L1 Ice / Earth): Creates a ring of ice thorns on the ground
+    around a hostile target which deal partially-irresistible cold damage to
+    any non-flying monsters which step on them.
+  - Sirocco (L2 Fire / Air): Deals partially-irresistible fire damage in an arc
+    of three adjacent tiles, knocking back enemies but also giving them
+    Swiftness. It can only be recharged by standing still for a short while.
+  - Dragon Veins (L3 Fire / Ice / Air / Earth): Creates a dragon vein of each
+    element in immediately-adjacent tiles. Walking over them spends 1 MP
+    to cast a spell dealing damage to two or three random enemies in sight, with
+    different properties depending on the vein's element.
+* Apportation now moves every item in a single space closer, rather than
+  just whatever's on top.
+* Fortress Blast now prevents its caster being displaced while it is channelled.
+* The Imbue Servitor and Attune Weapon abilities for Spellspark Servitor and
+  Platinum Paragon are now usable by any Sif Muna worshipper with access
+  to Divine Exegesis, as long as those spells are in your library.
+* Malign Gateway's portals can now spawn over shallow water and most decorative
+  features, and more than one can exist on a level at the same time (so long
+  as each was opened by a different caster).
+* Yara's Violent Unravelling now has a contamination cost on use.
+
+Tiles
+-----
+* New tiles for existing game elements:
+  - Monsters: bear / manticore and sphinx / iron dragon simulacra.
+  - Features: altars to Elyvilon, Okawaru, and Kikubaaqudgha.
+  - Items: riddle talismans, +0 helmets enchanted via scrolls, the partisan of Prune.
+  - Player paper dolls: nearly all melee randart weapons, naga, tree form.
+  - Spell icons: Cold Breath, Fire Breath, Quicksilver Bolt, Steam Ball,
+                 Spit Poison, Steam Ball, Summon Drakes, Summon Eyeballs,
+                 Summon Scorpions.
+  - Mutation icons: +LOS, artefact enchanting, distributed training, four strong
+                    arms, hooves, nimble swimmer, no jewellery, offhand
+                    wielding, slow wielding, treasure sense, warm-up strikes,
+                    reflexive headbutt, runic magic, tentacles.
+  - VFX: Leda's Liquefaction, Lee's Rapid Deconstruction, Eringya's Noxious Bog,
+         Permafrost Eruption, the Singing Sword singing, the shillelagh
+         "Devastator"'s blasts, slime creatures merging, Drain Life, Mlioglotl's
+         Corruption, nearly all electric spell effects.
+* New floor tiles for vaults: necromantic floor tiling, rainbow etchings, Lom
+  Lobon's realm.
+* Spectral monster tiles have been changed and updated, now covering even more
+  monsters than any previous derived undead type.
+
+Lua
+---
+* A view.beam_path() function replaces spells.path(). The new function relies
+  only on player map knowledge and can return a beam path for three types of
+  beams: non-piercing, piercing, and digging.
+
+Stone Soup 0.34.1 (20260314)
+----------------------------
+
+Bugfix release
+--------------
+* Fix the Lua error handler causing slowdowns seen in vaults like Pan's Disco
+  Hall.
+* Properly mark unidentified talismans evil/chaotic as appropriate.
+* Allow deconstructing forgecraft allies while wielding a ranged weapon.
+* Fix Freezing Cloud not having a self-damage warning prompt.
+* Fix the force_more prompts for dancing weapons of distortion.
+* Fix banished Orb Guardians not activating the Boundless Tesseracts.
+* Fix Duel/Banishment on top of a portal entrance expiring that entrance.
+* Prompt for wearing any talisman that would lower max HP by more than 10%.
+* Fix randart Bane scarves having hidden AC (Back-form)
+* Fix Revenant spells being free and boosted by Enkindle if cast via Sif
+  Muna's Divine Exegesis.
+* Fix removing Fragile equipment not triggering unequip effects before being
+  destroyed.
+* Don't have Dithmenos' Marionette treat monsters it charms as hostile for
+  subsequent actions.
+* Fix Dominate Undead not working properly for friendly casters.
+* Fix the force_scroll_targeter option interfering with ability targeters.
+* Fix anacondas taking no damage from cactus giant spines.
+* A new clua function you.zot_orb_monster() to see the type of orb monster the
+  player will face in Zot, if known.
+* New clua functions for checking visibility between cells:
+  view.cell_see_cell_no_trans(), view.cell_see_cell_solid(), and
+  view.cell_see_cell_solid_see().
+* 36 other bug fixes, interface improvements, and documentation updates.
+
+
+Stone Soup 0.34.0 (20260205)
+----------------------------
+
+Highlights
+----------
+* Players can now carry an unlimited number of consumables.
+* Big overhauls to strategic damage, adding new types and reducing mutation.
+* Dozens more new monsters have been spread throughout the Dungeon.
+* Many new egos have been added for weapons, armour, amulets, and orbs.
+* Troves, the Slime Pits, and the Halls of Zot have received major updates.
+
+Artefacts
+---------
+* The faerie dragon scales now has a higher average enchantment, can sometimes
+  come with evokable invisibility, and is a Hexes enhancer.
+* The Mask of the Dragon loses its Will+ and Slay+3 modifiers to gain +2
+  enchantment and the ability to rarely summon dragons when using invocations,
+  with dragon choices scaling to one's XL.
+* The Orb of Wucad Mu is no longer twice as likely to trigger as other orbs of
+  energy, but now has a chance to apply antimagic to monsters after channelling
+  mp for successful spells casts.
+* The Scales of the Dragon King no longer has Will+, and instead has the new
+  Command ego.
+* The Sword of the Doom Knight has been renamed to the Sword of the Dread
+  Knight.
+* Randarts can now come with a Bane property, which inflicts a Bane on the
+  player when equipped. Randarts with this property have higher enchantment.
+* Armour egos that are not otherwise in the regular randart property pool can
+  now occasionally appear once per randart as the randart's base ego.
+* Removed unrands: the Sword of Power.
+
+Branches, Environment
+---------------------
+* The Lair of Beasts now contains more decorative vaults as well as increased
+  chances to see decorative vaults each game.
+* The staircases to and from Vaults:5 now have unique tiles and descriptions.
+* The Crypt end vault's old thematic item rewards have been moved into a unique,
+  guaranteed shop containing a larger quantity of the prior options at high
+  prices.
+* The Slime Pits has received layout changes:
+  - All staircases in the branch are now slimy and can no longer be climbed back
+    up until The Royal Jelly is dead (or the player worships Jiyva).
+  - Going down on a slimy staircase confers a status that greatly increases HP
+    and MP regen for a short while.
+  - All floors are now fully connected and up and down stairs are placed further
+    apart.
+  - Altars to Jiyva are guaranteed on Slime:2-4 with a 50% chance for one on
+    Slime:1.
+* The Depths now more consistently contains threatening minivaults.
+* The Halls of Zot will now contain one of three types of orb monster each game,
+  each wielding a different element and form of strategic damage.
+  - The orb type one will encounter that game is indicated via statues placed
+    by the Temple entrance in the Dungeon and the Zot entrance in the Depths.
+    This can also be viewed from the Dungeon overview screen (ctrl+O) once seen.
+* The last floor of Zot now contains two Boundless Tesseracts, immobile enemy
+  spawners with fast regeneration.
+  - Tesseracts wake up the first time one kills an Orb Guardian. Once a
+    tesseract wakes up, both are automatically detected, and 4 to 7 new monsters
+    will appear outside of the Orb vault. Further monsters will spawn at random
+    locations across the entire floor on average of once every 50 turns. These
+    will always be outside of the player's sight until at least 50 monsters have
+    been created this way. These spawns reward no XP, are marked as originating
+    from the tesseracts, are capped to 60 on the floor at a time, and will
+    continue to spawn in a limited capacity when on other floors.
+  - Destroying one tesseract will destroy both, dismiss all tesseract-created
+    monsters, and daze all other monsters in sight of the tesseract for ~9
+    turns.
+* The Orb status from being in Zot or having picked up the Orb of Zot now also
+  fuzzes the destination of scrolls of blinking by up to two spaces.
+* The depth at which the player enters the Abyss is now based upon their XL,
+  regardless of whether they arrive by banishment or entering a gateway
+  themselves.
+  - Abyss shifts can no longer pull the player deeper than they otherwise would
+    have entered it (unless they spend a while there at max XL), and the Abyss
+    will no longer 'remember' the deepest depth a player previously reached.
+  - Finding the rune on Abyss:4-5 takes longer on average than before.
+* Hell effects can now inflict a small amount of Doom instead of inflicting
+  transient mutations.
+* Troves' prices and contents have been heavily revised:
+  - Troves will no longer ask for any consumables besides scrolls of acquirement
+    and will no longer ask for specific named items from shops.
+  - Equipment costs are less common. Demon weapons are all interchangeable and
+    heavier dragon scales are rarer.
+  - The Slimy / Abyssal rune troves and Horn of Geryon troves are more common.
+  - Piety troves now use a new debuff that temporarily caps one's piety at 0
+    until XP is gained instead of permanently draining it, allowing them to
+    function with more gods than before.
+  - New trove costs include accepting pre-announced Banes and being extremely
+    drained.
+  - Trove contents are no longer grouped by item category, and contain a
+    slightly lower amount of higher-quality items themed after spell namesakes
+    or unrand items. These items are also far less likely to be useless
+    according to god restrictions or species limits.
+  - Potential troves to discover include The Dread Knight's Derelict Chapel,
+    Eringya's Secret Bog, The First Justicar's Armoury, Leda's Sunken Stockpile,
+    The Lost Hoard of Erebora, The Name-Rending Infernalists' Reservoir, The
+    Octopus King's Forgotten Garden, Ozocubu's Refrigerator, Rutra's Hidden
+    Sanctum, The Storm Queen's Palace Crash Site, a devouring Rift, and an
+    orange crystal hatchery.
+* Dispersal traps now have a short cooldown after triggering before they can
+  trigger again.
+* Harlequin's traps' chaos lace buff now stacks on top of any other attack
+  brands a monster previously had.
+
+Character
+---------
+* Players can now accumulate Doom from enemies and other hostile effects, a
+  new form of medium-term damage displayed as a percentage. Doom has no effect
+  on its own and disappears with gaining experience, but at 100% causes one to
+  gain a random Bane, which itself only disappears with gaining significantly
+  more experience differing between Bane types. Banes include:
+  - Bane of Claustrophobia, which lowers melee damage and accuracy for each
+    wall the player is adjacent to.
+  - Bane of the Dilettante, which reduces the player's highest weapon skill
+    as well as their two highest magic / invocation / evocation skills.
+  - Bane of Electrospasm, which makes suffering electric damage sometimes
+    inflict the -Move status.
+  - Bane of Heatstroke, which makes suffering fire damage sometimes Slow you.
+  - Bane of the Hunted, which makes any creatures summoned by enemy appear
+    next to the player, last longer, and be better at tracking you.
+  - Bane of Lethargy, which slows the player's movement speed.
+  - Bane of Mortality, which gives a chance for reapers to appear near wounded
+    players when no other enemies are around.
+  - Bane of Multiplicity, which gives a chance for any monster you fight to
+    create fragile clones of itself.
+  - Bane of Paradox, which gives a small chance for each new monster you
+    encounter to learn Manifold Assault with a chance to blink after casting it.
+  - Bane of Snow-blindness, which makes suffering cold damage sometimes inflict
+    Blind and Weak.
+  - Bane of Stumbling, which inflicts -25 EV when moving or standing still.
+  - Bane of Succour, which makes killing enemies heal other nearby enemies
+    based on the slain foe's max HP.
+  - Bane of Warding, which gives a small chance to give groups of monster the
+    Warding buff when first seen, which grants damage immunity from non-adjacent
+    sources of damage.
+* Undead species and forms lose Doom and Banes half as quickly as other species.
+* Player contamination has been heavily adjusted.
+  - The exact amount one is contaminated is now indicated as a percentage in the
+    sidebar. Harmful effects begin at 100% and cap at 300%.
+  - Crossing the 100% threshold is more likely to result in a bad mutation than
+    before (but very high amounts are less dangerous). Mutations gained this
+    way no longer ignore rMut.
+  - Explosions from contamination are now possible at a lower threshold, ignore
+    AC, and are more damaging. Their potential damage can be seen on the %
+    screen.
+  - Many existing effects have been rescaled to be similarly dangerous as before
+    this change.
+* New mutations:
+  - Booming Voice, which makes reading scrolls in sight of enemies incredibly
+    loud.
+  - Efficient Metabolism, which doubles the duration of potion status effects.
+  - Feed Off Suffering, which restores HP and MP after killing poisoned or
+    drained foes.
+  - Initially Attractive, which sometimes pulls monsters close to the player
+    when first seen (and then sometimes wakes them up).
+  - Lucky, which gives a small chance for floor items the player encounters to
+    be randarts.
+  - Meek, which provides negative Slaying.
+  - Potion Fungus, which sometimes spreads the beneficial effects of potions the
+    player drinks to random enemies and allies in sight.
+  - Protean Grace, which gives +Slay and +EV based on how mutated you are.
+  - Reckless, which cuts your SH in half but gives +15% damage with two-handed
+    weapons.
+  - Spatial Entanglement, which gives a chance of dragging along another hostile
+    monster whenever the player translocates.
+  - Spiteful Blood, which may spawn hostile XL-scaling erythrospites when the
+    player is injured below 50% of their max HP.
+* Other individual mutation changes:
+  - Electricity Vulnerability is now in the normal mutation pool.
+  - Screaming now gives a small chance to shout loudly whenever the player is
+    damaged, rather than when first seeing monsters.
+  - Sense Surroundings is now stronger and only has two levels.
+  - Teleportitis now gives the player a few turns of a cancellable !Tele!
+    status before they will be teleported towards monsters.
+  - Thick Fur can now only be mutated by Trolls and Felids.
+  - Weak, Dopey, and Clumsy mutations lower their respective stats by
+    one more (from -2 to -3.)
+  - The unsafe potion and scroll mutations are no longer in the regular
+    bad mutation pool.
+* Removed mutations: Berserkitis.
+* Transient mutations are now only removed by slaying a sufficient number of
+  non-trivial monsters, and can no longer roll the three stat loss mutations.
+* Players can no longer instantly become Petrified after being affected with
+  another source of petrification while mid-petrifying. (Petrification and
+  calcifying clouds have become more difficult to resist in kind.)
+* Players have a longer stun immunity after being Vexed, and attack as quickly
+  as their default attack speed would be.
+* Players can now negate intrinsic rPois- with two sources of rPois.
+* Players can stack up to 3 sources of rampage.
+* Performing an attack while rampaging no longer affects the time that movement
+  took. Instead, rampage attacks inflict a half-turn ministun on the target and
+  inflict reduced damage if the player's attack speed is slower than their
+  movement speed.
+* Players succeeding at certain optional challenges can now obtain unique titles
+  proclaiming their triumph (or madness).
+
+Gods
+----
+* Dithmenos's shadow mimic no longer fully heals every time it acts while
+  Shadowslip is active. Shadowslip costs more piety, but gives the shadow
+  slightly more max HP.
+* Gozag's Gold Lust passive now properly displays when monsters are affected
+  by it (instead of regularly losing its visual indication before its effects
+  ended).
+* Jiyva's jellies can no longer eat spellbooks.
+* Nemelex's Orb card now consistently provides more orbs with spellpower,
+  always aims one orb to the aimed target, and home into targets with fairly
+  higher precision than previously.
+* Ru's Draw Out Power now also cures mesmerism and fear.
+* Ru's Sacrifice Drink and Sacrifice Words passives have been revised: they now
+  both prevent using potions or scrolls with monsters in sight while your HP is
+  high (and have no effect when badly injured).
+* Vehumet's first level 1 spell gift is now given immediately upon worship.
+* Vehumet's spell gift choices now account for Conjurations and Alchemy skill,
+  and skew more to average spell skill levels instead of their sums.
+* Wu Jian martial attacks can no longer fail if the player's attack speed is
+  slower than their movement speed, but will perform a lower damage attack
+  instead.
+* Xom has a new action: slightly Dooming the player.
+* All gods besides the good gods no longer allow rejoining them if one is
+  undergoing their wrath.
+* Several wrath adjustments:
+  - Fedhas and Jiyva wraths have been simplified.
+  - Ignis's Fire Champion effect now gives a monster rF+, 7 AC, adds fire damage
+    to their attacks (rather than overwriting their normal effect). It can be
+    applied to a wider range of monsters and sometimes multiple at once.
+  - Kiku wrath applies the Sign of Ruin instead of tormenting, has a hard cap
+    on draining for lower amounts that can no longer be resisted by rN+, and
+    also now applies Doom.
+  - Okawaru wrath summons are more varied and scale more smoothly to player XL.
+  - Qazlal wrath now applies the Banes of Heatstroke, Snow-blindness, and
+    Electrospasm instead of transient mutations of rF-, rC-, or rElec-.
+
+Interface and Options
+---------------------
+* Inventory revamp related changes:
+  - The (d)rop menu is now split into 4 different pages for each inventory
+    category: gear, potions, scrolls, and evocable items. The current page can
+    be changed using either left and right arrow keys or Tab and Shift-Tab.
+    - New show_paged_inventory option: disables this page behaviour for the
+      (i)nventory screen.
+  - Talismans are now considered gear and are (p)ut on instead of e(v)oked.
+  - Jewellery autopickup no longer picks up extra copies of non-artifact
+    jewellery past the max amount one can wear at a time.
+  - Dropping consumables now disables them from autopickup by default.
+  - The item_slot option has been replaced with gear_slot and
+    consumable_shortcut options.
+* Scrolls of fear, silence, vulnerability, immolation, torment, and all sources
+  of invisibility now have targetting prompts that highlight which monsters will
+  be affected (as well as the chance of affecting them).
+  - New force_scroll_targeter option: allows disabling these prompts from
+    scrolls (or adding them for several others).
+  - New show_invis_targeter option: disables the prompt for sources of
+    invisibility.
+* Resting now waits by default for all negative effects and transformations, all
+  time-based cooldowns, and all magical contamination to wear off.
+  - explore_auto_rest_status option: allows adding or changing this list.
+* The character overview screen (%) now displays how much damage is prevented
+  by each pip of resistance the player has.
+  - show_resist_percent option: can be used to hide these numbers.
+* Temporary maluses to player AC / EV / SH now always consistently colour those
+  values in the status bar as red.
+* Sighting monsters is now described as "You encounter an X" rather than
+  "An X comes into view."
+  - All uniques now cause a --More-- when first encountered.
+  - New monster_alert option: allows setting specific monsters or monster threat
+    tiers to make a --More-- appear when encountered.
+* When monsters move out of the player's sight to a known location, the
+  direction they left will be indicated.
+* Monsters with any status effects now list the mechanics of those status
+  effects on a new tab when examined (xv).
+* Sleeping and wandering monsters now display their chance of noticing the
+  player each turn when examined (xv).
+* The "Trivial" monster threat level threshold is now a little higher.
+* Monsters with holy wrath weapons are highlighted by default as having unusual
+  items if one is vulnerable to them by being undead or demonic.
+* The unusual_monster_items option now has new "vulnerable" syntax that allows
+  marking a brand as unusual as long as one has no matching resistance to that
+  brand, and can also stop displaying this at a selected XL.
+* Vault randarts with specified armour egos rolling randarts will no longer show
+  redundant inscriptions (e.g. plate armour of {rF+, rF+}).
+* Examining throwable missiles now displays their mulch chance in-game.
+* New warn_contam_cost option: warns the player before casting Irradiate if it
+  could potentially result in going over 100% contamination.
+
+Items
+-----
+* Players now have four separate inventories: 52 pieces of gear (including
+  throwing weapons), and unlimited potions, scrolls, and evokable items.
+  - Each inventory uses a separate 52 letters (ie: both a scroll and a potion
+    may be mapped to the same letter at the same time), and most consumables
+    now have default letter assignments when identified.
+* Parchments now replace the majority of spellbooks found in game, each
+  granting knowledge of a single spell.
+  - Parchments are much more common than spellbooks used to be, making the
+    total number of spells found in the game roughly equal to previous
+    versions.
+  - Floors with shops past the Dungeon and Lair have increasing likelihood to
+    contain an additional parchment shop.
+  - Randbooks now only appear in select vaults or via acquirement and
+    Sif Muna gifts.
+  - Higher-level spells are now somewhat rarer early in the game and more
+    common later.
+* New talismans:
+  - Spore talismans, tier 2 talismans providing Spore Form. This melds one's
+    offhand and feet into sporulating fungi, allowing attacks to weaken enemies
+    and creating rows of burstshrooms behind them. These burstshrooms explode
+    after a short delay and sometimes daze those hit.
+  - Eel talismans, tier 3 talismans providing Eel Hands Form. This melds one's
+    gloves, weapon, and offhand slots into twin eels, which provide rElec, and
+    also make one's melee attacks sometimes produce short-range electric jolts.
+    When one falls below 50%, a stronger jolt will trigger immediately.
+* New amulets:
+  - Amulets of Chemistry, which give an Alchemy enhancer and also grant
+    players a small amount of mp whenever they drink non-useless potions.
+  - Amulets of Dissipation, which cause time-based negative status effects to
+    expire twice as quickly.
+  - Amulets of Wildshape, which give +5 Shapeshifting skill.
+* New orbs:
+  - Orbs of attunement, which double the enhancers provided by wielded
+    magical staves and also make melee attacks performed with them restore a
+    small amount of MP.
+  - Orbs of glass, which may inflict Fragility on nearby enemies whenever
+    they're injured, scaling with Evocations skill.
+  - Orbs of mesmerism, which inflict Daze on nearby enemies when one is injured
+    by melee attacks, are recharged by not moving, and scaled heavily with
+    Evocations skill.
+  - Orbs of pyromania, which give a Fire enhancer and also produce explosions
+    around the wielder whenever they directly kill a monster without using
+    attacks, scaling with Evocations skill.
+  - Orbs of stardust, which conjure fast-moving shooting star projectiles
+    whenever the player first spends MP each combat, scaling with Evocations,
+    MP spent, and the number of visible monsters.
+* New weapon egos, each exclusive to a given weapon class:
+  - Axes of Sundering, which make every sixth consecutive attack strike for
+    triple damage and cleave with +1 range.
+  - Long blades of Valour, which fire short-ranged penetrating beams of energy
+    while their wielders is above 80% of their max hp.
+  - Maces of Concussion, which allow their wielders to trample forward whenever
+    they hit, briefly stunning pushed foes and dealing +25% damage if the foe's
+    back is to a wall.
+  - Polearms of Entangling, which may constrict foes they strike.
+  - Short blades of Deviousness, which provide temporary Slay and EV after
+    stabbing an enemy and make it easier to do so.
+  - Staves of Rebuke, which give +10 SH while attacking and redirect blocked
+    melee attacks to other adjacent foes.
+* New heavy armour egos:
+  - Armour of archery, which have halved armour encumbrance penalties for ranged
+    weapons.
+  - Armour of command, which gives Summoning spells a success chance and
+    spellpower bonuses based on one's Armour skill.
+  - Armour of death, which gives Necromancy spells a success chance and
+    spellpower bonus, but makes all non-Necromancy spells cost as much HP as they
+    cost MP.
+  - Armour of resonance, which gives Forgecraft spells a success rate bonus and
+    also increases the damage of the wearer's melee attacks based on their
+    Forgecraft skill.
+* New other armour egos:
+  - Hats of sniping, which increase ranged weapon and thrown item damage
+    against incapacitated foes.
+  - Hats and helmets of ice, which give Ice Magic enhancers.
+  - Cloaks of air, which give an Air Magic enhancer.
+  - Gloves of fire, which give a Fire Magic enhancer.
+  - Gloves of parrying, which give SH when using melee attacks, doubled if
+    wielding a two-handed weapon.
+  - Boots of earth, which give an Earth Magic enhancer.
+* Hats are now more likely to get egos.
+* Helmets can now get the Light ego, which was previously exclusive to orbs.
+* Shields can now get the corrosion resistance ego, and Tower Shields may be
+  Ponderous.
+* Cloaks of preservation are now renamed to be of corrosion resistance.
+* Fire dragon scales encumbrance rating has decreased, from 11 to 9.
+* Further talisman changes:
+  - Blade Form has been reworked. It is now tier 4, melds nothing, and provides
+    two melee auxiliary attacks instead of an unarmed combat bonus. In addition,
+    it provides SH while attacking based on your Slaying.
+  - Fortress Crab Form now doubles most egos and artifact properties on the body
+    armour equipped. It also provides a slightly higher multiplier to body
+    armour AC (from +135% at max skill to +150%) and Breathe Rust costs slightly
+    less HP.
+  - Maw Form is now tier 3. Its bite attack triggers less often with fast
+    weapons, but gets additional bonus damage from strength. Kills now heal more
+    in total (especially at high skill), but over several turns. It can now
+    briefly mesmerise the player when an edible monster is first encountered.
+  - Protean talismans can no longer become maw talismans, but can become spore
+    talismans instead.
+  - Sphinx Form and Vampire Form now see invisible.
+  - Vampire Form has a high chance to briefly daze living / demonic / holy
+    monsters when they first notice the player, preventing them from shouting.
+    The Bat Swarm ability can now be manually cancelled, and its cooldown is now
+    shortened by Shapeshifting skill.
+  - Werewolf Form now can wear helmets and cloaks.
+* Further general orb changes:
+  - Orbs of energy and orbs of guile now scale their effects with the wielder's
+    Evocations skill.
+  - Orbs of light no longer spawn naturally, but are still given to Monks on
+    starting the game.
+  - Orbs are now more common, and more expensive in shops.
+* Talismans are cheaper in shops.
+* Stones are now much less common.
+* Removed items: rings of fire, rings of ice, orbs of wrath.
+
+Monsters
+--------
+* Monster staircase behaviour has been heavily adjusted:
+  - All monsters now instantly return to the floor they spawned on if they are
+    lured more than three floors away from their floor of origin.
+  - Monsters left behind on other floors are now more consistent about
+    approaching and encircling the last staircase they saw the player use.
+  - After travelling through any stairs, known or not, monsters the player
+    hasn't seen before will always skip their first turn.
+* Wandering monsters no longer automatically notice the player whenever you
+  perform attacks, cast spells, or zap wands. In exchange, they are somewhat
+  more likely to notice the player each turn (especially strong monsters).
+* The Slime Pits have many new and returning monsters:
+  - Colossal amoebae, which create copies of themselves when they hit foes.
+  - Creeping plasmodia, which launch explosive acid spores that can spread
+    weaker plasmodia to other walls.
+  - Eyes of draining, rare sights that rapidly drain the player's maximum HP.
+  - Morphogenic oozes, whose melee attacks can temporarily turn players into
+    jellies.
+  - Slymdras, lethally acidic combinations of hydras and slime creatures.
+  - Star jellies, which launch shooting stars when seriously injured.
+* Two new orb types rotate with orbs of fire in Zot each game:
+  - Orbs of Winter, which cast Flash Freeze, Ozocubu's Refrigeration,
+    and inflict a new Ostracism debuff that temporarily reduces one's piety.
+  - Orbs of Entropy, which cast Bolt of Draining and Acid Ball, and can
+    inflict Doom upon their foes.
+* New unique: Cassandra, an oracle of Ashenzari who foresees great Doom in
+  your future.
+* Other new and returning monsters:
+  - Bes kemwar, magic-weakening maggot spirits for D.
+  - Chonchon, chaotic flying heads for Depths.
+  - Clockroaches, time-bending warded insects for D.
+  - Cognitogaunts, antimagic starghouls for Crypt and Abyss.
+  - Crawling flesh cages, augmented ugly things for Vaults.
+  - Drudes, new weak Doom-inflicting tier-5 demons for D and the Abyss.
+  - Kobold fleshcrafters, abomination makers for Depths.
+  - Kobold geomancers, deconstructing earth mages for D.
+  - Mountainshells, warded earthshaking tortoises for Lair.
+  - Ravens, Doom-inflicting birds for Lair.
+  - Rock fish, wall-swimming fish for D.
+  - Screaming refractions, crystal injury-mirroring undead for the Abyss.
+  - Undertakers, wall-swimming constructs for Tartarus.
+  - Zykzyls, the new malmutating tier-2 demon, now focused on hexes.
+* Antaeus trades Flash Freeze for Sleetstrike, a variant of Airstrike that
+  inflicts the Frozen status and deals more damage partially resistible with rC.
+* Blizzard demons trade out Airstrike and Bolt of Cold for Sleetstrike and
+  Deflect Missiles.
+* Bone dragons now breathe clouds of excruciating misery, and now have less
+  health. They no longer appear in Tartarus, and are now more common in Crypt.
+* Cacodemons no longer know Malmutate or Bolt of Devastation, but can cut
+  willpower in half with their melee and cast Doom Bolt: a penetrating bolt
+  that inflicts Doom on hit.
+* Dancing weapons are now explicitly referred to as dancing weapons in-game.
+* Death knights trade Injury Mirror for higher stats, an umbra, and Hurl
+  Torchlight (like the Yred ability), and now place in the Vaults with draugr
+  instead of in late D.
+* Doom hounds have been renamed to oblivion hounds.
+* Draugr replace skeletons as derived undead monsters, losing health for more
+  AC, no speed penalty, an ability to wield weapons regardless of their original
+  form, and Doom-inflicting melee. They are rarer than the previous skeletons.
+* Earth elementals can now move through walls and statues (which grants no
+  innate additional protection beyond cloud immunity), are somewhat faster, and
+  hit slightly less hard.
+* Eyes of devastation are stronger and can come with a single golden eye.
+* Fire bats can no longer rarely spawn over Depths lava and can now rarely
+  spawn over late D lava instead.
+* Glowing orange brains no longer have Brain Bite.
+* Mara now dual-wields demon weapons and has somewhat better body armour.
+* The moon troll now is warded from damage from non-adjacent foes, and loses
+  Dazzling Flash in exchange for Lee's Rapid Deconstruction.
+* Nekomata no longer have Repel Missiles.
+* Neqoxecs no longer can inflict permanent mutations, but have a new Warp Body
+  spell that deals minor damage and inflicts transient mutations (or Vitrify,
+  if the player has already been repeatedly Warped).
+* Orb Guardians no longer follow stair-using players off of Zot:5 until the Orb
+  of Zot is picked up.
+* Oni incarcerators deal less damage and cast Manifold Assault less often.
+* Purple very / ugly things now have extra Will and antimagic attacks.
+* Reapers have a new non-skeletal flavour and now fly.
+* The Royal Jelly can no longer be banished and can produce star jellies when
+  injured (in addition to the other types of monsters it could already create).
+* Shining eyes trade Malmutate for Mutagenic Gaze, which inflicts contamination
+  over time (but is usable anywhere in line of sight).
+* Sphinx marauders do less damage on average with their airstrike attacks.
+* Sojobo and spriggan air mages now have less EV.
+* Vampire bloodprinces now fly.
+* Void oozes lose their antimagic attack brand for a new Diminish Spells brand,
+  which ignores AC.
+* Void ooze and water elemental Engulfing has been revised entirely. They now
+  inflict a few turns of Flooded status on hit, which deals a low amount of
+  asphyxiation damage each turn and Silences anything that needs to breathe air.
+* Monster purple draconians have slightly less Willpower, and classed draconians
+  have more Willpower.
+* Monster allies should no longer be able to injure the player with explosion
+  spells.
+* Mummy death curses now inflict more Draining, less Torment and Slow, and
+  have a chance to inflict Doom.
+* Monster miniparalysis now consistently lasts 15 aut and is no longer affected
+  by how fast or slow one's pre-paralysis action was.
+* Monsters with necromancy spells deal more damage with pain brand weapons.
+* Monsters that know Blink and its variations will more consistently cast it to
+  escape nets.
+* Monster Corrosive Bolt now has a higher chance to corrode for higher amounts
+  and does slightly more damage.
+* Monster Bolts of Draining are more accurate.
+* Monster Flash Freeze accuracy is greatly reduced and damage somewhat reduced.
+* Monster Injury Bond's damage redistribution now removes some damage entirely -
+  those protected still take 50% of the original damage, but the caster now only
+  takes 25%.
+* Monster Lee's Rapid Deconstruction now more consistently targets brittle
+  players directly (i.e. gargoyles, revenants, and all species in statue-form)
+  and is smarter about using more damaging wall types, when available.
+* Monster mesmerisation effects (including merfolk siren and merfolk avatar
+  songs) now also daze all opposing monsters.
+* Monster Repel Missiles has been replaced with Deflect Missiles, which
+  increases their effective EV against missiles by 24 (previously 15).
+* Monsters' blindness resistance has been refactored: all sources of Blind
+  outside of light effects, Enfeeble, and divine powers are limited to
+  natural / demonic / holy monsters, while light can also work on undead and
+  Enfeeble / most divine Blind effects ignore Blind resistance entirely.
+* All jelly and eye-type monsters are now immune to acid.
+* Daze now makes monsters skip their actions until they take any damage,
+  instead of giving them a 1-in-4 chance to skip each action (but last less time).
+* Removed monsters: giant cockroaches, Psyche.
+
+Spells
+------
+* Curse of Agony's range has been increased by 1.
+* Dazzling Flash has been renamed Gloom and moved from Hexes / Fire to
+  Hexes / Necromancy. It is now silent.
+* Enfeeble now inflicts a new Diminished Spells debuff that lowers the target's
+  spellpower rather than inflicting antimagic.
+* Fortress Blast's explosion radius has been increased from 5x5 to 7x7.
+* Hellfire Mortar can no longer be recast until the lava from a previous cast
+  has expired, but this lava now disappears more quickly.
+* Martyr's Knell's shade now has lower max HP and regeneration (to account for
+  the improvement to Injury Bond), but higher AC and EV.
+* Both players and monsters failing to resist Petrification while already
+  petrifying no longer instantly completes the Petrification, but Petrification
+  is slightly more difficult to resist in exchange.
+* Silence no longer has an innate Stealth penalty.
+* Sphinx Sisters' summons are now slightly weaker and have a shorter duration.
+* Summon Horrible Things now increases the caster's Doom rather than sometimes
+  inflicting temporary Will- mutations.
+
+Tiles
+-----
+* New tiles for existing game elements:
+  * Monsters: juggernaut simulacra, Maggie, Mara, Polyphemus, sky beast zombies.
+    * Sprint specialties: flame-cult kobolds, witches, orb golems.
+  * Spells: Confusion Gaze, Mass Regeneration, Vitrifying Gaze, Weakening Gaze.
+  * Icons: light egos, frenzied, magnetised, sentinel's mark.
+  * Traps: Archmage's trap, devourer's trap, tyrant's trap.
+  * Features: exits out of Sewers + Bailies + the Desolation of Salt +
+              the Crucible of Flesh, stairs to and from Zot:5.
+  * Walls: Lair + Gloorx Vloq's rock walls, Lair + Orc + Elf + Depths entry +
+           Zot:5 + Ossuary + Zonguldrok's Shrine stone walls, Vaults +
+           Maxwell's Workshop metal walls, Vaults + Depths crystal walls.
+  * Floors: Lair, Elf's Hall of Blades, Vaults hard vaults, Vaults:5, Zot
+            entry vaults, Cerebov's fortress, grassy vaults, crystal vaults.
+  * GUI: exclusions.
+* New wall and floor tiles for vaults: stone magic shelves, magic crackling
+  stone, vine-coated stone and tile floor, mystic pit floors.
+* New Formicid and caustic shrikes splash screen by YLam.
+* New Gozag and Vaults splash screen by LemurRobot.
+
+Stone Soup 0.33.1 (20250606)
+----------------------------
+
+Bugfix release
+--------------
+* Fix vampire form not having torment resistance.
+* Fix bat swarm form having torment immunity instead of torment resistance.
+* Fix breaking cursed items without a prompt when leaving slot-granting forms.
+* Fix sphinx and serpent forms having slot items fall off when changing
+  temporarily to another form via lignification or polymorph.
+* Fix Dithmenos' player shadow not having the same reach as the player when in
+  aqua form.
+* Fix inconsistencies in handling of beam types:
+  - The spells Chain Lightning and Stunning Bolt are now properly 33%
+    resistable with rElec instead of only 25% resistable.
+  - Mercury Arrow is now properly 25% resistable with rPois.
+  - Stunning Bolt now checks half of AC like other electricity-themed spells.
+  - Qazlal's adaptive rElec is now properly triggered by Stunning Bolt.
+  - Qazlal's adaptive AC is now properly triggered by all 'physical' spell
+    projectiles.
+* The Slick Slippers now prevent being bound by an ironbound beastmaster's
+  bolas.
+* Fix not being able to use Yredelemnul's Light the Black Torch on a
+  portal level like Necropolis if it had been used in a previous instance of
+  that portal.
+* Don't allow orbrun spawns in Okawaru's Arena.
+* Remove erroneous extra placements of alderkings in Sprint IV.
+* 37 other bug fixes, interface improvements, and documentation updates.
+
+
+Stone Soup 0.33.0 (20250502)
+----------------------------
+
+Highlights
+----------
+* New magic school + background: Forgewrights, building explosive constructs.
+* Two new species: Poltergeists and Revenants.
+* Twelve new talismans have been added, and Shapeshifters have been reworked.
+* Ghost vaults are moved into a game-long repeating portal, the Necropolis.
+* Yet more new monsters, decorations, and traps spread throughout the Dungeon.
+
+Artefacts
+---------
+* New unrands:
+  * The Crown of Vainglory, a +3 hat that grants two extra ring slots, but also
+    makes entering floors wake up nearby enemies and temporarily prohibits
+    stair use.
+  * The fungal fisticloak, a +3 cloak that also takes up the hat slot, provides
+    another gloves slot, and grants a confusion-branded auxiliary fungus attack.
+  * The Justicar's Regalia, a +5 scale mail that grants an extra amulet slot and
+    gives allies summoned or created by the player the regeneration status.
+  * The Skull of Zonguldrok, a talkative off-hand item that grants Reaping brand
+    to one's attacks and another hat slot (on the skull).
+* The macabre finger necklace now also grants +7 HP.
+* Randart weapons can now be Reaping branded, which now creates spectres.
+* -Cast on the Sword of the Doom Knight, Maxwell's Patent Armour, and general
+  randarts is replaced with *Silence, which inflicts a short-term silence on
+  1% of hits on the wielder.
+* +Invis, Harm, and Rampage artefact properties can now be found on talisman
+  randarts.
+* Removed unrands: the Sword of Zonguldrok.
+
+Branches, Environment
+---------------------
+* Ghost vaults have been moved into their own portal, the Necropolis.
+  - Portals to the Necropolis can be found up to three times each game: once in
+    D:5-15, Lair, or Orc; once in Swamp, Snake, Shoals, Spider, or Vaults; and
+    once in Elf, Crypt, or Depths.
+  - Each Necropolis contains three separate ghost vaults, which are still
+    flavoured and tailored towards the branch a portal entrance is found in.
+  - Another 10 ghost vaults have been added.
+  - Pre-Lair ghost vaults have been somewhat nerfed, while rewards for many
+    ghost vaults have been increased.
+* New traps, all of which activate when monsters or players step on them:
+  * Archmage's traps, which drain player mp and grant monsters empowered spells.
+  * Devourer's traps, which corrode players.
+  * Harlequin's traps, which grant monsters chaotic attacks.
+  * Tyrant's traps, which weaken players and grant monsters might.
+* New decorations:
+  * Walkable: caches of baked goods, floral vases (sometimes broken), flower and
+    garden patches, fountains of eyes, fur piles, infernal standards, mops and
+    buckets (sometimes bloodied), mourning vases, and orcish standards.
+  * Solid: enigmatic dynamos and nascence circuits.
+  * Destructible: petrified flowers.
+* Walking over fountains now has a chance to produce flavour messages, varying
+  based on the fountain, one's god, and the absence of hostile enemies in sight.
+* Zot traps now can inflict blindness.
+* Entering Gauntlets now reveals their layout, items, and monsters to the
+  player, outside of the shape or contents of the minotaur's maze.
+* The last floor of Crypt now has a 30% chance to contain a sanguine talisman.
+* The clouds of degeneration in Alistair's Party Mansion are now alcoholic mist,
+  inflicting Vertigo.
+* The orb chamber on Zot:5 no longer has a chance to be completely blocked off
+  by traps, and instead will deploy several of the above newer traps.
+* Frail pillars of rime can be found in Cocytus.
+* Ziggurats have even more exponential scaling for those doing multiple
+  ziggurats.
+* Sprint VII ("The Pits") has gotten major updates to balance and monster
+  options, while Sprint V ("Ziggurat Sprint") has had minor updates to the same.
+
+Character
+---------
+* Stat drain has been removed.
+  - Reaching 0 in any stat (through e.g. items or mutations) now solely makes
+    the player permanently slow until their stats are raised again.
+  - Undead players being malmutated now have their HP drained instead.
+* New skill: Forgecraft, used for Forgecraft spells.
+  - Most species have Forgecraft apts that are the same as their Summoning
+    apts, with the exceptions of Mountain Dwarves, Coglins, Yellow Draconians
+    (all +2), Barachi (+1), Demonspawn, Felids, Poltergeists (all -1),
+    Revenants, Minotaurs, and Tengu (all -2).
+* New background: Forgewright, which starts with a +0 hammer (a reskinned mace),
+  a potion of magic, and a variety of Forgecraft spells.
+* Fighters now start with a second potion of might.
+* Shapeshifters now start with a quill talisman, three flux baubles, and a
+  protean talisman, which can be used with 6 or more Shapeshifting skill to
+  randomly transform it into a scarab, rimehorn, medusa, or maw talisman.
+  They keep their potion of lignification and start with 1 more Fighting skill.
+* Wanderers can now start with quill talismans, inkwell talismans, flux baubles,
+  protean talismans, or any protean-tier talisman.
+* Reavers now start with knowledge of Rending Blade.
+* Summoners start with knowledge of Eringya's Surprising Crocodile and Summon
+  Seismosaurus Egg instead of Summon Blazeheart Golem or Lightning Spire.
+* New mutations:
+  * efficient magic, making spells cost 1 less (to a minimum of 1 MP).
+  * ephemeral shield, granting +7 SH briefly after spells and invocations.
+  * poor constitution, inflicting Weak and then Slow on taking damage.
+  * slime shroud, sometimes deflecting melee attacks and then cooling down until
+    it can do so again (Jiyva only).
+  * time-warped blood, hasting some of your allies when you fall below 50%
+    health, and can only activate again after returning to full health.
+* Berserk players are now immune to fear.
+* Constructs the player makes with their own Forgecraft spells can be
+  nonviolently deconstructed by pressing ctrl+[direction] while adjacent.
+* Fungus Form and Tree Form are both immune to sleep.
+* Paralysis, sleep, petrification, and vex status inflicted on the player all
+  now share the same temporary immunity cool-down.
+* Removed mutations: deterioration.
+* Penalties to body armour AC from talismans and the Deformed Body mutation
+  are now also applied to the AC bonus from training Armour skill. To
+  compensate, the AC penalties of Deformed Body and blade talismans have been
+  reduced, and Naga and Armataurs have their Armour aptitudes increase by 1.
+
+Gods
+----
+* Ashenzari's curse of Companions now supports Forgecraft as well as its prior
+  skills of Summoning and Necromancy.
+* Cheibriados worshippers are never hasted by potions of haste, and can't
+  enter penance by deliberately drinking potions of haste.
+* The wraths of Cheibriados and Trog have been simplified.
+* Dithmenos's shadow mimic also works for Forgecraft spells, creating a shadow
+  turret that can fire through allies.
+* Xom has received more adjustments:
+  * Xom's bazaars have more variety and are less common.
+  * Polymorph and draining effects are less dangerous early on.
+  * New actions: hyperbuff weak ally, burn webs.
+* All three good gods that care about injuring allies now consistently don't
+  care about injuring mindless non-living allies (like Forgecraft's).
+
+Interface and Options
+---------------------
+* Examining equipment and talismans now can show the changes to the player's
+  spell success chances for each spell if they switched to using that item.
+* Examining spellbooks in webtiles now colours spells according to their
+  usability and whether or not one has the spell in their library.
+* Examining talismans now displays their upsides, downsides, changes to one's
+  defences, and skill scaling in a more compressed format with additional
+  details.
+* Spell range is now indicated with numbers instead of diagrams.
+* Default target-picking behaviour for spells, abilities, and items has been
+  improved: it is now more consistent at avoiding the player or their allies
+  when aiming harmful area effects and choose more sensible default aims for
+  some utility effects.
+* Ranged autofight should no longer sometimes cast spells at invalid targets
+  (such as Dispel Undead against living monsters in melee).
+* Casting ally-creating spells when there is no nearby room is now automatically
+  cancelled, rather than wasting a turn and one's MP.
+* Equipping an item that would require unequipping multiple other items (such
+  as with going from a 1-handed weapon + shield to a 2-hander) no longer needs
+  manual unequipping to work.
+* Players can no longer wield non-weapon items.
+* Equipment slots a player species doesn't have access to no longer show up on
+  the '%' screen.
+* The autopickup menu no longer groups together rings and amulets.
+* The screen is now tinted blue during paralysis and grey during petrification.
+* Examining monsters shows if they can open doors.
+* Confusion on monsters no longer shares an icon with monsters being distracted.
+* Non-monster UI now darkens quote text and can rarely contain flavour text
+  instead of just quotes.
+
+Items
+-----
+* New weapon: partisans, uncommon one-handed polearms with higher base damage
+  than demon tridents and the longest swing delay of any one-handed weapon.
+* Talisman skill thresholds have been reworked, with older talismans adjusted
+  upwards in baseline stats for higher thresholds. The new tier summary is now:
+ - Tier 1 talismans (old beast talisman): 0 skill minimum, 7 skill maximum
+ - Tier 2 talismans (old flux talisman): 8 skill minimum, 14 skill maximum
+ - Tier 3 talismans (blade talisman): 12 skill minimum, 20 skill maximum
+ - Tier 4 talismans (granite talisman): 17 skill minimum, 25 skill maximum
+ - Tier 5 talismans (storm talisman): 23 skill minimum, 27 skill maximum
+* New talismans:
+ - Tier 1:
+  - quill talismans, providing Quill Form. This melds all auxiliary equipment,
+    but grants retaliatory quills damaging those who attack the player in melee.
+  - inkwell talismans, providing Walking Scroll Form. This melds all equipment,
+    increases all magic school skills scaling to one's Shapeshifting, grants
+    extra max mp, disables casting spells above level 4, and cuts one's melee
+    damage in half in exchange for a 50% chance to gain 1 MP on every hit.
+ - Tier 2:
+  - scarab talismans, providing Sun Scarab Form. This small form melds weapons
+    and armour, carts around a solar ember that cleaves with fire attacks when
+    scarabs attack, and grants Fire-exclusive spellcasting success bonuses.
+  - rimehorn talismans, providing Rime Yak Form. This large form melds weapons
+    and armour, makes adjacent walls deal cold damage over a short while on
+    attacks, and grants Ice-exclusive spellcasting success bonuses.
+  - medusa talismans, providing Medusa Form. This melds one's head and cloak
+    slots into a jellyfish, which inflicts poison on random nearby enemies
+    on attacks and which petrifies poisoned enemies when falling to 60% health.
+ - Tier 3:
+  - spider talismans, providing Jumping Spider Form. This tiny form melds all
+    armour and weapons, but gains Rampage, a small chance for melee to ensnare
+    enemies, short-blade quality stabs, and a special un-aimed jump ability.
+  - lupine talismans, providing Werewolf Form. This melds all auxiliary armour,
+    grants a stacking slaying bonus on kills, gives a chance to howl on kills to
+    lock enemies in immobile fear, and grants jumping attacks on afraid foes.
+  - wellspring talismans, providing Aqua Form. This melds body armour, provides
+    two extra squares of melee range (stacking with polearms and working with
+    auxes), and granting an ability to waterstrike + waterlog nearby enemies.
+  - fortress talismans, providing Fortress Crab Form. This melds all auxiliary
+    armour, multiplies AC from body armour, and can breathe clouds of
+    minorly-damaging, corroding and weakening rust.
+ - Tier 4:
+  - riddle talismans, providing Sphinx Form. These sphinxes can still wear
+    cloaks and bardings (except for Felids), but meld all other armour and can't
+    wield weapons. Their unarmed strikes Airstrike their targets, they get
+    major Hexes-exclusive spellcasting success bonuses, and their Hexes apply
+    more easily to all susceptible foes.
+  - hive talismans, providing Living Hive Form. This melds body armour and helm
+    slots into a hive with high health + magic regeneration that also releases
+    berserk curare-branded killer bees when the user is sufficiently wounded.
+  - sanguine talismans, providing the living-undead Vampire Form. These vampires
+    don't regenerate with enemies visible, get vampiric attacks at 50% health,
+    can raise a vampiric thrall when killing monsters with stabs, can transform
+    into a swarm of bats that leave sleep-inducing clouds of bats, and have
+    partial torment resistance.
+* Many other talismans have been adjusted:
+  - Flux talismans have become stacks of flux baubles, which require less skill
+    and deal more damage but each transformation lasts for only a finite amount
+    of attacks instead of indefinitely.
+  - Maw talismans have been lowered down a tier, with the maw dealing less
+    damage and healing on kills for less HP, but can now break through body
+    armour to reduce base AC by 75% instead of melding such entirely.
+  - Serpent talismans now transform the user into a two-headed snake that can
+    wear two hats (but no other equipment).
+  - Granite talismans now apply a percentage EV penalty and provide additional
+    strength in exchange for less unarmed base damage.
+  - Dragon-blood talismans (now dragon-coil talismans) now transform
+    non-draconians into golden dragons instead of fire dragons, changing the
+    corresponding resists; they also get Draconian-style breath charges for a
+    new tri-element breath, but deal less melee damage. Draconians also recharge
+    their breath much faster in dragon form.
+  - Talismans of death now uniquely require 26 Shapeshifting at minimum.
+* Talisman / randarts are notably more common throughout the game, with stones
+  made less common in exchange.
+* Talismans no longer meld Gargoyle AC and resists unless they change substances
+  entirely, and never meld away Spriggan move speed.
+* Beast talismans have been removed.
+* Acquirement now gives more out more talismans.
+* Acquirement gives less magical staves overall, but makes more randart staves.
+* Potions of degeneration are now of moonshine and solely inflict Vertigo.
+* Darts of dispersal are now darts of disjunction, which now repeatedly blink
+  a target each turn for several turns and deal damage with each blink.
+* Experience-gated evokers now appear multiple times per game, stack up to a max
+  of +5, and decrease the experience needed to gain charges with each stack.
+* Rings of slaying are no longer rarer than other rings.
+
+Monsters
+--------
+* New monsters:
+  - Alderkings, fae trees and necromantic masters of Depths.
+  - Fravashi, mid-tier warrior-summoning angels.
+  - Goblin riders, wyvern-taming cavalry for Bailies.
+  - Ironbound mechanists, dual-wielding forgewright coglins for Vaults.
+  - Nekomata, self-cloning ranged cat demons for Pan.
+  - Oni incarcerators, Manifold Assault users for Gehenna.
+  - Sphinx marauders, masters of winds and minds for Shoals and Vaults.
+  - Vampire bloodprinces, sleep-inducing lords of Crypt.
+  - Wyrmholes, terrifying relocations drakes for Depths and rarely Zot.
+* Returning monsters:
+  - hippogriffs, now nearly exclusive to bailies, now with both Warning Cry
+    and a new damaging wind spell that slowly pulls enemies in.
+  - ironbound beastmasters, now with a passive animal and slime hasting aura
+    plus the ability to throw bolas to bind foes in place.
+* New uniques:
+  - Nobody, a revenant made from countless forgotten souls, who can burn the
+    memories of their deaths to both heal and change spellsets.
+  - Sprozz, an early-game coglin forgewright who casts Clockwork Bee and
+    Nazja’s Percussive Tempering and sometimes drops a Forgecraft spellbook.
+* Apises now have a passive aura that doubles the health of other monsters.
+* Arcanists now have more health and EV.
+* Ball pythons deal less damage.
+* Bennu deal more holy damage.
+* Blood saint and Mnoleg Call of Chaos now can temporarily double monster hp.
+* Monster deep elves and orc high priests now more consistently wear body
+  armour, mostly gaining robes.
+* Creeping infernos now have a fairly large amount of health, move normally
+  towards the player, and deal more damage when they explode.
+* Crystal echidnas deal more damage and are now speed 13.
+* Crystal guardians deal more damage.
+* Elementals in general now have animal intelligence instead of being mindless.
+* Endoplasms no longer have rPois.
+* Glowing orange brains are now unblindable.
+* Iron golems now have less health and EV.
+* Mummy death curses now more frequently drain hp, and the flat damage effects
+  no longer check rTorment.
+* Mutant beasts count as chaotic.
+* Occultists now have more health and EV.
+* Player ghosts now respect the movement speed of their original species.
+* Quicksilver oozes have been renamed, rethemed, and retiled to void oozes.
+* Searing wretches can now swim across lava.
+* Simulacra can now always swim, regardless of their base type.
+* Sin beasts now come in duos in Pan.
+* Plain sphinxes are now "guardian sphinxes", are stronger overall, and no
+  longer appear in D or in Shoals.
+* Sky beasts lose electric damage and random invisibility to instead deal damage
+  depending on the number of open spaces next to what they hit in melee.
+* Thermic dynamos and undying armouries reward more experience.
+* Water elementals and elemental wellsprings are now amorphous, gaining the
+  same immunity to nets, constriction, and webs jellies have.
+* Mindless non-living monster allies consistently don't get angry at the player
+  for being hit, and do not disappear if they were summoned or constructed.
+* Removed monsters: quasits.
+
+Species
+-------
+* New species: Poltergeists, ghostly trickster whirlwinds. Features:
+  - They have the resists and immunities of being both undead and insubstantial.
+  - They have six slots that can interchangeably wield auxiliary armour (hats,
+    helmets, cloaks, scarves, gloves, or boots), but cannot wear body armour.
+  - Whenever enemies are debuffed, they gain AC scaling to their XL.
+  - At XL 13, they gain the ability to expand into a whirling cacophony,
+    noisily animating each piece of armour worn into allies that try to stay
+    close to the player and which can inflict random debuffs.
+* New species: Revenants, memory-burning mystic skeletons. Features:
+  - Whenever they cast damage-dealing spells, they automatically attack a
+    nearby monster with the highest health.
+  - At XL 3, they start gathering memories from slain foes, charges they may
+    burn away all at once to make that many damage-dealing spells cost 0 mp,
+    be easier to cast while ignoring encumbrance penalties, and get extra power.
+    Spell-activated automatic attacks during this also heal the player.
+  - At XL 3, they also gain knowledge of a random level 1 destructive spell.
+* Formicids now may wear an additional pair of gloves.
+* Merfolk Long Blades apt is lowered from +2 to +1, and their Polearms apt is
+  increased from +3 to +4.
+* Mountain Dwarf Summonings apt is lowered from 0 to -2.
+* Enhancer staves are now one-handed instead of two-handed for spriggans and
+  kobolds.
+* Vampires and ghouls have been removed.
+
+Spells
+------
+* New spell school of Forgecraft: thematically a school of constructing bombs,
+  cannons, and limited automata, mechanically a mostly-ally school more focused
+  on direct damage and blasting than Summoning, and design-wise a new means of
+  providing more cross-school spells and pivoting options.
+* New Forgecraft spells:
+  - Kinetic Grapnel (L1 FC): A weak physical projectile connected to one's
+    weapon that guarantees the next melee attack hits and deals extra damage.
+  - Construct Spike Launcher (L2 FC): Builds a spike launcher in a random
+    adjacent wall, which launches spikes at random adjacent targets.
+  - Launch Clockwork Bee (L3 FC): Targets a monster to wind up and ready a
+    clockwork bee over several turns, which can be rewound up when it collapses.
+  - Rending Blade (L4 FC / Conj): Temporarily transforms all of the caster's mp
+    into a blade that pierces through enemies whenever the caster attacks.
+  - Nazja’s Percussive Tempering (L5 FC): A healing and buffing spell for
+    Forgecraft summons that also produces an ally-avoiding physical explosion.
+  - Alistair's Walking Alembic (L5 FC / Alch): A summon that vents poisonous
+    fumes as it attacks to brew various beneficial potion effects.
+  - Fortress Blast (L6 FC): A highly-damaging blast that takes several turns to
+    charge up and pins the caster in place, but which solely scales off of AC.
+  - Forge Phalanx Beetle (L6 FC): A summon that always tries to stay by the
+    caster's side and protects them with an AC boost if adjacent.
+  - Forge Monarch Bomb (L6 FC / Fire): Creates a bomb factory that launches
+    bomblets on top of enemies, both of which only detonate on recast.
+  - Diamond Sawblades (L7 FC): Places up to four sawblades on diagonals around
+    the caster that shred everything around them each turn.
+  - Splinterfrost Shell (L7 FC / Ice): Raises up several sturdy walls around
+    the player that fire off as heavily damaging icicle salvos if broken.
+  - Platinum Paragon (L9 FC): A metallic apotheosis of a single ally that
+    replicates a given artefact weapon, blocks attacks for the caster, does
+    extra attacks with player attacks, and can hit large areas by recasting the
+    spell when charged-up.
+* The following spells have moved to Forgecraft:
+  - Summon Lightning Spire: now "Forge Lightning Spire", Summ/Air -> FC/Air.
+  - Summon Blazeheart Golem: now "Forge Blazeheart Golem", Summ/Fire -> FC/Fire.
+  - Animate Armour: now "Awaken Armour", Summ/Earth -> FC/Earth.
+  - Iskenderun's Battlesphere: L5 Conj -> L4 FC/Conj.
+  - Hoarfrost Cannonade: Alch/Ice -> FC/Ice.
+  - Spellforged Servitor: now "Spellspark Servitor", Summ/Conj -> FC/Conj.
+  - Hellfire Mortar: Fire/Earth -> FC/Fire/Earth.
+* New other spells:
+  - Eringya's Surprising Crocodile (L4 Summ): Creates temporary shallow water
+    and a lunging crocodile all at once to drag an enemy and the caster back.
+  - Summon Seismosaurus Egg (L4 Summ / Earth): Creates an egg that will hatch
+    into a mighty dinosaur if the caster stays next to it with visible enemies.
+  - Detonation Catalyst (L5 Fire / Alch): Gain a buff that makes non-cleaving
+    melee attacks explode for damage scaled to damage dealt, avoiding allies,
+    and which lasts for very little time if the user stops attacking.
+  - Sphinx Sisters (L7 Summ / Hexes) that summons a pair of riddling sphinxes,
+    one guardian and one marauder, to debilitate the enemies with hexes and
+    batter them with violent winds.
+* Spell changes:
+  * Awakened Armours now equip a replica of the body armour they're echoing.
+  * Battlespheres last longer at lower spell power, are better at pathing
+    towards their target, and will target the most proportionally damaged foe if
+    possible.
+  * Ensorcelled Hibernation's sleep no longer can be interrupted by noise or
+    failing stealth checks, and has a slightly higher minimum duration.
+  * Hellfire Mortar now scales heavily with spellpower, deals more damage,
+    has longer mortar range, and pushes back singular flying foes.
+  * Lightning Spires now target the furtherest-away foe, if possible.
+  * Maxwell's Capacitive Coupling can no longer be started without a visible
+    monster in sight of the caster.
+  * Maxwell's Portable Piledriver can now be aimed and can push a connected
+    line of lined-up enemies all at once.
+  * Mephitic Cloud is now flavoured as throwing a non-damaging flask of fumes.
+  * Mercury Vapours is now Poisonous Vapours, moved to level 1, no longer
+    inflicts Weak, inflicts less poison status, and deals a small amount of flat
+    AC-ignoring damage against targets without rPois.
+  * Permafrost Eruption's damage has been lowered.
+  * Rimeblight now chains to two other targets on cast and now reliably spreads
+    on death instead of also spreading through its explosions.
+  * Sculpt Simulacrum's simulacra now attack the turn they finish forming.
+  * Sting is now Mercury Arrow, moved to level 2, no longer inflicts the poison
+    status (but still partially checks rPois), and gains Mercury Vapours'
+    previous HD-check area-of-effect Weak status.
+  * Summon Horrible Things now has a chance to inflict a Will-lowering temporary
+    mutation with each cast.
+  * Teleport Other is now smite targetted.
+* Spells that can't miss are no longer affected by player blindness debuffs.
+* Monstrous Menagerie is removed as a player spell, but is still used by
+  Kirke.
+
+Tiles and Other Art
+-------------------
+* New tiles for existing game elements:
+  * Abilities: Accepting Makhleb's infernal marks.
+  * Features: altars to Fedhas, altars to Xom, caches of meat, granite statues
+    in Depths and Zot.
+  * Forms: Flux form tiles for humanoids, felids, and octopodes.
+  * Items: all forms of leather armour, troll leather armour randarts,
+    sacks of spiders (active and inert).
+  * Monsters: apises, boggarts, brain worms, creeping infernos, culicivora,
+    great orbs of eyes, living spells, ophanim, rakshasa, scrub nettles,
+    shapeshifters and glowing shapeshifters, sky beasts, all tengu types.
+  * Mutation icons: big wings, demonspawn demonic touch, mp-powered wands,
+    screaming, stinger, subdued magic, tendrils, pseudopods, demonspawn
+    weakness stinger, wild magic.
+  * Plants, both regular and withered.
+  * Player dolls: Coglins.
+  * The prune curse from the glaive of Prune.
+  * Ru sacrifices: sacrificed eye, sacrificed hand.
+  * Species passives: barachi hops, demigod divine attributes, djinn flat hp,
+    human explore regen, mertails.
+  * Spell components: Hoarfrost Cannonade, Hellfire Mortar.
+  * Spell icons: Blazeheart Golem, Dazzling Flash, Fulsome Fusillade, Hellfire
+    Mortar, Hoarfrost Cannonade, Lightning Spire, Magnavolt, Permafrost
+    Eruption, Spellspark Servitor, all remaining monster-only spells.
+  * Starting screen icons: high scores.
+  * Status effects: withering away.
+  * Unrands: the robe of Augmentation, Brilliance and its brand, Firestarter,
+    Punk's acid brand, the robe of Folly, the sword of the Doom Knight, and
+    the toga "Victory".
+  * Visual effects: airstrike, draining gaze, doom howl, entropic weave,
+    fire storm, fulsome fusillade, ice blasts, ignite poison, magma,
+    manifold assault, mephitic cloud, mystic blast, potion petition, sap magic,
+    sentinel's mark, wand of warping.
+  * Walls: Vaults and Trove rock.
+* Pandemonium now has unique stone wall tiles for regular floors and unique wall
+  tiles for each of the unrand Pan lord vaults.
+* Gehenna now has unique stone wall tiles.
+* Depths and Zot now have unique metal wall tiles.
+* Webtiles now has the banishment animation offline tiles uses.
+* New Oni splash screen by benadryl.
+
+Stone Soup 0.32.1 (20240925)
+----------------------------
+
+Bugfix release
+--------------
+* Fix blockable beam attacks from monster spells being blocked 100% of the
+  time.
+* 40 other bug fixes, interface improvements, and documentation updates.
+
+Stone Soup 0.32.0 (20240829)
+----------------------------
+
+Highlights
+----------
+* Beogh, Dithmenos, Yredelemnul, and Makhleb have been substantially revamped.
+* Since everybody can become orcs, reworked Mountain Dwarves replace Hill Orcs.
+* New species: Coglins, dual-wielding gizmo-inventing goblins in exosuits.
+* More new spells, aimed at new school combinations and higher levels.
+* Many more new and revamped monsters and decorations throughout the Dungeon.
+
+Artefacts
+---------
+* New and returning unrands:
+  - Returning: Brilliance, an eveningstar of foul flame, which inflicts
+    reduced damage to unholy foes and extra damage to holy foes.
+  - Returning: Sword of the Doom Knight, which loses pain brand to instead
+    make its targets lose 10% of their maximum health on hit.
+  - New: Charlatan's Orb, an orb which boosts your other skills by 20% of your
+    base Evocations but has the translocations and stealth downside of the real
+    Orb of Zot.
+  - New: Gloves of the Gadgeteer, fragile gloves that boost evoker recharge
+    rate, wand damage, and give a chance to save wand charges on use.
+* The Cloak of the Thief is now +0, but gives noise suppression instead of
+  random bursts of fog and no longer gives negative slaying.
+* Randart MP bonuses and maluses now range from 4 to 12, instead of always
+  being fixed at 9.
+
+Branches, Environment
+---------------------
+* Crypt now contains more item rewards throughout its levels.
+* Troves no longer ask Draconians to offer dragon scales.
+* Ziggurats now scale up their enemy choices and counts up much faster
+  if one dares to dive through multiple ziggurats on the same character.
+* All bazaar portals are timed now.
+* Quite a few new decorative features have been added to many a vault:
+  - Several new types of decorative statue: silver statues,
+    scintillating statues, mystic cages, and magic conduits.
+  - A new decorative wall type: bedevilled crystal.
+  - Completely-decorative caches of fruits and meat, which may occasionally
+    be snacked upon when walked over.
+  - Piles of debris, stony wreckage that crumbles away on a delay after
+    being hit.
+  - Sacred lotuses, extremely resilient but entirely harmless plants.
+* Miasma clouds deal more damage to monsters and slow them for longer.
+* Rain no longer can create deep water.
+* Skeletons no longer decay.
+
+Character
+---------
+* Only players without weapons can punch with their offhand.
+* Player constriction no longer deals ramping-up damage.
+* Removed mutations: noise dampening.
+* Undead and demonic players can wield weapons of holy wrath, but the brand is
+  disabled for them. The same applies to good god-worshipping players who wield
+  weapons of foul flame.
+* The player can now be Blinded, which gives them a flat chance to miss with
+  any dodgeable effect that increases with their distance from the target they
+  are aiming at.
+  - Wands of Light now Blind the player instead of inflicting Confusion.
+* The Frozen status now lasts a bit longer, inflicts a heavier movement penalty,
+  and no longer prevents the player from being hit with Flash Freeze.
+* Background changes:
+  - Necromancers now start with Soul Splinter instead of Necrotise, as well as
+    a dagger and knowledge of Grave Claw.
+  - Hedge Wizards now know Grave Claw instead of Cigotuvi's Dreadful Rot and
+    start with additional Conjurations and Necromancy skill.
+  - Wanderers can now start with talismans and Shapeshifting skill, and those
+    that start with throwing items will usually start with more of them. Logic
+    for giving suitable skill levels and items has been improved in multiple
+    cases.
+
+Gods
+----
+* Beogh has been completely overhauled, becoming the god of collective
+  pariahs and outcasts. All species may elect to worship Beogh and become orcs
+  when at low HP in front of orc priests. Most abilities are also changed:
+  - Orc apostles, scaling throughout the game, will challenge the player with
+    their own followers, unalterable artefact equipment, and potent mystic
+    might. Forfeiting their challenge by leaving the floor inflicts penance,
+    which only dismisses worshippers' followers and disables their invocations.
+  - Shortly after defeating apostles, worshippers can recruit up to three
+    apostles to follow them at a time. Beogh now will automatically revive those
+    apostles if they die, but only after the player gains sufficient piety.
+  - Other encountered orcs are pacified instead of recruited.
+  - Beogh gains a new 5* ability, Blood for Blood. This can only be invoked
+    on top of an orc apostle's corpse, and summons a large amount of orcs both
+    immediately around the player and around the edges of the screen over time.
+* Dithmenos has been completely overhauled, becoming the god of actors,
+  thieves, and everyone else who works in the shadows. They no longer count as
+  evil, and have replaced nearly all of their active and passive abilities.
+  - 1*: Passive noise dampening, halving all noise made around the player.
+  - 2*: A passive shadow mimic, which now casts differing spells based on the
+        spell schools of spells cast to now cover all spell types, deals more
+        damage with weapons scaling to XL, and also lingers around afterwards.
+  - 3*: Shadowslip, which instantly swaps worshippers' places with a lingering
+        shadow and misleads foes into targeting the shadow for a while instead.
+  - 4*: Aphotic Marionette, which forces an enemy with spells to instantly cast
+        random conjurations at other enemies or give buffs & summons to the
+        player.
+  - 5*: Primordial Nightfall, which reduces one's line of sight to zero, with
+        line of sight gradually coming back over the duration.
+* Yredelemnul has been significantly overhauled.
+  - Yred now uses a somewhat conventional piety system again, though followers
+    have to obey the rules of raising the black torch.
+  - Followers of Yred get an umbral aura around them that grows as they gain
+    piety, and zombies are passively animated only in the umbra aura.
+  - Yredelemnul grants the following active abilities:
+      - 0*: Raise the Black Torch, which enables piety gain, but which can only
+            be used once per floor and only lasts until the player leaves the
+            floor. Starting at 1*, this ability also summons scaling undead
+            allies.
+      - 2*: Hurl Torchlight, which mights undead while damaging most others.
+      - 4*: Bind Soul, which now temporarily flays the player until the
+            binding is successful and heavily scales the soul's HP with invo.
+      - 5*: Fathomless Shackles, which binds a large area centered on the
+            player and damages over time while vampirically draining foes.
+      - Removed abilities: Dark Bargain, Drain Life.
+* Makhleb has been significantly revamped.
+  - Minor and Major Destruction have been merged into a single ability: Unleash
+    Destruction. Earned at 2*, it costs more HP than Major Destruction, but no
+    piety.
+  - At 4* the player will receive one of 4 random upgrades to their Unleash
+    Destruction ability. These upgrades, themed after each of the 4 Hells, grant
+    additional effects and elements to your Destruction as well as allow it to
+    pierce enemies.
+  - Lesser and Greater Servant have been merged into a single ability: Infernal
+    Servant. Earned at 3*, this costs an amount of piety between Lesser and
+    Greater Servant. Many more types of demons can be summoned by this ability
+    and the quality of demon increases with Invocations skill. It is no longer
+    possible to reduce the chance of a hostile demon, but the player will always
+    receive a friendly one at the same time.
+  - At 6*, the player is offered a one-time choice between 3 different Infernal
+    Marks which they may brand themselves with. These Marks grant powerful
+    effects so long as the player continues to worship Makhleb:
+    - Mark of Haemoclasm: Gives all slain enemies a chance to explode in a
+      shower of gore upon death. This explosion may cause a chain reaction if it
+      kills something.
+    - Mark of the Legion: Replaces Infernal Servant with Infernal Legion, which
+      summons a swarm of lower-level demons over time. You may fire Unleash
+      Destruction freely through these allies.
+    - Mark of Carnage: Infernal Servants appear next to enemies instead of the
+      player and arrive in a large explosion of Destruction.
+    - Mark of Annihilation: Replaces Infernal Servant with Globe of
+      Annihilation, which fires a slow-moving homing projectile that explodes
+      in a massive blast of hellish Destruction.
+    - Mark of the Tyrant: Infernal Servants last much longer and killing enemies
+      will buff them with Haste, Might, Regeneration, or Brilliance. At high
+      Invocations skill, it becomes possible to summon even Hell Sentinels.
+    - Mark of the Celebrant: Unleash a flurry of blood arrows at nearby enemies
+      whenever the player falls below 50% of their max HP, but does not recharge
+      until they are fully healed once more.
+    - Mark of Execution: Upon killing an enemy in melee, there is a chance to
+      temporarily take on the appearance of an Executioner, gaining a strong
+      auxiliary blade attack and rampage. This effect lasts indefinitely, so
+      long as the player continues attacking.
+    - Mark of Atrocity: Both the damage and HP cost of Unleash Destruction now
+      increases with the number of times in a row it is used. Upon the 4th use
+      in a row, a huge barrage of empowered Destruction will be fired at many
+      enemies in sight.
+    - Mark of the Fanatic: Gives the player the Vessel of Slaughter ability,
+      temporarily transforming them into a demonic avatar of Makhleb and greatly
+      increasing their power and durability. But when the form ends, they will
+      be forced to fight their way out of the Crucible of Flesh as a cost!
+* Xom has received significant adjustments and many new effects.
+  - Summoned monsters (both friendly and hostile) now scale with the player's
+    XL, resulting in fewer unfair encounters at low XL and fewer harmless ones
+    at high XL. A much greater variety of creatures can now be summoned.
+  - Xom can now transport sufficiently-wealthy players to a curious bazaar where
+    an assortment of spells and consumables Xom finds amusing may be purchased
+    (as well as occasionally a chaos-branded unrand weapon).
+  - Many other new Xom effects have been added, such as planting a garden,
+    creating a safe adventurer enclosure, teaching rats how to chant Word of
+    Recall, and summoning a fleet of living Force Lance spells.
+  - Xom wrath now causes hostile effects of much greater intensity than those
+    experienced while worshipping.
+* Both Beogh and Yred's recall abilities are now instant.
+* Jiyva now prevents all harm players could do to all jellies and slimes,
+  instead of punishing them whenever they did so. Fedhas now also prevents
+  players from doing harm to friendly plants.
+* Nemelex is now a chaotic (but not evil) god.
+* Okawaru's Duel now heals the player for half their missing health when used,
+  but resets their HP and MP back to whatever they were before entering, once
+  the duel is complete. It costs half as much piety and is now usable in Sprint.
+* Qazlal's Upheaval and Disaster Area no longer hit the player nor any of
+  their elemental allies.
+* Cheibriados' Step From Time ability is now significantly more likely to result
+  in monsters wandering away from the player's location, and monsters can no
+  longer act before the player takes a subsequent action.
+* Kikubaaqudgha's Torment ability has been replaced with Sign of Ruin, which
+  applies a temporary status effect to a group of enemies that causes them to
+  suffer Draining and also one of Weak, Blind, or Slow whenever they take melee
+  damage.
+* Vehumet's range extension now applies to Hailstorm, Frozen Ramparts, Eringya's
+  Toxic Bog, and any eligible spells cast by the player's Spellforged Servitor.
+* Vehumet's second spell gift is now level 2-3 instead of 1-2.
+* The Shining One's Divine Shield ability has been reworked. It now provides a
+  100% block chance for the next several attacks after using it. Ranged
+  projectiles will be reflected and melee attackers have a high chance to become
+  blinded.
+* Makhleb, Vehumet, and the Shining One are now much more likely to restore
+  HP or MP on eligible kills made while at low piety.
+* Trog's Brothers in Arms ability no longer costs extra piety in Sprint.
+* Most gods now comment upon or otherwise influence the player's death.
+
+Interface and Options
+---------------------
+* Examining a monster with 'xv' now displays more accurate and detailed
+  information about a monster's damage (especially with weapons) and your chance
+  to hit them.
+
+Items
+-----
+* New evoker: Gell's Gravitambourine, which pulls all monsters in a large
+  radius close together and then binds them in place for several turns.
+* Dispersal darts are now much more likely to blink their targets away
+  from the thrower.
+* Condenser vanes now reroll misery clouds if the good gods would block
+  their creation, rather than placing nothing as a result.
+* Randart launchers can now generate with Chaos or Holy brands.
+
+Lua
+---
+* A new crawl.stack() function that returns a backtrace string for either the
+  current lua execution stack or that of a coroutine given as an argument.
+
+Monsters
+--------
+* Uniques:
+  - Revamped: Arachne has been exiled out of the Spider Nest, now appearing
+    a bit later in games without Spider's Nest, with a Greater Ensnare spell
+    and an orb spider band.
+  - Revamped: Blork the orc is now Blorkula the Orcula, both vampire and orc.
+    He now casts a wider spread of conjurations and can delay death by
+    becoming a rainbow swarm of vampire bats.
+  - Revamped: Wiglaf has returned, gaining a randart hat, and dropping Okawaru
+    invocations of Haste for Hellfire Mortar.
+  - New: Xak'krixis, a formicid Royal Expeditionary Alchemist, found solely in
+    the Spider Nest. They have Ignite Poison and a version of Fulminant Prism
+    that doesn't hurt allies.
+  - Reflavoured: Nergalle is now an archivist, and Ijyb is now an ex-Coglin
+    artificer.
+* New monsters:
+  - Marrowcudas, early-D skeleton fish that summon swarms of themselves
+    whenever they hit foes.
+  - Obsidian bats, Orcish Mines stone bats which summon demonic animals
+    whenever they hit foes.
+  - Polterguardians, Vaults geists that give their allies Repel Missiles.
+  - Scrub nettles, which fire partially-irresistible poison stings.
+  - Thermic dynamos, Elven Halls vortex-engines that wield both hits and
+    rebounding bolts of fire and ice.
+  - Undying armouries, late Vaults terrors that hurl dancing weapons and
+    grant temporary copies of the same weapon to their allies.
+* Other monster changes:
+  - Arcanists now cast Searing Ray instead of Force Lance.
+  - Crystal guardians and crystal echidnas no longer fire rebounding bolts of
+    fire or ice, and instead have crystallizing shots that inflict Vitrify.
+  - Deep elf elementalists cast Hoarfrost Cannonade instead of Freezing Cloud.
+  - Deep elf high priests give a long duration brilliance buff to every ally
+    in their sight, rather than using an aura of brilliance.
+  - Demonspawn Black Suns have been renamed to Soul Scholars and their Black
+    Mark spell has been replaced with Sign of Ruin (which functions like the new
+    Kikubaaqudgha invocation).
+  - Demonspawn corrupters now summon thunderhulks instead of vault sentinels.
+  - Draconian monster adjustments: yellow draconians have acidic bites,
+    white draconians have more damaging breath, and stormcallers no longer are
+    hurt by their own Upheavals.
+  - Glowing orange brains are now reluctant to move closer to their foes and
+    having an innate aura of brilliance affecting their allies.
+  - Guardian serpents and draconian shifters' Blink Allies Encircling now
+    blinks over 3 to 6 allies as is possible, instead of always 8.
+  - Hell beasts have become sin beasts, gaining HD and antimagic attacks.
+    Geryon's (hell -> sin) beast summoning has been weakened in exchange.
+  - Monster shadows are now called shadowghasts.
+  - Necrophages are weaker and now only appear from Yred's summonings.
+  - Norris now casts Draining Gaze instead of Brain Bite.
+  - Ophanim now passively irresistibly inflict Mark on all those they see.
+  - Worldbinders now summon ironbound frosthearts instead of thunderhulks and
+    their summons have a longer duration.
+  - The Serpent of Hell has been adjusted to have more appropriate breath
+    attacks in Dis, Gehenna, and Tartarus.
+
+* Monster constriction is now more difficult to escape via moving, but blinks
+  now always work as an escape.
+* Monster repel missiles now acts as a flat +15 effective EV against
+  projectiles, rather than scaling heavily to the monster's own EV.
+* Player ghosts now can cast many additional low-level and mid-level spells.
+* Monsters put to sleep through effects like Ensorcelled Hibernation cannot be
+  woken by any means until after the player's next action.
+* Removed monsters: burning bushes, lorocyprocas.
+
+Species
+-------
+* New species: Coglins, goblins in mechanical exoskeletons. Features:
+  - Their exoskeletons allow them to dual wield, but innately take a few
+    swings to rev up to normal damage.
+  - They can't wear jewellery, but at XL 14 they can choose to invent one of
+    three gizmos that passively provide resists and unique benefits.
+* Returning species: Since all species can become orcs, Hill Orcs swap out with
+  Mountain Dwarves, with similar but less skewed apts and stats. New features:
+  - They ignore half of the spellcasting penalty heavy armour would inflict.
+  - They can enchant randart equipment up to the base equipment's default
+    enchantment maximum.
+* Draconian breaths have been revamped: most effects have been replaced for
+  much stronger and flashier effects, but now use a limited number of charges
+  refilled by gaining experience instead of coming back on a breath timer.
+  - Red draconians breathe penetrating bolts that explode on each hit.
+  - White draconians breathe high-damage penetrating bolts that turn defeated
+    foes into blocks of ice.
+  - Black draconians breathe projectiles that chain in a connected group.
+  - Grey draconians now have mud immunity and breathe large mud blasts.
+  - Green breathe now get additional noxious clouds alongside the main path.
+  - Yellow draconians breathe a penetrating bolt that leaves acidic clouds.
+  - Purple draconians breathe an explosion of both dispelling and antimagic.
+  - Pale draconians now deal fairly more impact damage with their steam breath.
+* Deep Elves now regenerate MP more rapidly and their Air Magic apt has been
+  raised from 0 to +1.
+* Formicid Translocations apt raised from -1 to +2.
+* New Demonspawn mutation: Foul Shadow, which wreathes the player in umbra to
+  reduce monster accuracy and increases stealth, and also burns attackers in
+  melee range with foul flame.
+
+Spells
+------
+* New spells:
+  - Soul Splinter (L1 Necro): Force a tiny fragment of an enemy's soul from
+    their body, weakening them and creating a short-lived soul wisp ally.
+  - Grave Claw (L2 Necro): Skewers an enemy on shards of bone, dealing
+    unavoidable damage and briefly preventing them from moving. It uses the
+    malice of the recently dead as ammunition and can only be recharged by
+    slaying living beings.
+  - Maxwell's Portable Piledriver (L3 Tloc): Grabs an adjacent foe and hurls
+    both you and it forward, inflicting damage if they collide with something
+    solid in the process.
+  - Cigotuvi's Putrefaction (L4 Necro / Air): Causes a heavily wounded living
+    monster to spew a large amount of miasma clouds over several turns, but
+    drains the caster.
+  - Hoarfrost Cannonade (L5 Ice / Alch): Summons two transient icy cannons
+    that deal damage, slow down movement, and eventually (safely) explode.
+  - Gell's Gavotte (L6 Tloc): Pulls the player and everybody else in sight
+    four tiles in a chosen direction, damaging those flung into solid objects.
+  - Permafrost Eruption (L6 Ice / Earth): Creates an explosion of rock and ice
+    on top of the densest cluster of enemies in sight.
+  - Hellfire Mortar (L7 Fire / Earth): Temporarily digs out a river of lava,
+    then deploys an auto-firing magma cannon to float down that river.
+  - Magnavolt (L7 Air / Earth): Magnetises enemies, making them lose all EV and
+    drop magnetised vortices on death, then zaps every magnetised foe in sight.
+  - Rimeblight (L7 Ice / Necro): Inflicts a plague on enemies that spreads
+    through icy explosions, which can instantly kill foes at low health.
+  - Fulsome Fusillade (L8 Conj / Alch): Rains reagent explosions of random
+    elements on top of random foes, inflicting random debuffs if they overlap.
+* Teleport Other now tries to teleport affected monsters out of the caster's
+  sight.
+* Players with Spellforged Servitor memorised now get an Imbue Servitor ability
+  that allows you to choose which compatible spell the servitor will cast.
+* Manifold Assault has moved from L4 to L7, no longer misses its strikes, and
+  hits 4 to 12 foes at once instead of 2 to 4.
+* Blazeheart Golem now scales properly with spellpower.
+* Polar Vortex no longer damages enemies outside the player's line-of-sight.
+* Animated Armours now gain the resists from their armour base type.
+* The Dryad created by Summon Forest now avoids moving towards hostile
+  monsters.
+* Removed spells: Necrotise, Cigotuvi's Dreadful Rot, Gell's Gravitas.
+
+Tiles and Other Art
+-------------------
+* New tiles for existing game elements:
+  * Dozens of monster-only spells.
+  * Dozens of mutation icons.
+  * Several monster-specific metal spell effects.
+  * The Alchemist starting screen icon.
+  * Boulders from Brom's Barrelling Boulder.
+  * Box of beasts & the tin of tremorstones (now with inert and usable splits).
+  * Calcifying dust clouds.
+  * Call Canine Familiar's spell icon.
+  * Crystal walls in Zot.
+  * Formless jellyfish.
+  * Jiyva's altar.
+  * Yred's Recall tile.
+
 Stone Soup 0.31 (20240119)
 --------------------------
 
@@ -952,7 +2891,7 @@ Items
     * Mayhem: chance to frenzy a monster in sight after a kill, causing them
       to wildly attack friends and foes alike ala the Discord spell.
     * Guile: reduces Will by ++ for both the wearer and those they try to hex.
-    * energy: gives a source of passive channeling, which gives a chance to
+    * energy: gives a source of passive channelling, which gives a chance to
       refund the MP of a cast spell and a chance to backfire. Backfires cause
       confusion or Int drain. Scales with Evocations.
 * New glove ego: infusion, spending 1 MP per melee hit to add extra damage.
@@ -1008,7 +2947,7 @@ Items
     petrified, or asleep, halving the damage received for the duration.
   - Lear's Hauberk is reduced to +18 (was +27).
   - The trident of the Octopus King loses +Will.
-  - Wucad Mu now counts as 1.5 sources of channeling. This means it is 1.5x as
+  - Wucad Mu now counts as 1.5 sources of channelling. This means it is 1.5x as
     likely to refund MP, and the probability of backfiring is reduced.
   - The robe of Misfortune loses Contam and Drain.
 
@@ -1069,7 +3008,7 @@ Spells
 * New spell: Scorch (L2 Fire). Hits a random enemy within 3 tiles, dealing fire
   damage and (if damage is dealt) applying short term rF- to the foe.
 * New spell: Flame Wave (L4 Conjuration/Fire). Burns adjacent creatures, then
-  when channeled by hitting '.' (like Searing Ray), repeatedly hits enemies in
+  when channelled by hitting '.' (like Searing Ray), repeatedly hits enemies in
   an increasing radius.
 * New spell: Enfeeble (L7 Hexes). Enfeeble irresistibly applies weakness and
   antimagic to a single foe. Targets that fail a Willpower check are also dazed
@@ -1525,7 +3464,7 @@ Items
     effect.
   - The ratskin cloak is changed from +Rats to *Rats, spawning rats when the
     player is hit.
-  - Wucad Mu no longer provides evocable channeling. Instead, with a chance
+  - Wucad Mu no longer provides evocable channelling. Instead, with a chance
     depending on evocations, it refunds the MP cost of the spell. There is a
     chance of confusion or intelligence drain (which scales on spell cost and
     evocations skill) when a spell is refunded.
@@ -3166,7 +5105,7 @@ Gods
 * New temple god: Pakellas the Inventive.
   - Grants MP on kills and passive wand charge identification. MP gained while
     full will eventually be turned into potions of magic.
-  - Blocks MP regeneration and hates channeling.
+  - Blocks MP regeneration and hates channelling.
   - Gifts wands, rods and miscellaneous evokables.
   - 1*: Quick Charge: uses a portion of current MP to recharge a wand or rod.
   - 3*: Device Surge: spends variable MP to apply power enhancers to your next
@@ -5151,7 +7090,7 @@ Items
 * Lear's chain mail is now Lear's hauberk - a +27 chain mail that covers
   all armour slots other than shields and cloaks.
 * The staves of energy eliminates 100% of spell hunger again, and includes
-  the now-gone staff of channeling as well.
+  the now-gone staff of channelling as well.
 * The staff of power scales with your maximum magic power.
 * Box of beasts has been reworked:
     - Has a fixed, random number of charges between 5 and 15 inclusive.
@@ -6706,7 +8645,7 @@ Items
 * ?EWII may uncurse blowguns.
 * Remove nutrition on hit for vampiric weapons.
 * Make Evocations skill help with ball of seeing radius.
-* Disallow use of staff of channeling when starving.
+* Disallow use of staff of channelling when starving.
 * Give missiles of flame/frost some bonus damage.
 * Add noise to missiles.
 * Make wield mass check apply to all items.
@@ -6720,7 +8659,7 @@ Items
 * Make ball of energy stat loss now drains between 1 and 2/3 max Int.
 * Improve some unrandart weapons: add brands, more damage.
 * Improve Maxwell's Patent Armour: AC+15, +preservation ego, +MR.
-* Improve Staff of Wucad Mu: remove miscast effects except for when channeling.
+* Improve Staff of Wucad Mu: remove miscast effects except for when channelling.
 * Make potions of experience give some xp for skills as well.
 * Fix acquirement hardly ever generating "plain" crystal plates and dragon
   armour.
@@ -7324,7 +9263,7 @@ Disclaimer: These are merely the highlights, not an exhaustive list of changes.
 * Greatly tweak ice cave vaults.
 * Some other vault tweaks.
 * All worms except brain worm and all wasps are now mindless.
-* Demonspawn Troggies don't get Channeling anymore.
+* Demonspawn Troggies don't get Channelling anymore.
 * Z does not show spell list automatically anymore.
 * Added an option "darken_beyond_range" (defaults to true) for spell ranges.
 * Default "force_more_message = You fall through a shaft" to true.
@@ -7516,7 +9455,7 @@ Items
 * Book acquirements are much more random and may yield manuals.
 * Missile enchantment decreases chance of destruction on impact.
 * Freezing weapons can slow cold-blooded monsters.
-* The staff of channeling trains Evocations.
+* The staff of channelling trains Evocations.
 * Potions of magic no longer increase maximal magic points and are more common.
 * Item descriptions mention enchantment/charging limits.
 * Randarts get their known properties autoinscribed.

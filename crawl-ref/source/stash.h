@@ -10,11 +10,18 @@
 #include <vector>
 
 #include "shopping.h"
-#include "trap-type.h"
 
 class input_history;
 class reader;
 class writer;
+struct map_cell;
+
+enum stash_sort_mode
+{
+    STASH_SORT_TYPE,
+    STASH_SORT_NAME,
+    STASH_SORT_DIST,
+};
 
 struct stash_search_result;
 class Stash
@@ -24,11 +31,9 @@ public:
     Stash(const Stash &) = default;
     Stash& operator=(const Stash &) = default;
 
-    static bool is_boring_feature(dungeon_feature_type feat);
-
     static string stash_item_name(const item_def &item);
-    void update();
-    bool unmark_trapping_nets();
+    void update_features();
+    void update_items();
     void save(writer&) const;
     void load(reader&);
 
@@ -60,6 +65,8 @@ public:
 
     bool is_visited() const {  return visited; }
 
+    void populate_map_cell_with_item(map_cell& cell);
+
 private:
     void _update_corpses(int rot_time);
     void _update_identification();
@@ -70,9 +77,12 @@ private:
     coord_def pos;
     dungeon_feature_type feat;
     string feat_desc; // Only for interesting features.
-    trap_type trap;
 
     vector<item_def> items;
+    bool has_special;       // Whether a branded item is anywhere in this stack
+    bool has_artefact;      // Whether an artefact is anywhere in this stack
+    bool special_in_stack;  // Whether a branded item is below the top item in this stack
+    bool artefact_in_stack; // Whether an artefact is below the top item in this stack
 
     static bool are_items_same(const item_def &, const item_def &,
                                bool exact = false);
@@ -144,9 +154,6 @@ struct stash_search_result
     // Type of feature, if this result is for a feature.
     dungeon_feature_type feat;
 
-    // Type of trap, if this result is for a trap.
-    trap_type trap;
-
     // Whether the found items are in the player's inventory.
     bool in_inventory;
 
@@ -156,7 +163,7 @@ struct stash_search_result
 
     stash_search_result() : pos(), player_distance(0), match_type(), match(),
                             primary_sort(), item(), shop(nullptr), feat(),
-                            trap(TRAP_UNASSIGNED), in_inventory(false),
+                            in_inventory(false),
                             duplicates(0), duplicate_piles(0)
     {
     }
@@ -182,11 +189,8 @@ public:
     void get_matching_stashes(const base_pattern &search,
                               vector<stash_search_result> &results) const;
 
-    // Update stash at (x,y).
-    bool  update_stash(const coord_def& c);
-
-    // Mark nets at (x,y) as no longer trapping an actor.
-    bool unmark_trapping_nets(const coord_def &c);
+    void update_feature_stash(coord_def pos);
+    void update_item_stash(coord_def pos);
 
     // Returns true if the square at c contains potentially interesting
     // swag that merits a personal visit (for EXPLORE_GREEDY).
@@ -196,8 +200,6 @@ public:
     // Returns true if the items at c are not fully known to the stash-tracker
     // and the items are not all handled by autopickup.
     bool  needs_stop(const coord_def &c) const;
-
-    void  add_stash(coord_def p);
 
     void  kill_stash(const Stash &s);
     void  move_stash(const coord_def& from, const coord_def& to);
@@ -254,17 +256,10 @@ public:
     void update_corpses();
     void update_identification();
 
-    void update_visible_stashes();
-
-    // Update stash at (x,y) on current level, returning true if a stash was
-    // updated.
-    bool update_stash(const coord_def& c);
+    void update_feature_stash(coord_def pos);
+    void update_item_stash(coord_def pos);
     void move_stash(const coord_def& from, const coord_def& to);
-
-    // Mark nets at (x,y) on current level as no longer trapping an actor.
-    bool unmark_trapping_nets(const coord_def &c);
-
-    void add_stash(coord_def p);
+    void kill_stash(coord_def pos);
 
     void save(writer&) const;
     void load(reader&);
@@ -279,7 +274,7 @@ private:
                               vector<stash_search_result> &results,
                               bool curr_lev = false) const;
     bool display_search_results(vector<stash_search_result> &results,
-                                bool& sort_by_dist,
+                                stash_sort_mode& sort_mode,
                                 bool& filter_useless,
                                 bool& default_execute,
                                 base_pattern* search,
@@ -292,6 +287,8 @@ private:
     stash_levels_t levels;
 
     int last_corpse_update;
+
+    LevelStashes* cached_current_level = nullptr;
 
     friend class ST_ItemIterator;
 };
@@ -330,10 +327,11 @@ private:
 
 extern StashTracker StashTrack;
 
-void maybe_update_stashes();
 bool is_stash(const coord_def& c);
 string get_stash_desc(const coord_def& c);
 void describe_stash(const coord_def& c);
+
+void populate_map_cell_with_item(const coord_def& c, map_cell& cell);
 
 vector<item_def> item_list_in_stash(const coord_def& pos);
 

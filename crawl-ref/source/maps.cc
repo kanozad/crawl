@@ -190,19 +190,22 @@ static bool _resolve_map_lua(map_def &map)
 #endif
         crawl_state.last_builder_error = err;
         crawl_state.last_builder_error_fatal = true;
-        mprf(MSGCH_ERROR, "Fatal lua error: %s", err.c_str());
+
+        // Modes like mapstat/objstat that put errors on stderr need to see the
+        // per-iteration seed.
+        string seed_inf = "";
+        if (msg::uses_stderr(MSGCH_ERROR))
+            seed_inf = make_stringf(" in seed %" PRIu64, crawl_state.seed);
+        mprf(MSGCH_ERROR, "Fatal lua error%s: %s", seed_inf.c_str(),
+             err.c_str());
+        // If we're using stderr, we don't have a morgue, so any dlua stack
+        // trace should also go to stderr.
+        if (msg::uses_stderr(MSGCH_ERROR) && !dlua_errors.empty())
+            mprf(MSGCH_ERROR, "\n%s", dlua_errors.back().stack_trace.c_str());
         return false;
     }
 
     map.fixup();
-    err = map.resolve();
-    if (!err.empty())
-    {
-        crawl_state.last_builder_error = err;
-        crawl_state.last_builder_error_fatal = true;
-        mprf(MSGCH_ERROR, "Map resolution error: %s", err.c_str());
-        return false;
-    }
 
     // this is non-fatal: maps use validation to enforce basic placement
     // constraints, and a failure here should mean retrying
@@ -885,7 +888,7 @@ bool map_selector::depth_selectable(const map_def &mapdef) const
            && !mapdef.has_tag("tutorial")
            && (!mapdef.has_tag_prefix("temple_")
                || !_overflow_range(place)
-                  && mapdef.has_tag_prefix("uniq_altar_"))
+                  && mapdef.has_tag_prefix("buniq_altar_"))
            && _map_matches_species(mapdef)
            && (!check_layout || _map_matches_layout_type(mapdef));
 }
@@ -1286,6 +1289,7 @@ static bool verify_file_version(const string &file, time_t mtime)
     try
     {
         reader inf(fp);
+        inf.set_safe_read(true);
         const auto version = get_save_version(inf);
         const auto major = version.major, minor = version.minor;
         const int8_t word = unmarshallByte(inf);
@@ -1296,7 +1300,7 @@ static bool verify_file_version(const string &file, time_t mtime)
                && word == WORD_LEN
                && t == mtime;
     }
-    catch (short_read_exception &E)
+    catch (const short_read_exception&)
     {
         fclose(fp);
         return false;
@@ -1317,9 +1321,51 @@ static bool _load_map_index(const string& cache, const string &base,
                             time_t mtime)
 {
     // If there's a global prelude, load that first.
-    if (FILE *fp = fopen_u((base + ".lux").c_str(), "rb"))
+    const string luxfile = base + ".lux";
+    if (FILE *fp = fopen_u(luxfile.c_str(), "rb"))
+    {
+        try
+        {
+            reader inf(fp, TAG_MINOR_VERSION);
+            inf.set_safe_read(true);
+            const auto version = get_save_version(inf);
+            const auto major = version.major, minor = version.minor;
+            int8_t word = unmarshallByte(inf);
+            int64_t t = unmarshallSigned(inf);
+            if (major != TAG_MAJOR_VERSION || minor > TAG_MINOR_VERSION
+                || word != WORD_LEN || t != mtime)
+            {
+                fclose(fp);
+                return false;
+            }
+
+#if TAG_MAJOR_VERSION == 34
+            // Throw out des cache with bytecode generated under Lua 5.1.
+            if (minor < TAG_MINOR_LUA_5_4)
+                return false;
+
+#endif
+            lc_global_prelude.read(inf);
+        }
+        catch (const short_read_exception&)
+        {
+            end(1, false, "Des cache file %s is truncated", luxfile.c_str());
+        }
+        fclose(fp);
+
+        global_preludes.push_back(lc_global_prelude);
+    }
+
+    const string idxfile = base + ".idx";
+    FILE* fp = fopen_u(idxfile.c_str(), "rb");
+    if (!fp)
+        end(1, true, "Unable to read %s", idxfile.c_str());
+
+    try
     {
         reader inf(fp, TAG_MINOR_VERSION);
+        inf.set_safe_read(true);
+        // Re-check version, might have been modified in the meantime.
         const auto version = get_save_version(inf);
         const auto major = version.major, minor = version.minor;
         int8_t word = unmarshallByte(inf);
@@ -1330,47 +1376,29 @@ static bool _load_map_index(const string& cache, const string &base,
             return false;
         }
 
-        lc_global_prelude.read(inf);
-        fclose(fp);
-
-        global_preludes.push_back(lc_global_prelude);
-    }
-
-    FILE* fp = fopen_u((base + ".idx").c_str(), "rb");
-    if (!fp)
-        end(1, true, "Unable to read %s", (base + ".idx").c_str());
-
-    reader inf(fp, TAG_MINOR_VERSION);
-    // Re-check version, might have been modified in the meantime.
-    const auto version = get_save_version(inf);
-    const auto major = version.major, minor = version.minor;
-    int8_t word = unmarshallByte(inf);
-    int64_t t = unmarshallSigned(inf);
-    if (major != TAG_MAJOR_VERSION || minor > TAG_MINOR_VERSION
-        || word != WORD_LEN || t != mtime)
-    {
-        return false;
-    }
-
 #if TAG_MAJOR_VERSION == 34
-    // Throw out indices that could have CHANCE priority entirely.
-    if (minor < TAG_MINOR_NO_PRIORITY)
-        return false;
+        // Throw out des cache with bytecode generated under Lua 5.1.
+        if (minor < TAG_MINOR_LUA_5_4)
+            return false;
 #endif
+        const int nmaps = unmarshallShort(inf);
+        const int nexist = vdefs.size();
+        vdefs.resize(nexist + nmaps, map_def());
+        for (int i = 0; i < nmaps; ++i)
+        {
+            map_def &vdef(vdefs[nexist + i]);
+            vdef.read_index(inf);
+            vdef.description = unmarshallString(inf);
+            vdef.order = unmarshallInt(inf);
 
-    const int nmaps = unmarshallShort(inf);
-    const int nexist = vdefs.size();
-    vdefs.resize(nexist + nmaps, map_def());
-    for (int i = 0; i < nmaps; ++i)
+            vdef.set_file(cache);
+            lc_loaded_maps[vdef.name] = vdef.place_loaded_from;
+            vdef.place_loaded_from.clear();
+        }
+    }
+    catch (const short_read_exception&)
     {
-        map_def &vdef(vdefs[nexist + i]);
-        vdef.read_index(inf);
-        vdef.description = unmarshallString(inf);
-        vdef.order = unmarshallInt(inf);
-
-        vdef.set_file(cache);
-        lc_loaded_maps[vdef.name] = vdef.place_loaded_from;
-        vdef.place_loaded_from.clear();
+        end(1, false, "Des cache file %s is truncated", idxfile.c_str());
     }
     fclose(fp);
 
@@ -1387,11 +1415,8 @@ static bool _load_map_cache(const string &filename, const string &cachename)
 
     file_lock deslock(descache_base + ".lk", "rb", false);
 
-    time_t mtime = file_modtime(filename);
-    string file_idx = descache_base + ".idx";
-    string file_dsc = descache_base + ".dsc";
-
     // What's the point in checking these twice (here and in load_ma_index)?
+    time_t mtime = file_modtime(filename);
     if (!_verify_map_index(descache_base, mtime)
         || !_verify_map_full(descache_base, mtime))
     {
@@ -1399,6 +1424,31 @@ static bool _load_map_cache(const string &filename, const string &cachename)
     }
 
     return _load_map_index(cachename, descache_base, mtime);
+}
+
+static string _cache_tmp_path(const string &file)
+{
+    return file + ".tmp";
+}
+
+// Helpers for atomic writes using temporary files. We open the file with
+// _open_atomic_file, then after all writes close it with _close_atomic_file.
+static FILE *_open_atomic_file(const string &file)
+{
+    string tmp_name = _cache_tmp_path(file);
+    FILE *fp = fopen_u(tmp_name.c_str(), "wb");
+    if (!fp)
+        end(1, true, "Failed to open %s for writing", tmp_name.c_str());
+    return fp;
+}
+
+static void _close_atomic_file(FILE *fp, const string &file)
+{
+    const string tmp_name = _cache_tmp_path(file);
+    if (fclose(fp) != 0)
+        end(1, true, "Error writing to %s", tmp_name.c_str());
+    if (rename_u(tmp_name.c_str(), file.c_str()) != 0)
+        end(1, true, "Failed to rename %s to %s", tmp_name.c_str(), file.c_str());
 }
 
 static void _write_map_prelude(const string &filebase, time_t mtime)
@@ -1410,22 +1460,20 @@ static void _write_map_prelude(const string &filebase, time_t mtime)
         return;
     }
 
-    FILE *fp = fopen_u(luafile.c_str(), "wb");
+    FILE *fp = _open_atomic_file(luafile);
     writer outf(luafile, fp);
     write_save_version(outf, save_version::current());
     marshallByte(outf, WORD_LEN);
     marshallSigned(outf, mtime);
     lc_global_prelude.write(outf);
-    fclose(fp);
+    _close_atomic_file(fp, luafile);
 }
 
 static void _write_map_full(const string &filebase, size_t vs, size_t ve,
                             time_t mtime)
 {
     const string cfile = filebase + ".dsc";
-    FILE *fp = fopen_u(cfile.c_str(), "wb");
-    if (!fp)
-        end(1, true, "Unable to open %s for writing", cfile.c_str());
+    FILE *fp = _open_atomic_file(cfile);
 
     writer outf(cfile, fp);
     write_save_version(outf, save_version::current());
@@ -1433,16 +1481,14 @@ static void _write_map_full(const string &filebase, size_t vs, size_t ve,
     marshallSigned(outf, mtime);
     for (size_t i = vs; i < ve; ++i)
         vdefs[i].write_full(outf);
-    fclose(fp);
+    _close_atomic_file(fp, cfile);
 }
 
 static void _write_map_index(const string &filebase, size_t vs, size_t ve,
                              time_t mtime)
 {
     const string cfile = filebase + ".idx";
-    FILE *fp = fopen_u(cfile.c_str(), "wb");
-    if (!fp)
-        end(1, true, "Unable to open %s for writing", cfile.c_str());
+    FILE *fp = _open_atomic_file(cfile);
 
     writer outf(cfile, fp);
     write_save_version(outf, save_version::current());
@@ -1457,7 +1503,7 @@ static void _write_map_index(const string &filebase, size_t vs, size_t ve,
         vdefs[i].place_loaded_from.clear();
         vdefs[i].strip();
     }
-    fclose(fp);
+    _close_atomic_file(fp, cfile);
 }
 
 static void _write_map_cache(const string &filename, size_t vs, size_t ve,
@@ -1489,7 +1535,7 @@ static void _parse_maps(const string &s)
     if (!dat)
         end(1, true, "Failed to open %s for reading", s.c_str());
 
-#ifdef DEBUG_DIAGNOSTICS
+#if defined(DEBUG_DIAGNOSTICS) && !(defined(TARGET_COMPILER_VC) && defined(USE_TILE))
     printf("Regenerating des: %s\n", s.c_str());
 #endif
     // won't be seen by the user unless they look for it
@@ -1589,8 +1635,19 @@ void run_map_local_preludes()
             string err = vdef.run_lua(true);
             if (!err.empty())
             {
-                mprf(MSGCH_ERROR, "Lua error (map %s): %s",
-                     vdef.name.c_str(), err.c_str());
+                string seed_inf = "";
+                if (msg::uses_stderr(MSGCH_ERROR))
+                {
+                    seed_inf = make_stringf(" in seed %" PRIu64,
+                                            crawl_state.seed);
+                }
+                mprf(MSGCH_ERROR, "Lua error (map %s)%s: %s",
+                     vdef.name.c_str(), seed_inf.c_str(), err.c_str());
+                if (msg::uses_stderr(MSGCH_ERROR) && !dlua_errors.empty())
+                {
+                    mprf(MSGCH_ERROR, "\n%s",
+                         dlua_errors.back().stack_trace.c_str());
+                }
             }
         }
     }

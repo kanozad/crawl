@@ -27,7 +27,7 @@ local function test_losight_symmetry()
   -- For each position in LOS, jump to that position and make sure we
   -- can see the original spot.
   for _, spot in ipairs(visible_spots) do
-    local x, y = unpack(spot)
+    local x, y = table.unpack(spot)
     you.moveto(x, y)
     if not you.see_cell(you_x, you_y) then
       -- Draw the view to show the problem.
@@ -50,7 +50,7 @@ local function run_los_tests(depth, nlevels, tests_per_level)
   debug.goto_place(place)
 
   for lev_i = 1, nlevels do
-    debug.flush_map_memory()
+    debug.reset_player_data()
     debug.generate_level()
     for t_i = 1, tests_per_level do
       test_losight_symmetry()

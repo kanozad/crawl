@@ -5,6 +5,8 @@
 
 #pragma once
 
+#include "actor.h"
+#include "coord-def.h"
 #include "monster-type.h"
 
 class monster;
@@ -21,7 +23,7 @@ monster_type mons_tentacle_parent_type(const monster* mons);
 monster_type mons_tentacle_child_type(const monster* mons);
 
 bool mons_tentacle_adjacent(const monster* parent, const monster* child);
-const monster& get_tentacle_head(const monster& mon);
+monster& get_tentacle_head(const monster& mon);
 
 void move_solo_tentacle(monster* tentacle);
 void move_child_tentacles(monster * kraken);
@@ -30,3 +32,6 @@ bool destroy_tentacle(monster* head);
 
 int mons_available_tentacles(monster* head);
 void mons_create_tentacles(monster* head);
+
+coord_def tree_anchor_pos(const coord_def vine_pos);
+void reanchor_or_destroy_vines(const coord_def tree_pos, actor *agent);

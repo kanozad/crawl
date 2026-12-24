@@ -26,6 +26,7 @@
 #include "stairs.h"
 #include "state.h"
 #include "stringutil.h"
+#include "tile-env.h"
 #include "tileview.h"
 #include "unique-creature-list-type.h"
 #include "unwind.h"
@@ -91,10 +92,10 @@ LUAFN(debug_enter_dungeon)
 LUAWRAP(debug_down_stairs, down_stairs(DNGN_STONE_STAIRS_DOWN_I))
 LUAWRAP(debug_up_stairs, up_stairs(DNGN_STONE_STAIRS_UP_I))
 
-LUAFN(debug_flush_map_memory)
+LUAFN(debug_reset_player_data)
 {
     UNUSED(ls);
-    dgn_flush_map_memory();
+    dgn_reset_player_data();
     init_level_connectivity();
     return 0;
 }
@@ -103,6 +104,8 @@ LUAFN(debug_generate_level)
 {
     msg::suppress mx;
     env.map_knowledge.init(map_cell());
+    env.map_forgotten.reset();
+    tile_env.remembered_flavour.reset();
     los_changed();
     tile_init_default_flavour();
     tile_clear_flavour();
@@ -211,8 +214,7 @@ LUAFN(debug_cull_monsters)
         if (you.see_cell(mi->pos()))
             continue;
 
-        mi->flags |= MF_HARD_RESET;
-        monster_die(**mi, KILL_DISMISSED, NON_MONSTER);
+        monster_die(**mi, KILL_RESET, NON_MONSTER);
     }
 
     return 0;
@@ -227,10 +229,7 @@ LUAFN(debug_dismiss_adjacent)
         monster* mon = monster_at(*ai);
 
         if (mon)
-        {
-            mon->flags |= MF_HARD_RESET;
-            monster_die(*mon, KILL_DISMISSED, NON_MONSTER);
-        }
+            monster_die(*mon, KILL_RESET, NON_MONSTER);
     }
 
     return 0;
@@ -243,10 +242,7 @@ LUAFN(debug_dismiss_monsters)
     for (monster_iterator mi; mi; ++mi)
     {
         if (mi)
-        {
-            mi->flags |= MF_HARD_RESET;
-            monster_die(**mi, KILL_DISMISSED, NON_MONSTER);
-        }
+            monster_die(**mi, KILL_RESET, NON_MONSTER);
     }
 
     return 0;
@@ -461,7 +457,7 @@ LUAFN(debug_check_moncasts)
             continue;
         // we need to reset the foe each time: some spells (e.g. lesser
         // and greater healing) could change it.
-        if (m2)
+        if (m2 && !mons_aligned(m1, m2))
             m1->foe = m2->mindex();
         else
             m1->foe = MHITNOT;
@@ -470,18 +466,23 @@ LUAFN(debug_check_moncasts)
         dprf("Forcing %s to cast %s", m1->name(DESC_THE, true).c_str(),
                                                 spell_title(spell));
         handle_mon_spell(m1);
+
+        // Heal 'target' after each spell, to make sure we don't kill it in the
+        // process of testing.
+        if (m2)
+            m2->heal(10000);
     }
     return 1;
 }
 
-const struct luaL_reg debug_dlib[] =
+const struct luaL_Reg debug_dlib[] =
 {
 { "goto_place", debug_goto_place },
 { "dungeon_setup", debug_dungeon_setup },
 { "enter_dungeon", debug_enter_dungeon },
 { "down_stairs", debug_down_stairs },
 { "up_stairs", debug_up_stairs },
-{ "flush_map_memory", debug_flush_map_memory },
+{ "reset_player_data", debug_reset_player_data },
 { "builder_ignore_depth", debug_builder_ignore_depth },
 { "generate_level", debug_generate_level },
 { "reveal_mimics", debug_reveal_mimics },

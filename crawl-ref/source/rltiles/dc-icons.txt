@@ -19,6 +19,7 @@ cursor_green CURSOR3
 tutorial_cursor TUTORIAL_CURSOR
 travel_exclusion DISABLED
 rampage_indicator RAMPAGE
+rampage_indicator_instant RAMPAGE_INSTANT
 %sdir dngn/traps
 %alpha 128
 cobweb_none_0 TRAP_WEB
@@ -30,14 +31,17 @@ good_neutral GOOD_NEUTRAL
 neutral NEUTRAL
 animated_weapon ANIMATED_WEAPON
 summoned SUMMONED
-summoned_durable PERM_SUMMON
+unrewarding UNREWARDING
+minion MINION
 poison POISON
 poison_more MORE_POISON
 poison_max MAX_POISON
 sticky_flame STICKY_FLAME
 inner_flame INNER_FLAME
+inner_flame_large INNER_FLAME_LARGE
 constricted CONSTRICTED
 berserk BERSERK
+frenzied FRENZIED
 slowed SLOWED
 hasted HASTED
 might MIGHT
@@ -45,10 +49,12 @@ petrifying PETRIFYING
 petrified PETRIFIED
 blind BLIND
 fleeing FLEEING
-may_stab_brand MAY_STAB_BRAND
+unaware UNAWARE
+confused CONFUSED
 sleeping STAB_BRAND
 pain_mirror PAIN_MIRROR
 recall RECALL
+corona GLOWING
 drain DRAIN
 idealised IDEALISED
 bound_soul BOUND_SOUL
@@ -67,7 +73,7 @@ fire_vulnerable FIRE_VULN
 injury_bond INJURY_BOND
 partially_charged PARTIALLY_CHARGED
 fully_charged FULLY_CHARGED
-repel_missiles REPEL_MISSILES
+deflect_missiles DEFLECT_MISSILES
 ghostly GHOSTLY
 still_winds STILL_WINDS
 waterlogged WATERLOGGED
@@ -89,8 +95,47 @@ vengeance VENGEANCE_TARGET
 beogh_touch TOUCH_OF_BEOGH
 rimeblight RIMEBLIGHT
 arms UNDYING_ARMS
+shadowless SHADOWLESS
+bind BIND
+weak_willed WEAK_WILLED
+sign_of_ruin SIGN_OF_RUIN
+doubled_vigour DOUBLED_VIGOUR
+kinetic_grapnel KINETIC_GRAPNEL
+tempered TEMPERED
+heart HEART
+unstable UNSTABLE
+laced_with_chaos LACED_WITH_CHAOS
+vexed VEXED
+vampire_thrall VAMPIRE_THRALL
+enkindled_1 ENKINDLED_1
+enkindled_2 ENKINDLED_2
+nobody_memory_1 NOBODY_MEMORY_1
+nobody_memory_2 NOBODY_MEMORY_2
+nobody_memory_3 NOBODY_MEMORY_3
+pyrrhic PYRRHIC
+magnetised MAGNETISED
+figment FIGMENT
+paradox PARADOX
+warding WARDING
+dim DIMMED
+sentinel_mark SENTINEL_MARK
+strong_willed STRONG_WILLED
+tesseract_spawn TESSERACT_SPAWN
+sundering SUNDERING
+mute MUTE
+exposed EXPOSED
+stampede STAMPEDE
+invis_known UNSEEN_INVIS_KNOWN
+invis_remembered UNSEEN_INVIS_REMEMBERED
+seen_invis SEEN_INVIS
+phase_shifted PHASE_SHIFT
+divine_shield DIVINE_SHIELD
+guardian GUARDIAN
+maybe_fake MAYBE_FAKE
 
-something_under SOMETHING_UNDER
+item_stack1 ITEM_STACK_1
+item_stack2 ITEM_STACK_2
+item_stack3 ITEM_STACK_3
 new_stair NEW_STAIR
 new_transporter NEW_TRANSPORTER
 
@@ -126,6 +171,12 @@ plus2 NUM_PLUS2
 plus3 NUM_PLUS3
 plus4 NUM_PLUS4
 plus5 NUM_PLUS5
+plus6 NUM_PLUS6
+plus7 NUM_PLUS7
+plus8 NUM_PLUS8
+plus9 NUM_PLUS9
+plus10 NUM_PLUS10
+plus11 NUM_PLUS11
 
 %sdir misc/icons
 demon_pentagram1 DEMON_NUM1
@@ -134,6 +185,13 @@ demon_pentagram3 DEMON_NUM3
 demon_pentagram4 DEMON_NUM4
 demon_pentagram5 DEMON_NUM5
 %rim 0
+
+%sdir dngn
+
+air_vein_overlay DRAGON_VEIN_AIR
+earth_vein_overlay DRAGON_VEIN_EARTH
+fire_vein_overlay DRAGON_VEIN_FIRE
+ice_vein_overlay DRAGON_VEIN_ICE
 
 %sdir misc
 ray ITEM_SLOT_SELECTED

@@ -2,9 +2,11 @@
 
 #include "mon-pathfind.h"
 
+#include "coordit.h"
 #include "directn.h"
 #include "env.h"
 #include "los.h"
+#include "losglobal.h"
 #include "misc.h"
 #include "mon-movetarget.h"
 #include "mon-place.h"
@@ -39,15 +41,12 @@ int mons_tracking_range(const monster* mon)
         range = 3;
         break;
     case I_ANIMAL:
-        range = 5;
+        range = 8;
         break;
     case I_HUMAN:
-        range = LOS_DEFAULT_RANGE;
+        range = 11;
         break;
     }
-
-    if (mons_is_native_in_branch(*mon))
-        range += 3;
 
     if (player_under_penance(GOD_ASHENZARI))
         range *= 5;
@@ -63,7 +62,8 @@ int mons_tracking_range(const monster* mon)
 //#define DEBUG_PATHFIND
 monster_pathfind::monster_pathfind()
     : mons(nullptr), start(), target(), pos(), allow_diagonals(true),
-      traverse_unmapped(false), range(0), min_length(0), max_length(0),
+      traverse_unmapped(false), fill_range(false),
+      range(0), min_length(0), max_length(0),
       dist(), prev(), hash(), traversable_cache()
 {
 }
@@ -96,8 +96,9 @@ bool monster_pathfind::init_pathfind(const monster* mon, coord_def dest,
     allow_diagonals   = diag;
     traverse_unmapped = pass_unmapped;
     traverse_in_sight = (!crawl_state.game_is_arena()
-                         && mon->friendly() &&  mon->is_summoned()
+                         && mon->friendly() && mon->is_summoned()
                          && you.see_cell_no_trans(mon->pos()));
+    traverse_no_actors = false;
 
     // Easy enough. :P
     if (start == target)
@@ -108,22 +109,46 @@ bool monster_pathfind::init_pathfind(const monster* mon, coord_def dest,
         return true;
     }
 
+    if (mon->is_stationary())
+        return false;
+
     return start_pathfind(msg);
 }
 
-bool monster_pathfind::init_pathfind(coord_def src, coord_def dest, bool diag,
-                                     bool msg)
+bool monster_pathfind::init_pathfind(coord_def src, coord_def dest, bool doors,
+                                     bool diag, bool no_actors, bool msg)
 {
     start  = src;
     target = dest;
     pos    = start;
     allow_diagonals = diag;
+    traverse_doors = doors;
+    traverse_no_actors = no_actors;
 
     // Easy enough. :P
     if (start == target)
         return true;
 
     return start_pathfind(msg);
+}
+
+void monster_pathfind::fill_traversability(const monster* mon, int _range,
+                                           bool no_actors, bool no_doors)
+{
+    mons   = mon;
+    start  = mon->pos();
+    target = coord_def();
+    pos    = start;
+    allow_diagonals = true;
+    traverse_unmapped = false;
+    traverse_in_sight = (!crawl_state.game_is_arena()
+                         && mon->friendly() && mon->is_summoned()
+                         && you.see_cell_no_trans(mon->pos()));
+    fill_range = true;
+    traverse_no_actors = no_actors;
+    traverse_doors = !no_doors;
+    set_range(_range);
+    start_pathfind();
 }
 
 bool monster_pathfind::start_pathfind(bool msg)
@@ -136,6 +161,11 @@ bool monster_pathfind::start_pathfind(bool msg)
     //       a wall.
 
     max_length = min_length = grid_distance(pos, target);
+    if (fill_range)
+    {
+        min_length = 1;
+        max_length = range;
+    }
     for (int i = 0; i < GXM; i++)
         for (int j = 0; j < GYM; j++)
         {
@@ -205,12 +235,12 @@ bool monster_pathfind::calc_path_to_neighbours()
         if (!in_bounds(npos))
             continue;
 
-        if (!traversable_memoized(npos) && npos != target)
-            continue;
-
         // Ignore this grid if it takes us above the allowed distance
         // away from the target.
         if (range && estimated_cost(npos) > range)
+            continue;
+
+        if (!traversable_memoized(npos) && npos != target)
             continue;
 
         distance = dist[pos.x][pos.y] + travel_cost(npos);
@@ -399,45 +429,53 @@ bool monster_pathfind::traversable_memoized(const coord_def& p)
     return bool(traversable_cache[p.x][p.y]);
 }
 
+// Since traversable_memoized is only called for spaces that were at least
+// reachable in some fashion, this can be used after pathfinding calculations
+// are done to determine whether this space was somehow reachable within the
+// pathfinding range.
+bool monster_pathfind::is_reachable(const coord_def& p)
+{
+    return dist[p.x][p.y] <= range && bool(traversable_cache[p.x][p.y]);
+}
+
 bool monster_pathfind::traversable(const coord_def& p)
 {
-    if (!traverse_unmapped && env.grid(p) == DNGN_UNSEEN)
+    const dungeon_feature_type feat = env.grid(p);
+    if (!traverse_unmapped && feat == DNGN_UNSEEN)
         return false;
 
-    // XXX: Hack to be somewhat consistent with uses of
-    //      opc_immob elsewhere in pathfinding.
-    //      All of this should eventually be replaced by
-    //      giving the monster a proper pathfinding LOS.
-    if (opc_immob(p) == OPC_OPAQUE && !feat_is_closed_door(env.grid(p)))
+    if (traverse_no_actors && actor_at(p))
+        return false;
+
+    if (monster* mon_at = monster_at(p))
     {
-        // XXX: Ugly hack to make thorn hunters use their briars for defensive
-        //      cover instead of just pathing around them.
-        if (mons && mons->type == MONS_THORN_HUNTER
-            && monster_at(p)
-            && monster_at(p)->type == MONS_BRIAR_PATCH)
-        {
+        // Thorn hunters can walk freely through their own briars.
+        if (mons && mons->type == MONS_THORN_HUNTER && mon_at->was_created_by(*mons))
             return true;
-        }
 
-        return false;
+        // Try to path around immobile monsters.
+        if (mon_at->is_stationary())
+            return false;
     }
 
     if (mons)
         return mons_traversable(p);
 
-    return feat_has_solid_floor(env.grid(p));
+    // No monster specified, default to a normal walking monster.
+    if (traverse_doors && feat_is_closed_door(feat) && !cell_is_runed(p))
+        return true;
+
+    if (feat_is_solid(feat))
+        return false;
+
+    return feat_has_solid_floor(feat);
 }
 
 // Checks whether a given monster can pass over a certain position, respecting
 // its preferred habit and capability of flight or opening doors.
 bool monster_pathfind::mons_traversable(const coord_def& p)
 {
-    if (cell_is_runed(p))
-        return false;
-    if (!mons->is_habitable(p))
-        return false;
-
-    return mons_can_traverse(*mons, p, traverse_in_sight);
+    return mons_can_traverse(*mons, p, traverse_in_sight, true, !traverse_doors);
 }
 
 int monster_pathfind::travel_cost(coord_def npos)
@@ -466,10 +504,9 @@ int monster_pathfind::mons_travel_cost(coord_def npos)
         return 2;
 
     // Try to avoid traps.
-    const trap_def* ptrap = trap_at(npos);
-    if (ptrap)
+    if (feat_is_trap(env.grid(npos)))
     {
-        if (ptrap->is_bad_for_player())
+        if (trap_is_bad_for_player(env.grid(npos)))
         {
             // Your allies take extra precautions to avoid traps that are bad
             // for you (elsewhere further checks are made to mark Zot traps as
@@ -490,7 +527,7 @@ int monster_pathfind::mons_travel_cost(coord_def npos)
 // The estimated cost to reach a grid is simply max(dx, dy).
 int monster_pathfind::estimated_cost(coord_def p)
 {
-    return grid_distance(p, target);
+    return fill_range ? grid_distance(p, start) : grid_distance(p, target);
 }
 
 void monster_pathfind::add_new_pos(coord_def npos, int total)
@@ -515,4 +552,55 @@ void monster_pathfind::update_pos(coord_def npos, int total)
     }
 
     add_new_pos(npos, total);
+}
+
+// If the desired target isn't reachable, use existing pathfind data to see if
+// there are any reachable positions that are at least within a certain range of
+// the desired target. If so, set our target to that, so waypoints can be later
+// calculated using 'best fallback position'
+//
+// This must be called only after start_pathfind() has been called, as it relies
+// on the data created by this!
+bool monster_pathfind::find_fallback(int need_lof_range, int ignore_lof_range)
+{
+    // Don't bother if we have no range.
+    if (need_lof_range == 1 && ignore_lof_range == 1)
+        return false;
+
+    int best_dist = LOS_RADIUS + 1;
+    coord_def best_pos;
+    for (distance_iterator di(target, false, true, LOS_RADIUS); di; ++di)
+    {
+        const int d = grid_distance(target, *di);
+
+        // Ignore if we've already found a better spot, if this is untraversable,
+        // or it's outside of the range we calculated pathfinding for.
+        if (d > best_dist || dist[di->x][di->y] > range * 2 || traversable_cache[di->x][di->y] != true)
+            continue;
+
+        if (d <= need_lof_range && cell_see_cell(target, *di, LOS_SOLID_SEE))
+        {
+            best_pos = *di;
+            best_dist = d;
+        }
+        else if (d <= ignore_lof_range && cell_see_cell(target, *di, LOS_NO_TRANS))
+        {
+            best_pos = *di;
+            best_dist = d;
+        }
+
+        // This is about the best we can hope to do, so bail early.
+        if (best_dist == min(need_lof_range, ignore_lof_range))
+            break;
+    }
+
+    // We found a reachable spot in our threat range, so let's set this as our
+    // target instead.
+    if (!best_pos.origin())
+    {
+        target = best_pos;
+        return true;
+    }
+
+    return false;
 }

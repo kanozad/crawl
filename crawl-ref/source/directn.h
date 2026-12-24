@@ -12,7 +12,6 @@
 #include "mon-info.h"
 #include "targ-mode-type.h"
 #include "targeting-type.h"
-#include "trap-type.h"
 #include "view.h"
 
 using std::vector;
@@ -29,7 +28,7 @@ public:
 class monster_view_annotator
 {
 public:
-    monster_view_annotator(vector<monster *> *monsters);
+    monster_view_annotator(vector<coord_def> *pos);
     virtual ~monster_view_annotator();
 };
 
@@ -74,8 +73,11 @@ struct direction_chooser_args
     bool just_looking;
     bool needs_path;
     bool prefer_farthest;
+    bool try_multizap;
     bool unrestricted; // for wizmode
     bool allow_shift_dir;
+    bool is_ranged_attack;
+    bool is_piercing;
     confirm_prompt_type self;
     const char *target_prefix;
     string top_prompt;
@@ -93,8 +95,11 @@ struct direction_chooser_args
         just_looking(false),
         needs_path(true),
         prefer_farthest(false),
+        try_multizap(false),
         unrestricted(false),
         allow_shift_dir(true),
+        is_ranged_attack(false),
+        is_piercing(false),
         self(confirm_prompt_type::prompt),
         target_prefix(nullptr),
         behaviour(nullptr),
@@ -136,7 +141,9 @@ private:
     bool targets_enemies() const;
 
     // Return the location where targeting should start.
-    coord_def find_default_target() const;
+    coord_def find_default_target();
+    coord_def find_default_monster_target();
+    coord_def find_default_object_target();
 
     bool process_command(command_type command);
 
@@ -149,14 +156,13 @@ private:
     // Jump to the player.
     void move_to_you();
 
-    // Cycle to the next (dir == 1) or previous (dir == -1) object.
-    void object_cycle(int dir);
+    // Cycle to the next (dir == 1) or previous (dir == -1) valid target in
+    // range. (This is usually a monster, but may be a cell near a monster if
+    // that is the only way to hit them, ie: a fireball hitting something just
+    // out of range.)
+    void cycle_target(int dir);
 
-    // Cycle to the next (dir == 1) or previous (dir == -1) monster.
-    void monster_cycle(int dir);
-
-    // Cycle to the next feature of the given type.
-    void feature_cycle_forward(int feature);
+    void cycle_feature(char feature_class);
 
     // Set the remembered target to be the current target.
     void update_previous_target() const;
@@ -165,7 +171,6 @@ private:
     // successful, false if failed (e.g. out of range.)
     bool select(bool allow_out_of_range, bool endpoint);
     bool select_compass_direction(const coord_def& delta);
-    bool select_previous_target();
 
     // Mark item for pickup, initiate movement.
     bool pickup_item();
@@ -179,12 +184,23 @@ private:
     const coord_def& target() const;
     void set_target(const coord_def& new_target);
 
-    string build_targeting_hint_string() const;
-
     actor* targeted_actor() const;
     monster* targeted_monster() const;
 
-    bool find_default_monster_target(coord_def& result) const;
+    // Calculates all friends/foes/other relevant points of interest in sight
+    // and determines our cycle points.
+    void calculate_target_info();
+
+    // Determine cycle points for reachable objects (for Apportation).
+    void fill_object_cycle_points();
+
+    // Determine cycle points for features of a given type, in visible viewport.
+    void fill_feature_cycle_points(char feature_class);
+
+    // Tries to find a more acceptable default spot to target a given monster
+    // (for when targeting it correctly may harm the player or an ally)
+    coord_def find_acceptable_aim(const monster* focus);
+
     // Functions which print things to the user.
     // Each one is commented with a sample output.
 
@@ -202,8 +218,13 @@ private:
     // Apport: A short sword.
     void print_target_description(bool &did_cloud) const;
 
-    // Helper functions for the above.
+    // Prints a targeting prompt, with a string describing the monster
+    // at the choosen target location respecting visibility, if any.
+    // If there is a monster, dungeon features and clouds are also described.
     void print_target_monster_description(bool &did_cloud) const;
+    // Prints an aiming prompt, for the top level item
+    // at the current target location.
+    // Used for spells targeting items, like aportation.
     void print_target_object_description() const;
 
     // You see 2 +3 dwarven bolts here.
@@ -216,13 +237,7 @@ private:
     // terrain (i.e. floor.)
     void print_floor_description(bool boring_too) const;
 
-    string target_interesting_terrain_description() const;
-    string target_cloud_description() const;
-    string target_sanctuary_description() const;
-    string target_silence_description() const;
-    vector<string> target_cell_description_suffixes() const;
-    vector<string> monster_description_suffixes(const monster_info& mi) const;
-
+    // Top level description method used to describe what is located in a cell
     void describe_cell() const;
 
     // Move the target to where the mouse pointer is (on tiles.)
@@ -259,6 +274,8 @@ private:
     int range;                  // Max range to consider
     bool just_looking;
     bool prefer_farthest;       // Prefer to target the farthest monster.
+    bool try_multizap;          // Whether to go to extra effort to find
+                                // potential multizap shots.
     bool allow_shift_dir;       // Allow aiming in cardinal directions.
     confirm_prompt_type self;   // What do when aiming at yourself
     const char *target_prefix;  // A string displayed before describing target
@@ -267,19 +284,51 @@ private:
     bool show_floor_desc;       // Describe the floor of the current target
     bool show_boring_feats;
     targeter *hitfunc;         // Determine what would be hit.
+    bool is_ranged_attack;     // Is this a launcher/throwing attack being aimed?
+    bool is_piercing;          // If a ranged attack, does it penetrate targets?
+    bool is_autotargeting;     // True if this is getting a default target
+                               // non-interactively which using autofight with
+                               // quivered spells (and thus we should be more
+                               // stringent about only returning useful paths).
     coord_def default_place;    // Start somewhere other than you.pos()?
 
     // Internal data.
     ray_def beam;               // The (possibly invalid) beam.
     bool show_beam;             // Does the user want the beam displayed?
     bool have_beam;             // Is the currently stored beam valid?
-    coord_def objfind_pos, monsfind_pos; // Cycling memory
+
+    int cycle_index;                // Current index into cycle_pos
+    vector<coord_def> cycle_pos;    // All calculated coordinates that we should
+                                    // cycle through via +/-
+
+    char feature_cache_type;        // Type of feature positions cached in
+                                    // feature_cycle_pos
+    vector<coord_def> feature_cycle_pos;    // Calculated coordinates to cycle
+                                            // through via last feature cycle
+                                            // command issued
+
+    bool harmful_to_player;         // Whether to avoid aiming this in a way
+                                    // that touches the player's cell.
+
+    // All visible monster targets that could theoretically be affected by what
+    // we are aiming (whether they are actually in range or not)
+    vector<monster*> valid_targs;
+
+    // For certain spells (like Magnavolt) a list of aimable spots that should
+    // be prioritized about others when picking a default target.
+    vector<coord_def> preferred_targs;
+
+    // All friends in sight.
+    vector<monster*> valid_friends;
 
     // What we need to redraw.
     bool need_viewport_redraw;
     bool need_cursor_redraw;
     bool need_text_redraw;
     bool need_all_redraw;       // All of the above.
+
+    // Whether the player has moved the cursor themselves.
+    bool player_changed_target;
 
     // Default behaviour, saved across instances.
     static targeting_behaviour stock_behaviour;
@@ -296,18 +345,25 @@ public:
 // Monster equipment description level.
 enum mons_equip_desc_level_type
 {
+    DESC_NO_EQUIPMENT,
     DESC_WEAPON,
+    DESC_NOTEWORTHY,
+    DESC_NOTEWORTHY_AND_WEAPON,
     DESC_FULL,
-    DESC_IDENTIFIED,
-    DESC_WEAPON_WARNING, // like DESC_WEAPON but also includes dancing weapons
 };
 
 void direction(dist &moves, const direction_chooser_args& args);
 
-string get_terse_square_desc(const coord_def &gc);
-void terse_describe_square(const coord_def &c, bool in_range = true);
+string get_cell_mouseover_tag(const coord_def &gc);
 bool full_describe_square(const coord_def &c, bool cleanup = true);
-void get_square_desc(const coord_def &c, describe_info &inf);
+
+string get_square_desc(const coord_def &pos);
+string cell_monster_description(const coord_def& pos, bool include_areas = false,
+                                targeting_behaviour* behavior = nullptr);
+string cell_items_description(const coord_def& pos);
+string cell_floor_description(const coord_def& pos, bool boring_too);
+
+vector<string> get_monster_status_descriptors(const monster_info& mi);
 
 void describe_floor();
 void _walk_on_decor(dungeon_feature_type new_grid);
@@ -321,12 +377,13 @@ string feature_description_at(const coord_def& where, bool covering = false,
                               description_level_type dtype = DESC_A);
 string raw_feature_description(const coord_def& where);
 string feature_description(dungeon_feature_type grid,
-                           trap_type trap = NUM_TRAPS,
                            const string & cover_desc = "",
-                           description_level_type dtype = DESC_A);
+                           description_level_type dtype = DESC_A,
+                           level_id place = level_id::current());
 
 vector<dungeon_feature_type> features_by_desc(const base_pattern &pattern);
 
+bool is_terrain_interesting(dungeon_feature_type feat);
 void full_describe_view();
 void do_look_around(const coord_def &whence = coord_def(0, 0));
 bool get_look_position(coord_def *c);

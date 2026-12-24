@@ -24,14 +24,15 @@ int mkstemp(char *dummy);
 #endif
 
 #ifdef __ANDROID__
-bool jni_keyboard_control(bool toggle);
+int jni_ref_display_size();
+bool jni_keyboard_control(int toggle);
 #endif
 
 #ifndef CRAWL_HAVE_FDATASYNC
 int fdatasync(int fd);
 #endif
 
-#ifdef NEED_USLEEP
+#ifndef CRAWL_HAVE_USLEEP
 void usleep(unsigned long time);
 #endif
 

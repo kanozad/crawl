@@ -38,7 +38,7 @@ local function random_level_change(species, tries, iterations, chance_temporary,
         end
         if not silent then
             crawl.stderr(species .. " random level test try " .. i .. " final xl: " .. you.xl() ..
-                " " .. you.how_mutated(true, true, true) ..
+                " " .. you.how_mutated(true, true, true, true, true) ..
                 " final mutations: " .. you.mutation_overview() .. eol)
         end
     end
@@ -65,7 +65,7 @@ local function test_random_mutations_species(species, tries, iterations, chance_
         end
         if not silent then
             crawl.stderr(species .. " mutation test try " .. i .. " final xl: " .. you.xl() ..
-                " " .. you.how_mutated(true, true, true) ..
+                " " .. you.how_mutated(true, true, true, true, true) ..
                 " final mutations: " .. you.mutation_overview() .. eol)
         end
     end
@@ -100,18 +100,19 @@ local function test_random_mutations_slime(species, tries, iterations, chance_te
         end
         if not silent then
             crawl.stderr(species .. " slime test try " .. i .. " final xl: " .. you.xl() ..
-                " " .. you.how_mutated(true, true, true) ..
+                " " .. you.how_mutated(true, true, true, true, true) ..
                 " final mutations: " .. you.mutation_overview() .. eol)
         end
     end
 end
 
 
-species = {"hill orc", "minotaur", "merfolk", "gargoyle", "draconian", "halfling", "troll", "ghoul",
-            "human", "kobold", "centaur", "spriggan", "tengu", "deep elf", "oni", "deep dwarf",
-            "vine stalker", "vampire", "demigod", "formicid", "naga", "octopode", "felid", "barachi",
-            "mummy", "gnoll"}
+species = {"mountain dwarf", "minotaur", "merfolk", "gargoyle", "draconian", "troll", "deep elf",
+           "gale centaur", "gnoll", "human", "kobold", "revenant", "djinni", "spriggan", "tengu", "oni",
+           "barachi", "coglin", "vine stalker", "poltergeist", "demigod", "formicid", "naga",
+           "octopode", "felid", "mummy"}
 
+local old_species = you.species()
 local you_x, you_y = you.pos() -- probably out of bounds
 -- move to a guaranteed real position. This is because losing some mutations
 -- can trigger things like landing the player, which will crash if out of
@@ -131,6 +132,6 @@ end
 
 -- the testbed doesn't really clean up much of anything.
 you.delete_all_mutations("Species mutation test")
-assert(you.change_species("deep elf")) -- should clean up any innate mutations
+assert(you.change_species(old_species)) -- restore original player species
 assert(you.set_xl(1, false))
 you.moveto(you_x, you_y) -- restore original player pos

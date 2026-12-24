@@ -29,6 +29,7 @@
 #include "mpr.h"
 #include "output.h"
 #include "player.h"
+#include "player-equip.h"
 #include "prompt.h"
 #include "shopping.h"
 #include "skills.h"
@@ -127,72 +128,26 @@ static void _lua_push_inv_items(lua_State *ls = nullptr)
  * @type Item
  */
 
-static int l_item_do_wield(lua_State *ls)
+static int l_item_do_equip(lua_State *ls)
 {
     if (you.turn_is_over)
         return 0;
 
     UDATA_ITEM(item);
 
-    if (item)
-    {
-        int slot = -1;
-        if (item && item->defined() && in_inventory(*item))
-            slot = item->link;
-        lua_pushboolean(ls, wield_weapon(slot));
-    }
-    else
-        lua_pushboolean(ls, use_an_item(OPER_WIELD));
-
-    return 1;
-}
-
-/*** Wield this item.
- * @treturn boolean successfully wielded
- * @function wield
- */
-IDEFN(wield, do_wield)
-
-static int l_item_do_wear(lua_State *ls)
-{
-    if (you.turn_is_over)
+    if (!item || !in_inventory(*item) || !is_equippable_item(*item))
         return 0;
 
-    UDATA_ITEM(item);
-
-    if (!item || !in_inventory(*item))
-        return 0;
-
-    bool success = wear_armour(item->link);
+    bool success = try_equip_item(*item);
     lua_pushboolean(ls, success);
     return 1;
 }
 
-/*** Wear this item (as armour).
- * @treturn boolean successfully worn
- * @function wear
+/*** Equip this item.
+ * @treturn boolean successfully equipped
+ * @function item.equip
  */
-IDEFN(wear, do_wear)
-
-static int l_item_do_puton(lua_State *ls)
-{
-    if (you.turn_is_over)
-        return 0;
-
-    UDATA_ITEM(item);
-
-    if (!item || !in_inventory(*item))
-        return 0;
-
-    lua_pushboolean(ls, puton_ring(*item));
-    return 1;
-}
-
-/*** Put this item on (as jewellry).
- * @treturn boolean successfully put on
- * @function puton
- */
-IDEFN(puton, do_puton)
+IDEFN(equip, do_equip)
 
 static int l_item_do_remove(lua_State *ls)
 {
@@ -210,20 +165,13 @@ static int l_item_do_remove(lua_State *ls)
         return 0;
     }
 
-    int eq = get_equip_slot(item);
-    if (eq < EQ_FIRST_EQUIP || eq >= NUM_EQUIP)
+    if (!item_is_equipped(*item))
     {
         mpr("Item is not equipped");
         return 0;
     }
 
-    bool result = false;
-    if (is_weapon(*item))
-        result = unwield_weapon(*item);
-    else if (eq >= EQ_FIRST_JEWELLERY && eq <= EQ_LAST_JEWELLERY)
-        result = remove_ring(item->link);
-    else
-        result = takeoff_armour(item->link);
+    bool result = try_unequip_item(*item);
     lua_pushboolean(ls, result);
     return 1;
 }
@@ -231,7 +179,7 @@ static int l_item_do_remove(lua_State *ls)
 /*** Remove this item from our body.
  * @treturn boolean|nil successfully removed something; nil if nothing to
  * remove
- * @function remove
+ * @function item.remove
  */
 IDEFN(remove, do_remove)
 
@@ -245,11 +193,10 @@ static int l_item_do_drop(lua_State *ls)
     if (!item || !in_inventory(*item))
         return 0;
 
-    int eq = get_equip_slot(item);
-    if (eq >= EQ_FIRST_EQUIP && eq < NUM_EQUIP)
+    if (item_is_equipped(*item))
     {
         lua_pushboolean(ls, false);
-        lua_pushstring(ls, "Can't drop worn items");
+        lua_pushstring(ls, "Can't drop equipped items");
         return 2;
     }
 
@@ -268,23 +215,55 @@ static int l_item_do_drop(lua_State *ls)
  * Optionally specify how many for partially dropping a stack.
  * @tparam[opt] int qty
  * @treturn boolean successfully dropped
- * @function drop
+ * @function item.drop
  */
 IDEFN(drop, do_drop)
+
+static int l_item_do_inscribe(lua_State *ls)
+{
+    UDATA_ITEM(item);
+
+    if (item)
+    {
+        string new_inscr = "";
+        bool append = true;
+        if (lua_isstring(ls, 1))
+            new_inscr = lua_tostring(ls, 1);
+
+        if (lua_isboolean(ls, 2))
+            append = lua_toboolean(ls, 2);
+
+        if (append)
+            new_inscr = item->inscription + new_inscr;
+
+        item->inscription = new_inscr;
+
+        // Redraw if item is wielded or quivered
+        if (item == you.weapon())
+          you.wield_change = true;
+        else if (you.quiver_action.item_is_quivered(*item))
+          you.redraw_quiver = true;
+
+        lua_pushboolean(ls, true);
+    }
+    else
+        lua_pushboolean(ls, false);
+    return 1;
+}
+/*** Edit this item's inscription.
+ * @tparam[opt=""] string inscription to add
+ * @tparam[opt=true] boolean append to existing inscription; if false, replace
+ * @treturn boolean successfully inscribed
+ * @function item.inscribe
+ */
+IDEFN(inscribe, do_inscribe)
 
 /*** Is this equipped?
  * @field equipped boolean
  */
 IDEF(equipped)
 {
-    if (!item || !in_inventory(*item))
-        lua_pushboolean(ls, false);
-
-    int eq = get_equip_slot(item);
-    if (eq < EQ_FIRST_EQUIP || eq >= NUM_EQUIP)
-        lua_pushboolean(ls, false);
-    else
-        lua_pushboolean(ls, true);
+    lua_pushboolean(ls, item_is_equipped(*item));
 
     return 1;
 }
@@ -310,7 +289,7 @@ static int l_item_do_class(lua_State *ls)
 /*** What is the item class?
  * @tparam[opt=false] boolean terse
  * @treturn string
- * @function class
+ * @function item.class
  */
 IDEFN(class, do_class)
 
@@ -324,22 +303,30 @@ static int l_item_do_subtype(lua_State *ls)
         return 1;
     }
 
-    const char *s = nullptr;
-    string saved;
+    bool armour_slots = true;
+    if (lua_isboolean(ls, 1))
+        armour_slots = lua_toboolean(ls, 1);
 
-    // Special-case OBJ_ARMOUR behavior to maintain compatibility with
-    // existing scripts.
-    if (item->base_type == OBJ_ARMOUR)
-        s = item_slot_name(get_armour_slot(*item));
-    else if (item_type_known(*item) || item->base_type == OBJ_WEAPONS)
+    if (item->base_type == OBJ_WEAPONS || item->base_type == OBJ_ARMOUR
+                                       || item->is_identified())
     {
-        // must keep around the string until we call lua_pushstring
-        saved = sub_type_string(*item);
-        s = saved.c_str();
-    }
+        string s;
 
-    if (s)
-        lua_pushstring(ls, s);
+        // Special-case OBJ_ARMOUR behavior to maintain compatibility with
+        // existing scripts.
+        if (armour_slots && item->base_type == OBJ_ARMOUR)
+        {
+            equipment_slot slot = get_armour_slot(*item);
+            if (slot == SLOT_BODY_ARMOUR)
+                s = "body";
+            else
+                s = lowercase_string(equip_slot_name(slot));
+        }
+        else
+            s = sub_type_string(*item);
+
+        lua_pushstring(ls, s.c_str());
+    }
     else
         lua_pushnil(ls);
 
@@ -347,10 +334,32 @@ static int l_item_do_subtype(lua_State *ls)
 }
 
 /*** What is the subtype?
+ * @tparam[opt=true] boolean armour_slots return slot, not subtype, for armour
  * @treturn string|nil the item's subtype, if any
- * @function subtype
+ * @function item.subtype
  */
 IDEFN(subtype, do_subtype)
+
+static int l_item_do_is_shield(lua_State *ls)
+{
+    UDATA_ITEM(item);
+
+    if (!item)
+    {
+        lua_pushnil(ls);
+        return 1;
+    }
+
+    lua_pushboolean(ls, is_shield(item));
+
+    return 1;
+}
+
+/*** Is this item a shield?
+ * @treturn bool true, if this item is a shield
+ */
+IDEFN(is_shield, do_is_shield)
+
 
 static int l_item_do_ego(lua_State *ls)
 {
@@ -365,7 +374,7 @@ static int l_item_do_ego(lua_State *ls)
     if (lua_isboolean(ls, 1))
         terse = lua_toboolean(ls, 1);
 
-    if (item_type_known(*item) || item->base_type == OBJ_MISSILES)
+    if (item->is_identified() || item->base_type == OBJ_MISSILES)
     {
         const string s = ego_type_string(*item, terse);
         if (!s.empty())
@@ -382,7 +391,7 @@ static int l_item_do_ego(lua_State *ls)
 /*** What is the ego?
  * @tparam[opt=false] boolean terse
  * @treturn string|nil the item's ego, if any
- * @function ego
+ * @function item.ego
  */
 IDEFN(ego, do_ego)
 
@@ -395,30 +404,12 @@ IDEF(cursed)
     return 1;
 }
 
-/*** Are we wearing this item?
- * @field worn slot index
- */
-// XXX: this should be defined by IDEFN so that it can have multiple returns.
-IDEF(worn)
-{
-    int worn = get_equip_slot(item);
-    if (worn != -1)
-        lua_pushnumber(ls, worn);
-    else
-        lua_pushnil(ls);
-    if (worn != -1)
-        lua_pushstring(ls, equip_slot_to_name(worn));
-    else
-        lua_pushnil(ls);
-    return 2;
-}
-
 static string _item_name(lua_State *ls, item_def* item)
 {
     description_level_type ndesc = DESC_PLAIN;
-    if (lua_isstring(ls, 1))
+    if (lua_type(ls, 1) == LUA_TSTRING)
         ndesc = description_type_by_name(lua_tostring(ls, 1));
-    else if (lua_isnumber(ls, 1))
+    else if (lua_type(ls, 1) == LUA_TNUMBER)
         ndesc = static_cast<description_level_type>(luaL_safe_checkint(ls, 1));
     const bool terse = lua_toboolean(ls, 2);
     return item->name(ndesc, terse);
@@ -440,7 +431,7 @@ static int l_item_do_name(lua_State *ls)
  * @tparam[opt="plain"] string desc description type
  * @tparam[opt="false"] boolean terse
  * @treturn string
- * @function name
+ * @function item.name
  */
 IDEFN(name, do_name)
 
@@ -470,7 +461,7 @@ static int l_item_do_name_coloured(lua_State *ls)
  * @tparam[opt="plain"] string desc description type
  * @tparam[opt="false"] boolean terse
  * @treturn string
- * @function name_coloured
+ * @function item.name_coloured
  */
 IDEFN(name_coloured, do_name_coloured)
 
@@ -511,7 +502,7 @@ IDEFN(stacks, do_stacks)
  */
 IDEF(quantity)
 {
-    PLUARET(number, item? item->quantity : 0);
+    PLUARET(integer, item? item->quantity : 0);
 }
 
 /*** This item's inventory slot.
@@ -519,8 +510,8 @@ IDEF(quantity)
  */
 IDEF(slot)
 {
-    if (item && in_inventory(*item))
-        lua_pushnumber(ls, item->link);
+    if (item && in_inventory(*item) && isalpha(item->slot))
+        lua_pushinteger(ls, letter_to_index(item->slot));
     else
         lua_pushnil(ls);
     return 1;
@@ -534,35 +525,21 @@ IDEF(ininventory)
     PLUARET(boolean, item && in_inventory(*item));
 }
 
-/*** The slot number this item goes in.
- * @field equip_type int
+/*** Which equipment slot does this item use?
+ * @field equip_type string|nil nil if this item doesn't use an equipment slot
  */
-// XXX: another multiple return dropped by lua
 IDEF(equip_type)
 {
     if (!item || !item->defined())
         return 0;
 
-    equipment_type eq = EQ_NONE;
+    equipment_slot eq = get_item_slot(*item);
 
-    if (is_weapon(*item))
-        eq = EQ_WEAPON;
-    else if (item->base_type == OBJ_ARMOUR)
-        eq = get_armour_slot(*item);
-    else if (item->base_type == OBJ_JEWELLERY)
-        eq = item->sub_type >= AMU_FIRST_AMULET ? EQ_AMULET : EQ_RINGS;
-
-    if (eq != EQ_NONE)
-    {
-        lua_pushnumber(ls, eq);
-        lua_pushstring(ls, equip_slot_to_name(eq));
-    }
+    if (eq != SLOT_UNUSED)
+        lua_pushstring(ls, lowercase_string(equip_slot_name(eq)).c_str());
     else
-    {
         lua_pushnil(ls);
-        lua_pushnil(ls);
-    }
-    return 2;
+    return 1;
 }
 
 /*** The weapon skill this item requires.
@@ -585,7 +562,7 @@ IDEF(weap_skill)
     }
     else
         lua_pushstring(ls, skill_name(skill));
-    lua_pushnumber(ls, skill);
+    lua_pushinteger(ls, skill);
     return 2;
 }
 
@@ -597,8 +574,8 @@ IDEF(reach_range)
     if (!item || !item->defined())
         return 0;
 
-    reach_type rt = weapon_reach(*item);
-    lua_pushnumber(ls, rt);
+    int rt = weapon_reach(*item);
+    lua_pushinteger(ls, rt);
     return 1;
 }
 
@@ -727,19 +704,18 @@ IDEF(branded)
     if (!item || !item->defined())
         return 0;
 
-    lua_pushboolean(ls, item_is_branded(*item)
-                        || item->flags & ISFLAG_COSMETIC_MASK
-                           && !item_type_known(*item));
+    lua_pushboolean(ls, item->is_identified() ? item_is_branded(*item)
+                                : item->flags & ISFLAG_COSMETIC_MASK);
     return 1;
 }
 
 IDEF(hands)
 {
-    if (!item || !item->defined())
+    if (!item || !item->defined() || !is_weapon(*item))
         return 0;
 
     int hands = you.hands_reqd(*item) == HANDS_TWO ? 2 : 1;
-    lua_pushnumber(ls, hands);
+    lua_pushinteger(ls, hands);
 
     return 1;
 }
@@ -758,14 +734,14 @@ IDEF(god_gift)
 }
 
 /*** Is this fully identified?
- * @field fully_identified boolean
+ * @field is_identified boolean
  */
-IDEF(fully_identified)
+IDEF(is_identified)
 {
     if (!item || !item->defined())
         return 0;
 
-    lua_pushboolean(ls, fully_identified(*item));
+    lua_pushboolean(ls, item->is_identified());
 
     return 1;
 }
@@ -778,7 +754,7 @@ IDEF(plus)
     if (!item || !item->defined())
         return 0;
 
-    if (item_ident(*item, ISFLAG_KNOW_PLUSES)
+    if (item->is_identified()
         && (item->base_type == OBJ_WEAPONS || item->base_type == OBJ_ARMOUR
             || item->base_type == OBJ_WANDS
             || item->base_type == OBJ_JEWELLERY
@@ -790,7 +766,7 @@ IDEF(plus)
                    || item->sub_type == RING_INTELLIGENCE
                    || item->sub_type == AMU_REFLECTION)))
     {
-        lua_pushnumber(ls, item->plus);
+        lua_pushinteger(ls, item->plus);
     }
     else
         lua_pushnil(ls);
@@ -812,7 +788,7 @@ IDEF(is_enchantable)
         lua_pushboolean(ls, false);
     }
     // We assume unidentified non-artefact items are enchantable.
-    else if (!item_ident(*item, ISFLAG_KNOW_PLUSES))
+    else if (!item->is_identified())
         lua_pushboolean(ls, true);
     else if (item->base_type == OBJ_WEAPONS)
         lua_pushboolean(ls, is_enchantable_weapon(*item));
@@ -859,7 +835,7 @@ IDEF(spells)
 IDEF(artprops)
 {
     if (!item || !item->defined() || !is_artefact(*item)
-        || !item_ident(*item, ISFLAG_KNOW_PROPERTIES)
+        || !item->is_identified()
         || item->base_type == OBJ_BOOKS)
     {
         return 0;
@@ -873,7 +849,7 @@ IDEF(artprops)
         if (value)
         {
             lua_pushstring(ls, artp_name((artefact_prop_type)i));
-            lua_pushnumber(ls, value);
+            lua_pushinteger(ls, value);
             lua_settable(ls, -3);
         }
     }
@@ -892,7 +868,7 @@ IDEF(damage)
     if (is_weapon(*item)
         || item->base_type == OBJ_MISSILES)
     {
-        lua_pushnumber(ls, property(*item, PWPN_DAMAGE));
+        lua_pushinteger(ls, property(*item, PWPN_DAMAGE));
     }
     else
         lua_pushnil(ls);
@@ -913,7 +889,7 @@ static int l_item_do_damage_rating(lua_State *ls)
     {
         int rating = 0;
         string rating_desc = damage_rating(item, &rating);
-        lua_pushnumber(ls, rating);
+        lua_pushinteger(ls, rating);
         lua_pushstring(ls, rating_desc.c_str());
     }
     else
@@ -928,7 +904,7 @@ static int l_item_do_damage_rating(lua_State *ls)
 /*** Item damage rating.
  * @treturn number The item's damage rating.
  * @treturn string The item's full damage rating string.
- * @function damage_rating
+ * @function item.damage_rating
  */
 IDEFN(damage_rating, do_damage_rating)
 
@@ -954,7 +930,7 @@ IDEF(accuracy)
         return 0;
 
     if (is_weapon(*item))
-        lua_pushnumber(ls, property(*item, PWPN_HIT));
+        lua_pushinteger(ls, property(*item, PWPN_HIT));
     else
         lua_pushnil(ls);
 
@@ -970,7 +946,7 @@ IDEF(delay)
         return 0;
 
     if (is_weapon(*item))
-        lua_pushnumber(ls, property(*item, PWPN_SPEED));
+        lua_pushinteger(ls, property(*item, PWPN_SPEED));
     else
         lua_pushnil(ls);
 
@@ -986,7 +962,7 @@ IDEF(ac)
         return 0;
 
     if (item->base_type == OBJ_ARMOUR)
-        lua_pushnumber(ls, property(*item, PARM_AC));
+        lua_pushinteger(ls, property(*item, PARM_AC));
     else
         lua_pushnil(ls);
 
@@ -1002,7 +978,7 @@ IDEF(encumbrance)
         return 0;
 
     if (item->base_type == OBJ_ARMOUR)
-        lua_pushnumber(ls, -property(*item, PARM_EVASION) / 10);
+        lua_pushinteger(ls, -property(*item, PARM_EVASION) / 10);
     else
         lua_pushnil(ls);
 
@@ -1048,6 +1024,19 @@ IDEF(description)
     return 1;
 }
 
+/*** Whether the current item is a piece of jewellery that the player already
+ *   has as many copies as they can benefit from.
+ * @field is_redundant string
+ */
+IDEF(redundant)
+{
+    if (!item || !item->defined())
+        return 0;
+
+    lua_pushboolean(ls, jewellery_is_redundant(*item));
+
+    return 1;
+}
 
 // DLUA-only functions
 static int l_item_do_pluses(lua_State *ls)
@@ -1056,13 +1045,13 @@ static int l_item_do_pluses(lua_State *ls)
 
     UDATA_ITEM(item);
 
-    if (!item || !item->defined() || !item_ident(*item, ISFLAG_KNOW_PLUSES))
+    if (!item || !item->defined() || !item->is_identified())
     {
         lua_pushboolean(ls, false);
         return 1;
     }
 
-    lua_pushnumber(ls, item->plus);
+    lua_pushinteger(ls, item->plus);
 
     return 1;
 }
@@ -1143,58 +1132,6 @@ static int l_item_do_inc_quantity(lua_State *ls)
 
 IDEFN(inc_quantity, do_inc_quantity)
 
-static iflags_t _str_to_item_status_flags(string flag)
-{
-    iflags_t flags = 0;
-    // type is dealt with using item_type_known.
-    //if (flag.find("type") != string::npos)
-    //    flags &= ISFLAG_KNOW_TYPE;
-    if (flag.find("pluses") != string::npos)
-        flags &= ISFLAG_KNOW_PLUSES;
-    if (flag.find("properties") != string::npos)
-        flags &= ISFLAG_KNOW_PROPERTIES;
-    if (flag == "any")
-        flags = ISFLAG_IDENT_MASK;
-
-    return flags;
-}
-
-static int l_item_do_identified(lua_State *ls)
-{
-    ASSERT_DLUA;
-
-    UDATA_ITEM(item);
-
-    if (!item || !item->defined())
-    {
-        lua_pushnil(ls);
-        return 1;
-    }
-
-    bool known_status = false;
-    if (lua_isstring(ls, 1))
-    {
-        string flags = luaL_checkstring(ls, 1);
-        if (trimmed_string(flags).empty())
-            known_status = item_ident(*item, ISFLAG_IDENT_MASK);
-        else
-        {
-            const bool check_type = strip_tag(flags, "type");
-            iflags_t item_flags = _str_to_item_status_flags(flags);
-            known_status = ((item_flags || check_type)
-                            && (!item_flags || item_ident(*item, item_flags))
-                            && (!check_type || item_type_known(*item)));
-        }
-    }
-    else
-        known_status = item_ident(*item, ISFLAG_IDENT_MASK);
-
-    lua_pushboolean(ls, known_status);
-    return 1;
-}
-
-IDEFN(identified, do_identified)
-
 // Some dLua convenience functions.
 IDEF(base_type)
 {
@@ -1214,7 +1151,7 @@ IDEF(sub_type)
 
 IDEF(ego_type)
 {
-    if (CLua::get_vm(ls).managed_vm && !item_type_known(*item)
+    if (CLua::get_vm(ls).managed_vm && !item->is_identified()
         && item->base_type != OBJ_MISSILES)
     {
         lua_pushstring(ls, "unknown");
@@ -1227,7 +1164,7 @@ IDEF(ego_type)
 
 IDEF(ego_type_terse)
 {
-    if (CLua::get_vm(ls).managed_vm && !item_type_known(*item)
+    if (CLua::get_vm(ls).managed_vm && !item->is_identified()
         && item->base_type != OBJ_MISSILES)
     {
         lua_pushstring(ls, "unknown");
@@ -1299,29 +1236,71 @@ static int l_item_letter_to_index(lua_State *ls)
     const char *s = luaL_checkstring(ls, 1);
     if (!s || !*s || s[1])
         return 0;
-    lua_pushnumber(ls, isaalpha(*s) ? letter_to_index(*s) : -1);
+    lua_pushinteger(ls, isaalpha(*s) ? letter_to_index(*s) : -1);
     return 1;
 }
 
-/*** Swap item slots.
+/*** Swap gear slots.
  * Requires item indexes, use @{letter_to_index} if you want to swap letters.
  * @tparam int idx1
  * @tparam int idx2
- * @function swap_slots
+ * @function swap_gear_slots
  */
-static int l_item_swap_slots(lua_State *ls)
+static int l_item_swap_gear_slots(lua_State *ls)
 {
     int slot1 = luaL_safe_checkint(ls, 1),
         slot2 = luaL_safe_checkint(ls, 2);
     bool verbose = lua_toboolean(ls, 3);
-    if (slot1 < 0 || slot1 >= ENDOFPACK
-        || slot2 < 0 || slot2 >= ENDOFPACK
+    if (slot1 < 0 || slot1 >= MAX_GEAR
+        || slot2 < 0 || slot2 >= MAX_GEAR
         || slot1 == slot2 || !you.inv[slot1].defined())
     {
         return 0;
     }
 
-    swap_inv_slots(slot1, slot2, verbose);
+    swap_inv_slots(you.inv[slot1], slot2, verbose);
+
+    return 0;
+}
+
+/*** Swap consumable slots.
+ * @tparam string The category of item ('potion', 'scroll', or 'evocable')
+ * @tparam string letter 1
+ * @tparam string letter 2
+ * @function swap_consumable_slots
+ */
+static int l_item_swap_consumable_slots(lua_State *ls)
+{
+    const string &s = luaL_checkstring(ls, 1);
+
+    int sel_type = OSEL_ANY;
+    if (s == "potion")
+        sel_type = OBJ_POTIONS;
+    else if (s == "scroll")
+        sel_type = OBJ_SCROLLS;
+    else if (s == "evocable")
+        sel_type = OSEL_EVOKABLE;
+    // Not a valid category.
+    else
+        return 0;
+
+    const string &letter1 = luaL_checkstring(ls, 2);
+    const string &letter2 = luaL_checkstring(ls, 3);
+
+    // Not valid letters.
+    if (letter1.empty() || letter2.empty() || !isaalpha(letter1[0]) || !isaalpha(letter2[0]))
+        return 0;
+
+    for (int i = MAX_GEAR; i < ENDOFPACK; ++i)
+    {
+        if (you.inv[i].defined()
+            && (you.inv[i].base_type == sel_type || item_is_selected(you.inv[i], sel_type))
+            && you.inv[i].slot == letter1[0])
+        {
+            swap_inv_slots(you.inv[i], letter_to_index(letter2[0]), lua_toboolean(ls, 4));
+            break;
+        }
+    }
 
     return 0;
 }
@@ -1391,7 +1370,7 @@ static int l_item_pickup(lua_State *ls)
             qty = luaL_safe_checkint(ls, 2);
 
         if (l_item_pickup2(item, qty))
-            lua_pushnumber(ls, 1);
+            lua_pushinteger(ls, 1);
         else
             lua_pushnil(ls);
         return 1;
@@ -1415,7 +1394,7 @@ static int l_item_pickup(lua_State *ls)
             }
         }
         if (dropped)
-            lua_pushnumber(ls, dropped);
+            lua_pushinteger(ls, dropped);
         else
             lua_pushnil(ls);
         return 1;
@@ -1425,31 +1404,77 @@ static int l_item_pickup(lua_State *ls)
 
 /*** Get the Item in a given equipment slot.
  * Takes either a slot name or a slot number.
- * @tparam string|int where
+ * @tparam string|int Slot type name or index
+ * @tparam int[opt] Index of item in that slot type (ie: ring #2). Default 1.
  * @treturn Item|nil returns nil for nothing equipped or invalid slot
  * @function equipped_at
  */
 static int l_item_equipped_at(lua_State *ls)
 {
-    int eq = -1;
+    int slot = -1;
     if (lua_isnumber(ls, 1))
-        eq = luaL_safe_checkint(ls, 1);
+        slot = luaL_safe_checkint(ls, 1);
     else if (lua_isstring(ls, 1))
     {
-        const char *eqname = lua_tostring(ls, 1);
-        if (!eqname)
+        const char *slotname = lua_tostring(ls, 1);
+        if (!slotname)
             return 0;
-        eq = equip_name_to_slot(eqname);
+        slot = equip_slot_by_name(slotname);
     }
 
-    if (eq < EQ_FIRST_EQUIP || eq >= NUM_EQUIP)
+    int index = 0;
+    if (lua_isnumber(ls, 2))
+        index = luaL_safe_checkint(ls, 2) - 1;
+
+    if (slot < SLOT_WEAPON || slot >= NUM_EQUIP_SLOTS || index < 0)
         return 0;
 
-    if (you.equip[eq] != -1)
-        clua_push_item(ls, &you.inv[you.equip[eq]]);
-    else
+    vector<item_def*> eq = you.equipment.get_slot_items(static_cast<equipment_slot>(slot), true);
+    if ((int)eq.size() <= index)
         lua_pushnil(ls);
+    else
+        clua_push_item(ls, eq[index]);
 
+    return 1;
+}
+
+/*** Checks whether a given player equipment slot (or an alternative) is
+ *   available to equip something in. Takes either a slot name or a slot number.
+ * @tparam string|int Slot type name or index
+ * @treturn returns true if there is room to equip another item of this slot
+ *          type (including equivalent slots), false otherwise.
+ * @function slot_is_available
+ */
+static int l_slot_is_available(lua_State *ls)
+{
+    int slot = -1;
+    if (lua_isnumber(ls, 1))
+        slot = luaL_safe_checkint(ls, 1);
+    else if (lua_isstring(ls, 1))
+    {
+        const char *slotname = lua_tostring(ls, 1);
+        if (!slotname)
+            return 0;
+        slot = equip_slot_by_name(slotname);
+    }
+
+    if (slot < SLOT_WEAPON || slot >= NUM_EQUIP_SLOTS)
+        return false;
+
+    const vector<equipment_slot>& alt_slots = get_alternate_slots(static_cast<equipment_slot>(slot));
+    for (const auto& alt_slot : alt_slots)
+    {
+        if (you.equipment.num_slots[alt_slot] <= 0)
+            continue;
+
+        if ((int)you.equipment.get_slot_entries(alt_slot).size() < you.equipment.num_slots[alt_slot])
+        {
+            lua_pushboolean(ls, true);
+            return 1;
+        }
+    }
+
+    lua_pushboolean(ls, false);
     return 1;
 }
 
@@ -1553,7 +1578,7 @@ int lua_push_shop_items_at(lua_State *ls, const coord_def &s)
         lua_newtable(ls);
         _clua_push_item_temp(ls, item);
         lua_rawseti(ls, -2, 1);
-        lua_pushnumber(ls, item_price(item, *shop));
+        lua_pushinteger(ls, item_price(item, *shop));
         lua_rawseti(ls, -2, 2);
         lua_pushboolean(ls, shopping_list.is_on_list(item));
         lua_rawseti(ls, -2, 3);
@@ -1565,7 +1590,9 @@ int lua_push_shop_items_at(lua_State *ls, const coord_def &s)
 
 /*** See what a shop has for sale.
  * Only works when standing at a shop.
- * @treturn array|nil An array of @{Item} objects or nil if not on a shop
+ * @treturn array|nil An array of arrays representing the items or nil if not
+ * on a shop. The inner arrays contain
+ * {@{Item}, int price, boolean is_on_shopping_list}
  * @function shop_inventory
  */
 static int l_item_shop_inventory(lua_State *ls)
@@ -1574,8 +1601,9 @@ static int l_item_shop_inventory(lua_State *ls)
 }
 
 /*** Look at the shopping list.
- * @treturn array|nil Array of @{Item}s on the shopping list or nil if the
- * shopping list is empty
+ * @treturn array|nil Array of arrays representing the items on the shopping
+ * list or nil if the shopping list is empty. The inner arrays contain
+ * {string item_name, int price}
  * @function shopping_list
  */
 static int l_item_shopping_list(lua_State *ls)
@@ -1592,7 +1620,7 @@ static int l_item_shopping_list(lua_State *ls)
         lua_newtable(ls);
         lua_pushstring(ls, item.first.c_str());
         lua_rawseti(ls, -2, 1);
-        lua_pushnumber(ls, item.second);
+        lua_pushinteger(ls, item.second);
         lua_rawseti(ls, -2, 2);
         lua_rawseti(ls, -2, ++index);
     }
@@ -1651,7 +1679,6 @@ static int l_item_acquirement_items(lua_State *ls)
  * @tparam[opt=0] number x coordinate
  * @tparam[opt=0] number y coordinate
  * @tparam[opt=false] boolean if true, aim at the target; if false, shoot past it
- * @tparam[opt=false] boolean whether to allow fumble throwing of non-activatable items
  * @treturn boolean whether an action took place
  * @function fire
  */
@@ -1671,8 +1698,7 @@ static int l_item_fire(lua_State *ls)
     dist target;
     target.target = c;
     target.isEndpoint = lua_toboolean(ls, 4); // can be nil
-    const bool force = lua_toboolean(ls, 5); // can be nil
-    quiver::slot_to_action(slot, force)->trigger(target);
+    quiver::slot_to_action(slot)->trigger(target);
     PLUARET(boolean, you.turn_is_over);
 }
 
@@ -1713,11 +1739,6 @@ LUAFN(l_item_for_set)
 
 static bool _item_pickable(object_class_type base, int sub)
 {
-    if (base == OBJ_MISCELLANY
-        && you.generated_misc.count((misc_item_type)sub))
-    {
-        return false;
-    }
     return !item_excluded_from_set(base, sub);
 }
 
@@ -1751,7 +1772,7 @@ static ItemAccessor item_attrs[] =
     { "artefact",          l_item_artefact },
     { "branded",           l_item_branded },
     { "god_gift",          l_item_god_gift },
-    { "fully_identified",  l_item_fully_identified },
+    { "is_identified",     l_item_is_identified },
     { PLUS_KEY,            l_item_plus },
     { "is_enchantable",    l_item_is_enchantable },
     { "plus2",             l_item_plus2 },
@@ -1759,18 +1780,16 @@ static ItemAccessor item_attrs[] =
     { "subtype",           l_item_subtype },
     { "ego",               l_item_ego },
     { "cursed",            l_item_cursed },
-    { "worn",              l_item_worn },
     { "name",              l_item_name },
     { "name_coloured",     l_item_name_coloured },
     { "stacks",            l_item_stacks },
     { "quantity",          l_item_quantity },
     { "slot",              l_item_slot },
     { "ininventory",       l_item_ininventory },
-    { "wield",             l_item_wield },
-    { "wear",              l_item_wear },
-    { "puton",             l_item_puton },
+    { "equip",             l_item_equip },
     { "remove",            l_item_remove },
     { "drop",              l_item_drop },
+    { "inscribe",          l_item_inscribe },
     { "equipped",          l_item_equipped },
     { "equip_type",        l_item_equip_type },
     { "weap_skill",        l_item_weap_skill },
@@ -1780,6 +1799,7 @@ static ItemAccessor item_attrs[] =
     { "is_xp_evoker",      l_item_is_xp_evoker },
     { "dropped",           l_item_dropped },
     { "is_weapon",         l_item_is_weapon },
+    { "is_shield",         l_item_is_shield },
     { "is_melded",         l_item_is_melded },
     { "is_corpse",         l_item_is_corpse },
     { "is_useless",        l_item_is_useless },
@@ -1795,13 +1815,13 @@ static ItemAccessor item_attrs[] =
     { "is_in_shop",        l_item_is_in_shop },
     { "inscription",       l_item_inscription },
     { "description",       l_item_description },
+    { "is_redundant",      l_item_redundant },
 
     // dlua only past this point
     { "pluses",            l_item_pluses },
     { "destroy",           l_item_destroy },
     { "dec_quantity",      l_item_dec_quantity },
     { "inc_quantity",      l_item_inc_quantity },
-    { "identified",        l_item_identified },
     { "base_type",         l_item_base_type },
     { "sub_type",          l_item_sub_type },
     { "ego_type",          l_item_ego_type },
@@ -1828,14 +1848,16 @@ static int item_get(lua_State *ls)
     return 0;
 }
 
-static const struct luaL_reg item_lib[] =
+static const struct luaL_Reg item_lib[] =
 {
     { "inventory",         l_item_inventory },
     { "letter_to_index",   l_item_letter_to_index },
     { "index_to_letter",   l_item_index_to_letter },
-    { "swap_slots",        l_item_swap_slots },
+    { "swap_gear_slots",   l_item_swap_gear_slots },
+    { "swap_consumable_slots", l_item_swap_consumable_slots },
     { "pickup",            l_item_pickup },
     { "equipped_at",       l_item_equipped_at },
+    { "slot_is_available", l_slot_is_available },
     { "fired_item",        l_item_fired_item },
     { "inslot",            l_item_inslot },
     { "get_items_at",      l_item_get_items_at },
@@ -1875,5 +1897,7 @@ void cluaopen_item(lua_State *ls)
     // Pop the metatable off the stack.
     lua_pop(ls, 1);
 
-    luaL_openlib(ls, "items", item_lib, 0);
+    lua_newtable(ls);
+    luaL_setfuncs(ls, item_lib, 0);
+    lua_setglobal(ls, "items");
 }

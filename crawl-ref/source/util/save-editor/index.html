@@ -176,7 +176,13 @@ function render(c) {
 
   const table = el("table", {}, el("tr", {}, ...["", "Item", "Quantity", "Plus",
     "Inscription", "Delete"].map(t => el("th", {textContent: t}))));
+  let category = "";
   for (const item of c.inventory) {
+    if (item.category !== category) {
+      category = item.category;
+      table.append(el("tr", {}, el("th", {colSpan: 6,
+        textContent: category === "gear" ? "Gear" : "Consumables"})));
+    }
     const quantity = number(item.quantity);
     const plus = number(item.plus);
     const inscription = el("input", {value: item.inscription});
@@ -185,7 +191,7 @@ function render(c) {
       item.name + (item.equipped ? " (equipped)" : ""),
       quantity, plus, inscription, remove].map(x => el("td", {}, x))));
     changes.push(out => {
-      const change = {slot: item.slot};
+      const change = {category: item.category, slot: item.slot};
       if (remove.checked) change.remove = true;
       if (quantity.valueAsNumber !== item.quantity) {
         change.quantity = quantity.valueAsNumber;
@@ -194,7 +200,7 @@ function render(c) {
       if (inscription.value !== item.inscription) {
         change.inscription = inscription.value;
       }
-      if (Object.keys(change).length > 1) {
+      if (Object.keys(change).length > 2) {
         (out.inventory_changes ??= []).push(change);
       }
     });

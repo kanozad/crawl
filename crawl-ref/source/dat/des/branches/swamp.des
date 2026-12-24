@@ -10,6 +10,7 @@
 ###############################################################################
 
 : crawl_require("dlua/dungeon.lua")
+: crawl_require('dlua/vault.lua')
 
 # Functionality for one of Grunt's vaults.
 {{
@@ -67,24 +68,25 @@ O
 ENDMAP
 
 # Scenery, no threat.
-NAME:   swamp_mist_pool
-TAGS:   swamp_entry no_pool_fixup transparent
-KFEAT:  O = enter_swamp
+NAME:    swamp_mist_pool
+TAGS:    swamp_entry no_pool_fixup transparent
+KFEAT:   O = enter_swamp
 SHUFFLE: XYZ
-SUBST: Y : YX, Z : ZX, X = W, Y = w, Z = w
-MARKER: O = lua:fog_machine { \
+SUBST:   Y : YX, Z : ZX, X = W, Y = w, Z = w
+SUBST:   ' : ``', ' = t@@, " = tw, t = ttw, A = Ww
+MARKER:  O = lua:fog_machine { \
              pow_min = 8, pow_max = 12, delay = 25, \
              size = 2, walk_dist = 1, spread_rate= 33 }
-SUBST:  '= t.., "= tw, t=ttw, A=Ww
+CLEAR:   `
 MAP
-       @
-   't"Ywt@
-  't"wYwXt'
- 't"wAYXw"t'
- t"wwAOAZw"t
- 't"wAAZw"t'
-  't"wwZ"t'
-   't"wt@
+      @
+  't"Ywt@
+ 't"wYwXt'
+'t"wAYXw"t'
+t"wwAOAZw"t
+'t"wAAZw"t'
+ 't"wwZ"t'
+  't"wt@
 ENDMAP
 
 NAME:   minmay_swamp_entry_swarm
@@ -208,7 +210,7 @@ TAGS:    swamp_entry no_pool_fixup transparent
 KMONS:   1 = patrolling bog body
 KFEAT:   1 = W
 KFEAT:   O = enter_swamp
-NSUBST:  n = 1:1 / 1=W1 / *:W
+NSUBST:  n = 1:1 / 1=1WW / *:W
 NSUBST:  W = 4:t / *:W
 MARKER:  O = lua:fog_machine { \
              pow_min = 8, pow_max = 12, delay = 25, \
@@ -225,7 +227,8 @@ ENDMAP
 
 NAME:   palyth_hydra_swamp_entry
 TAGS:   swamp_entry no_monster_gen no_pool_fixup
-MONS:   hydra, komodo dragon / tyrant leech, iguana / cane toad
+MONS:   four-headed hydra / five-headed hydra
+MONS:   komodo dragon / tyrant leech, iguana / bullfrog
 KMONS:  s = swamp worm
 KFEAT:  s = w / W
 NSUBST: 1 = 1:1 / 1:1123 / *:., - = 1:2 / 1:233. / *:.
@@ -258,7 +261,7 @@ ENDMAP
 NAME:   nicolae_swamp_entry_spooky
 TAGS:   swamp_entry patrolling transparent
 WEIGHT: 5
-KMONS:  s = spectral thing
+KMONS:  s = spectral spriggan
 KMONS:  OP = ghost crab
 KFEAT:  O = enter_swamp
 KFEAT:  t = mangrove
@@ -326,10 +329,11 @@ tttttt
 ENDMAP
 
 NAME:   mainiacjoe_swamp_entry_angry_trees
-TAGS:   swamp_entry transparent patrolling
-MONS:   spriggan druid, bullfrog w:5 / hornet / cane toad
+TAGS:   swamp_entry transparent no_monster_gen patrolling
+MONS:   spriggan druid ; mundane damaged quarterstaff . robe
+MONS:   spriggan, bullfrog w:8 / hornet / swamp drake
 KFEAT:  O = enter_swamp
-NSUBST: S = 1:1 / *:T, T = 1:1 / 2:2 / 1:2tt / 16:t / *:.
+NSUBST: S = 1:1 / *:T, T = 1:2 / 2:3 / 1:3tt / 16:t / *:.
 MARKER: O = lua:fog_machine { \
              pow_min = 8, pow_max = 12, delay = 25, \
              size = 2, walk_dist = 1, spread_rate= 33 }
@@ -384,7 +388,7 @@ MAP
 '""w"tt
 twwww"t
 '""wwtt
- ttw"t'
+ ttw"tt
   'tt'
 ENDMAP
 
@@ -398,7 +402,7 @@ MAP
  ''www't
 'twwwwwtt
  wwwww"tt
-'twww"tt'
+'twww"ttt
  ttwww"tt
   ttw'tt
 ENDMAP
@@ -411,8 +415,8 @@ KFEAT:  1 = deep_water
 SUBST:  " = ttttw
 NSUBST: ' = 1:@ / * = ttW
 MAP
- 't't'
-tt"""t'
+ 't'tt
+ttw""tt
 t"w1w"tt
 ww1ww"tt
 t"w1t"t
@@ -459,17 +463,18 @@ WEIGHT: 8
 #####
 NAME: nicolae_swamp_fairy_circle
 TAGS: transparent extra decor
-SUBST: W = .W, w = wwwW, q = w
-MONS: fungus / nothing w:7
+MONS: fungus
+ITEM: spore talisman
+SUBST: 1 = 1 .:7, d = d.., W = .W, w = wwwW, q = w
 MAP
     ...
   ..111..
  .11WWW11.
- .1WWwWW1.
+ .1WWwWW1d
 .1WWwwwWW1.
 .1WwwqwwW1.
 .1WWwwwWW1.
- .1WWwWW1.
+ d1WWwWW1.
  .11WWW11.
   ..111..
     ...
@@ -477,8 +482,7 @@ ENDMAP
 
 NAME: nicolae_swamp_treefoil
 TAGS: transparent extra decor
-SUBST: T = t.
-KFEAT: . = . w:30 / W
+SUBST: T = t., . = ...W
 MAP
 tt       @     tt
  ttt....T.T...Tttt
@@ -625,8 +629,9 @@ TAGS:    transparent extra no_pool_fixup decor
 MONS:    bush
 SHUFFLE: AB, CD, EF, GH, IJ / IJ / JI
 SUBST:   A : tww.., C : tww.., E : t., G = t.
-SUBST:   I = wt1GT., BDF = t, H = .
+SUBST:   I = wt1GT., BDF = t, HJ = .
 KMASK:   wW = no_monster_gen
+FTILE:   .@1GTt = floor_sprouting_stone
 MAP
    tt.tt@tt@tt.tt
    tt.tt.tt.tt.tt
@@ -651,7 +656,7 @@ NAME:   wheals_swamp_sinkhole
 TAGS:   extra no_monster_gen decor
 DEPTH:  Swamp:1-2
 WEIGHT: 5
-KFEAT: ^ = shaft trap
+KFEAT: ^ = shaft
 SUBST: u = Ww
 KPROP: wW^ = no_tele_into
 MAP
@@ -695,6 +700,7 @@ TAGS:  transparent extra decor no_pool_fixup
 KMONS: S = sacred lotus
 KFEAT: C = altar_elyvilon / altar_fedhas / altar_wu_jian
 SUBST: S = SSw
+FTILE: .@C = floor_sprouting_ruin
 MAP
 ttt     ttt
 ..ttttttt..
@@ -712,8 +718,9 @@ tttt...tttt
    ttttt
 ENDMAP
 
-NAME: nicolae_swamp_orc_logging_accident
-TAGS: decor extra no_monster_gen no_trap_gen
+NAME:  nicolae_swamp_orc_logging_accident
+TAGS:  decor extra no_monster_gen no_trap_gen
+KFEAT: r = cache_of_baked_goods
 SUBST: F = 't, T = _t
 NSUBST: p = 4:p / *:., ' = o / '
 SUBST: . = ...b
@@ -741,7 +748,7 @@ TTt..xxxx........tptT
 Tttp.xwwx...xxmx...tT
 Tt...xww+...xpsx...tT
 Tt.p.xwwxp..+.sm.p.tT
-Tt...xxxx...x.sx..ttT
+Tt...xxxx...x.rx..ttT
 Tt..p.......xxmx..tTT
 Ttt.....p......p.ttT
 TTtttt..........ttTT
@@ -803,6 +810,7 @@ SHUFFLE: AB / AB / BA, CD / CD / DC, EF / EF / FE
 SUBST:   A = t, B = ., C : Pt~.., D = ., E = t, F = P
 KMASK:   ~ = no_monster_gen
 SUBST:   ~ = w
+FTILE:   .Pt = floor_sprouting_stone
 MAP
    .www.www.
   .w...w...w.
@@ -899,10 +907,10 @@ MAP
 ENDMAP
 
 NAME:   evilmike_swamp_ruin_house_5
+ITEM:   elf skeleton
 NSUBST: x = 1 = x:260 + / *:x
 SUBST:  yx = xxxxx-, - = ----.
 NSUBST: - = 2:d / *:-
-ITEM:   human skeleton
 : swamp_ruins(_G)
 MAP
   ............
@@ -1043,12 +1051,57 @@ MAP
   ..........
 ENDMAP
 
+# Another riff off of evilmike_swamp_ruin_house_6.
+NAME:    regret_index_swamp_ruin_house_1
+SUBST:   ' : ..`, X : xx`, ~ = -```, x = xxxx-, - = -----.
+CLEAR:   `
+: swamp_ruins(_G)
+MAP
+   ...''
+ ......
+ .xxxx x X
+..x---
+..x---~
+..x---~       X
+..x---~
+'.  ~~        x '
+' x        ~~  .'
+          ~---x..
+  X       ~---x..
+          ~---x..
+           ---x..
+       X x xxxx.
+          ......
+         ''...
+ENDMAP
+
+NAME:   regret_index_swamp_ruin_wall
+SUBST:  x = xxxx-, - = -----.
+: swamp_ruins(_G)
+WEIGHT: 4
+MAP
+  x       x
+  xx      xx
+ -xx-.  .-xx-.
+.-xx--..--xx--.
+.-xx------xx----
+ xxxxxxxxxxxxxxxx
+ xxxxxxxxxxxxxxxx
+  ----xx------xx-.
+   .--xx--..--xx-.
+    .-xx-.  .-xx-
+      xx      xx
+      x       x
+ENDMAP
+
+####
+
 NAME:    nicolae_swamp_ascending_descending
 TAGS:    transparent decor no_pool_fixup no_descent
 ORIENT:  float
 : if you.depth() == 1 then
 SUBST:   P = p, Q = q, R = r, S = s, Z = z
-: elseif you.depth_fraction() < 1 then
+: elseif you.depth() ~= dgn.br_depth(you.branch()) then
 SHUFFLE: PQRSZ/pqrsz
 : end
 SUBST:   Ps = t, Qr = ., Rq = W, Sp = w, Z = [{(, z = ]})
@@ -1070,7 +1123,7 @@ ORIENT:  float
 SUBST:   D = PQ, E = QR, F = RS, _ = S_
 : if you.depth() == 1 then
 SUBST:   P = p, Q = q, R = r, S = s, Z = z
-: elseif you.depth_fraction() < 1 then
+: elseif you.depth() ~= dgn.br_depth(you.branch()) then
 SHUFFLE: PQRSZ/pqrsz
 : end
 SUBST:   Ps = t, Qr = ., Rq = W, Sp = w, Z = [{(, z = ]})
@@ -1218,6 +1271,7 @@ SHUFFLE: JKLMNO / ------ / -----q / ----q- / ----qq / ---q-- / ---q-q / \
          q-q-q- / q-q-qq / q-qq-- / q-qq-q / q-qqqq / qq---- / qq---q / \
          qq--q- / qq--qq / qq-q-- / qq-q-q / qq-qqq
 SUBST:   JKLMNOq = t, - = ., D = t_, p : t., P : t.
+FTILE:   .@t = floor_sprouting_stone
 CLEAR:   _
 MAP
    DDDDDDDDD
@@ -1565,15 +1619,16 @@ KMONS:   A = swamp dragon
 KMONS:   B = green draconian
 SUBST:   x = t
 NSUBST:  1 = 1:2 / 1:3 / * = 1:80 23
+FTILE:   .123AB%|Gx = floor_sprouting_ruin
 : else
 KMONS:   1 = green draconian
 KMONS:   a = death drake
-KMONS:   A = protean progenitor / green death
+KMONS:   A = protean progenitor / green death / wyrmhole w:2
 KMONS:   B = green draconian stormcaller
-KMONS:   % = ghoul / bog body w:2
-KMONS:   *d = golden dragon w:8 / seven-headed hydra w:5 / \
+KMONS:   % = ghoul / bog body w:1
+KMONS:   *d = golden dragon w:15 / seven-headed hydra w:5 / \
               eight-headed hydra w:5
-KMONS:   | = large abomination / tentacled monstrosity w:5
+KMONS:   | = large abomination / tentacled monstrosity
 KFEAT:   t = demonic_tree
 KFEAT:   T = mangrove
 SHUFFLE: A%|t / ad*T
@@ -1584,7 +1639,7 @@ TILE:    t = dngn_demonic_tree_1 w:3 / dngn_demonic_tree_16 w:3 / \
 KITEM:   *| = % no_pickup w:2 / * no_pickup / | no_pickup
 KFEAT:   aA = stone_arch
 KFEAT:   B = shallow_water
-KFEAT:   Z = zot trap
+KFEAT:   Z = trap_zot
 NSUBST:  < = 1:{ / 1:}
 SHUFFLE: {} / {[ / {[ / }] / }]
 MARKER:  A = lua:fog_machine { cloud_type = "translocational energy", \
@@ -1593,15 +1648,15 @@ MARKER:  A = lua:fog_machine { cloud_type = "translocational energy", \
 MAP
          xxxxx
         @xWxWxxxx
-       @@......<xx
-    xxxxxxxxx...Zxx
-   xxxxxcxxx..x1.<x
-  xxxWWW.WWW.xGx..x
- xxxW1..W...W.x...xx
-xxxW...twt...W..x.Wx
-xxW1.t..t..t..Wxx.xx
-xxW...t.w.t...Wxx.Wx
-xxW.t..w|w..t.Wxx.xx
+       @@''''''<xx
+    xxxxxxxxx'''Zxx
+   xxxxxcxxx..x1'<x
+  xxxWWW.WWW.xGx''x
+ xxxW1..W...W.x.''xx
+xxxW...twt...W..x'Wx
+xxW1.t..t..t..Wxx'xx
+xxW...t.w.t...Wxx'Wx
+xxW.t..w|w..t.Wxx'xx
 xc.Wwtw|A|wtwW.cx@@
 xxW.t.%w|w..t.Wxx@
 xxW...t%w.t...Wxx
@@ -1655,24 +1710,28 @@ NAME:    st_swamp_ruins_1
 DEPTH:   Swamp, !Swamp:$
 KMONS:   1 = hydra
 KMONS:   2 = swamp dragon
-KMONS:   3 = swamp drake
+KMONS:   3 = swamp drake / swamp worm w:2 / bog body w:2
+KMONS:   9 : shambling mangrove / thorn hunter / spriggan berserker w:5
 KMONS:   D = pile of debris
-KFEAT:   123 = shallow_water
+KFEAT:   1239 = shallow_water
 SUBST:   . = wwwWWW...t, c = c:17 .:1 t:1 w:1 W:1, C:GC., G = GGGD..., C = cc.
-SUBST:   0:45, 4=1112...., 5=1222...., 6=3.
+SUBST:   0 : 45, 3 = 3.
+NSUBST:  4 = 1:9 / 1:911 / 1:. / * = 1112....
+NSUBST:  5 = 1:9 / 1:922 / 1:. / * = 1222....
+TILE:    G = dngn_statue_hydra / dngn_statue_dragon / dngn_statue_tentacles w:2
 MAP
 ...C.C.C.C...
-.cc...6...cc.
+.cc...3...cc.
 .ccccc.ccccc.
 C.cc.....cc.C
-..c.0...0.c..
+..c.0...0%c..
 C.c...0...c.C
-.6...000...6.
+.3...000...3.
 C.c...0...c.C
 ..c.0...0.c..
-C.cc.....cc.C
+C.cc%....cc.C
 .ccccc.ccccc.
-.cc...6...cc.
+.cc...3...cc.
 ...C.C.C.C...
 ENDMAP
 
@@ -1681,22 +1740,24 @@ DEPTH:  Swamp, !Swamp:$
 KMONS:  d = pile of debris
 KMONS:  1 = hydra
 KMONS:  2 = swamp dragon
-KMONS:  3 = swamp drake
-KFEAT:  123 = shallow_water
+KMONS:  3 = swamp drake / swamp worm w:2 / bog body w:2
+KMONS:  9 : shambling mangrove / thorn hunter / spriggan berserker w:5
+KFEAT:  1239 = shallow_water
 NSUBST: C = 1 = .:120 d / *:C
-SUBST:  . = wwwWWW...t, c = c:15 .:1 t:1 w:1 W:1, C=c.
-SUBST:  0:45, 4=11123....., 5=12223.....
+SUBST:  . = wwwWWW...t, c = c:15 .:1 t:1 w:1 W:1, C = c., 0 : 45
+NSUBST: 4 = 1:9 / 1:911 / 1:3. / * = 11123.....
+NSUBST: 5 = 1:9 / 1:922 / 1:3. / * = 12223.....
 MAP
     ......
   ..........
  ...ccCCcc...
  ..cc....cc..
-..cc..00..cc..
+..cc..00.%cc..
 ..c..0cc0..c..
 0.C..cccc0.C.0
 ..C.0cccc..C..
 ..c..0cc0..c..
-..cc..00..cc..
+..cc%.00..cc..
  ..cc....cc..
  ...ccCCcc...
   ..........
@@ -1707,51 +1768,59 @@ NAME:    st_swamp_ruins_3
 DEPTH:   Swamp, !Swamp:$
 KMONS:   1 = hydra
 KMONS:   2 = swamp dragon
-KMONS:   3 = swamp drake
-KFEAT:   123 = shallow_water
-SHUFFLE: cC
-SUBST:   . = wwwWWW...t, c = c:12 .:1 t:1 w:1 W:1, C:GC., G=GG., C=cc.
-SUBST:   0:45, 4=1112...., 5=1222...., 6=3., y = wW.tt
+KMONS:   3 = swamp drake / swamp worm w:2 / bog body w:2
+KMONS:   9 : shambling mangrove / thorn hunter / spriggan berserker w:5
+KFEAT:   1239 = shallow_water
+SHUFFLE: cC / cC / cG / Cc / Cc / Cc
+SUBST:   . = wwwWWW...t, c = c:12 .:1 t:1 w:1 W:1, G=GG., C=cc.
+SUBST:   0 : 45, y = wW.tt
+NSUBST:  4 = 1:9 / 1:911 / 1:3. / * = 11123.....
+NSUBST:  5 = 1:9 / 1:922 / 1:3. / * = 12223.....
+TILE:    G = dngn_statue_hydra / dngn_statue_dragon / dngn_statue_tentacles w:2
 MAP
     yyyyyyyyyyyyy
  ...................
 ..ccccccccccccccccc..
-...C.C.C.C0C.C.C.C...
+...C.C.C.C0C%C.C.C...
 .0..0.0.0...0.0.0..0.
-...C.C.C.C0C.C.C.C...
+...C.C.C%C0C.C.C.C...
 ..ccccccccccccccccc..
  ...................
     yyyyyyyyyyyyy
 ENDMAP
 
 NAME:    st_swamp_ruins_4
+TAGS:    no_monster_gen
 DEPTH:   Swamp, !Swamp:$
 KMONS:   1 = hydra
 KMONS:   2 = swamp dragon
-KMONS:   3 = swamp drake
-KFEAT:   123 = shallow_water
+KMONS:   3 = swamp drake / swamp worm w:2 / bog body w:2
+KMONS:   9 : shambling mangrove / thorn hunter / spriggan berserker w:5
+KFEAT:   1239 = shallow_water
 SHUFFLE: cC
-SUBST:   . = wwwWWW...t, c = c:12 .:1 t:1 w:1 W:1, C=c., *=**%
-SUBST:   0:45, 4=112...., 5=122...., 6=3., y = wwWWW.tt
+SUBST:   . = wwwWWW...t, c = c:12 .:1 t:1 w:1 W:1, C = c., * = **%
+SUBST:   0 : 45, 3 = 33., y = wwWWW.tt
+NSUBST:  4 = 1:9 / 1:911 / 2:. / * = 1112....
+NSUBST:  5 = 1:9 / 1:922 / 2:. / * = 1222....
 MAP
          yyyyy
     yyyyy.....yyyyy
   ...................
   .ccCCcccccccccCCcc.
  y.c......000......c.y
- y.C.6....'''....6.C.y
+ y.C.3....'''....3.C.y
  y.C...............C.y
  y.c...cccCCCccc...c.y
- y.c...c*.....*c...c.y
-y..c...c...0...c...c..y
+ y.c...c*$....*c...c.y
+y..c...c$..0...c...c..y
 y..c0'.C..0.0..C.'0c..y
 y..c0'.C.0.3.0.C.'0c..y
 y..c0'.C..0.0..C.'0c..y
-y..c...c...0...c...c..y
- y.c...c*.....*c...c.y
+y..c...c...0..$c...c..y
+ y.c...c*....$*c...c.y
  y.c...cccCCCccc...c.y
  y.C...............C.y
- y.C.6....'''....6.C.y
+ y.C.3....'''....3.C.y
  y.c......000......c.y
   .ccCCcccccccccCCcc.
   ...................
@@ -1760,8 +1829,7 @@ y..c...c...0...c...c..y
 ENDMAP
 
 NAME:    grunt_hermit_hut
-MONS:    orc high priest / orc sorcerer / arcanist w:5 / \
-         occultist w:5 / necromancer band
+MONS:    orc high priest / orc sorcerer / kobold fleshcrafter / necromancer band
 SHUFFLE: +d / +d / d+
 SUBST:   w = w t:10, d = c, c = ccx
 KPROP:   w = no_tele_into
@@ -1781,21 +1849,20 @@ www.cc+c.www
 ENDMAP
 
 NAME:   grunt_witch_cave
-MONS:   fenstrider witch
-MONS:   hydra
-KITEM:  K = potion of degeneration ident:type w:20 / \
-            potion of mutation ident:type
+MONS:   fenstrider witch, hydra
+ITEM:   spriggan skeleton / elf skeleton
+KITEM:  K = potion of moonshine pre_id w:20 / \
+            potion of mutation pre_id
+KITEM:  * = *
 KFEAT:  K = shallow_water
+KFEAT:  * = cache_of_baked_goods
 NSUBST: : = 5:W / *:.
 SUBST:  w = w:10 t:10
 KPROP:  w = no_tele_into
 MARKER: K = lua:fog_machine { cloud_type="black smoke", \
                               pow_min = 10, pow_max = 30, delay = 50, \
                               size = 1, walk_dist = 2, spread_rate = 25 }
-MARKER: L = lua:fog_machine { cloud_type="flame", \
-                              pow_min = 100, pow_max = 100, delay = 100, \
-                              size = 1, excl_rad = 0, walk_dist = 0 }
-ITEM:   human skeleton / elf skeleton / dwarf skeleton / orc skeleton
+: single_cloud(_G, "L", "flame", false)
 MAP
      wwwwww
     wwxxxxww
@@ -1829,7 +1896,6 @@ KPROP: wK = no_tele_into
       data={triggered = false} }
   cf:add_triggerer(DgnTriggerer:new{type="player_move"})
   lua_marker("O", cf)
-  lua_marker(":", cf)
   lua_marker("K", props_marker { merfolk_avatar_spawn = 1 })
 }}
 MAP
@@ -1838,9 +1904,9 @@ MAP
  wwwwwKwwwww
  wwwwwWwwwww
 wwwwwwWwwwwww
-wwwwWW:WWwwww
-wwwwW:O:Wwwww
-wwwwwW:Wwwwww
+wwwwWW.WWwwww
+wwwwW.O.Wwwww
+wwwwwW.Wwwwww
 wwwww.wwwwwww
  wwwww.wwwww
  wwwww.wwwww
@@ -2037,7 +2103,7 @@ DEPTH:   Swamp:2-, !Swamp:$
 MONS:    fire dragon, will-o-the-wisp
 MONS:    ice dragon, bog body / hydra simulacrum w:8
 MONS:    swamp dragon, alligator / hydra w:8
-ITEM:    any good_item
+ITEM:    any good_item / dragon-coil talisman w:2
 SUBST:   $ = $%%*, * = **d, T = tww
 SHUFFLE: 12 / 12 / 34 / 34 / 56 / 56 / 56
 NSUBST:  2 = 1 : 2:9 .:1 / *:2, 4 = 1 : 4:9 .:1 / *:4, 6 = 1 : 6:9 .:1 / *:6
@@ -2136,10 +2202,9 @@ MONS:   vampire mage, tyrant leech
 KPROP:  .21 = bloody / w:30 nothing
 KPROP:  e = bloody
 SUBST:  G : Gxx
-COLOUR: G = mist
-TILE:   G = dngn_mystic_cage
-: set_feature_name("metal_statue", "mystic cage")
-: dgn.delayed_decay(_G, 'e', 'human corpse')
+: vault_metal_statue_setup(_G, "G", "mystic cage")
+: dgn.delayed_decay_extra(_G, "e", "human corpse",
+:                         "sanguine talisman / nothing")
 MAP
  ttttt
 tt%$ett
@@ -2154,7 +2219,7 @@ ENDMAP
 NAME:  cheibrodos_swamp_minitomb
 TAGS:  no_monster_gen
 KITEM: - = w:5 gold / w:2 any jewellery / w:20 nothing
-KMONS: - = bog body w:20 / troll zombie / troll skeleton / bloated husk w:5
+KMONS: - = bog body w:20 / troll zombie / troll draugr / bloated husk w:5
 SUBST: ' = .W
 MAP
 WWxxxxxxxxx
@@ -2170,10 +2235,11 @@ ENDMAP
 ####
 NAME:    nicolae_swamp_spriggan_camp
 KMONS:   D = patrolling spriggan rider
-KMONS:   SGHI = spriggan / nothing
+KMONS:   SGHI = spriggan
 KMONS:   F = spriggan druid
+KFEAT:   C = cache_of_baked_goods
 SHUFFLE: Ff/Gg/Hh/Ii
-SUBST:   ghi = .
+SUBST:   GHI = S., ghi = .
 MAP
        ttttt
   ttttttgggt
@@ -2183,7 +2249,7 @@ t...D..S...t
 tttt.......tt
  ttt.S..S...t
  tt......tt.t
-tttt.tt.tt..t
+tttt.tt.ttC.t
 ti...t...tH.t
 tiI..t.F.thht
 ti...t...tttt
@@ -2194,7 +2260,7 @@ NAME:    nicolae_swamp_oklob_treasure_island
 TAGS:    no_pool_fixup
 DEPTH:   Swamp, !Swamp:$
 KMONS:   o = oklob plant
-KFEAT:   ^ = permanent teleport trap
+KFEAT:   ^ = trap_teleport_permanent
 SHUFFLE: Aa/Bb/Cc/Dd/Ee/Ff/Gg/Hh/Ii, %*$
 NSUBST:  ' = 1:^ / 3:o / *:'
 SUBST:   abcde = w, fghi = t, ABCDE = .wW, FGHI = .t, ' = ':100 $$$%%
@@ -2282,15 +2348,15 @@ ENDMAP
 NAME:  beargit_kiku_chapel
 TAGS:  no_monster_gen
 DEPTH: Swamp:2-
-MONS:  bog body w:20 / bunyip zombie / bunyip skeleton / death scarab w:1
+MONS:  bog body w:20 / bunyip zombie / spectral bunyip / death scarab w:1
 MONS:  patrolling spriggan berserker simulacrum w:20 / \
        patrolling spriggan defender simulacrum / \
        patrolling spriggan air mage simulacrum / \
        juggernaut zombie w:5 / caustic shrike zombie w:1
-MONS:  patrolling necromancer / \
+MONS:  patrolling necromancer ; robe . athame ego:pain / \
        patrolling fenstrider_witch ; quick blade ego:pain
 MONS:  ghost crab / death drake w:1
-KMONS: 5 = bunyip zombie / bunyip skeleton / swamp dragon skeleton / \
+KMONS: 5 = bunyip zombie / spectral bunyip / swamp dragon draugr / \
            hornet zombie / death scarab w:1
 ITEM:  randbook disc:necromancy slevels:10 / \
        randbook disc:necromancy slevels:12 / randbook disc:necromancy slevels:16
@@ -2327,7 +2393,7 @@ KMONS:  . = plant w:5 / fungus w:5 / nothing w:100
 KMONS:  - = plant / fungus / nothing w:80
 KITEM:  h^m = % / * w:5
 KITEM:  o = * / | w:5
-KITEM:  b = Fen Folio ident:type
+KITEM:  b = Fen Folio pre_id
 NSUBST: M = M / H / 2=hmm / 2=A / ., O = O / o / Hh / h^ / 1=b
 SUBST:  T = t., Z = ttW, _ = t_, v = t--
 KFEAT:  ^, = .
@@ -2391,17 +2457,15 @@ ENDMAP
 NAME:   nzn_swamp_weyward_sisters
 TAGS:   no_pool_fixup
 DEPTH:  Swamp:2-
-MONS:   patrolling fenstrider witch, fungus, human att:good_neutral
-: dgn.delayed_decay(_G, 'd', 'human corpse')
-KITEM:  e = human skeleton
+MONS:   patrolling fenstrider witch, fungus, spriggan att:good_neutral
+: dgn.delayed_decay(_G, 'd', 'spriggan corpse')
+KITEM:  e = spriggan skeleton / elf skeleton
 KITEM:  f = any good_item no_pickup
 KFEAT:  n = iron_grate
 SUBST:  e = ddee. *:5
 SUBST:  2 = 222. *:1
 NSUBST: 3 = 3 / f / .
-MARKER: O = lua:fog_machine {   cloud_type = "flame", pow_min = 10, \
-                                pow_max = 10, delay = 10, size = 1, \
-                                walk_dist = 0, excl_rad = 0 }
+: single_cloud(_G, "O", "flame", false)
 MAP
     xxxxx@t
     xxOxxWt
@@ -2437,7 +2501,7 @@ MAP
 ENDMAP
 
 NAME:    nzn_swamp_blast_mining
-TAGS:    no_pool_fixup
+TAGS:    no_pool_fixup patrolling
 WEIGHT:  5
 ITEM:    stone, tin of tremorstones
 MONS:    bloated husk, earth elemental
@@ -2591,12 +2655,13 @@ KMONS:   4 = bloated husk
 KMONS:   5 = spectral spriggan rider / spectral spriggan berserker
 KMONS:   6 = freezing wraith / will-o-the-wisp w:5
 ITEM:    executioner's axe
-ITEM:    great sword / triple sword w:5 / great mace / eveningstar \
-         / glaive / bardiche / lajatang / hand cannon w:5 / triple crossbow w:5
-ITEM:    chain mail / plate armour / crystal plate armour w:5 \
-         / kite shield / tower shield / helmet / pair of boots / pair of gloves
-ITEM:    wand of charming w:30 / wand of paralysis w:30 / any wand w:5 \
-         / wand of mindburst / lightning rod w:1
+ITEM:    great sword / triple sword w:5 / great mace / eveningstar / \
+         partisan w:5 / glaive w:5 / bardiche / lajatang / hand cannon w:5 / \
+         triple crossbow w:5
+ITEM:    chain mail / plate armour / crystal plate armour w:5 / \
+         kite shield / tower shield / helmet / pair of boots / pair of gloves
+ITEM:    wand of charming w:30 / wand of paralysis w:30 / any wand w:5 / \
+         wand of mindburst / lightning rod w:1
 ITEM:    large rock q:1
 KPROP:   dh = bloody
 KFEAT:   ; = iron_grate
@@ -2689,20 +2754,22 @@ ____ttD.0Dtt____
    __tD@@Dt__
 ENDMAP
 
-# The way the terrain is laid out means that autoexplore should notice the
-# corpse through a window and stop before YOLOing into the hydra death house.
+# The way the terrain is laid out means that autoexplore should stop before
+# the plant and not YOLO into the hydra death house.
 NAME:   nicolae_swamp_necromancy_gone_wrong
 TAGS:   no_trap_gen patrolling
-MONS:   20-headed hydra zombie
-ITEM:   scimitar good_item ego:none / glaive good_item ego:none \
-        / broad axe good_item ego:none / staff of death / nothing w:40
-: item(dgn.good_aux_armour .. " / nothing w:60")
-ITEM:   scroll of brand weapon / scroll of fear / scroll of teleportation \
-        / scroll of blinking / nothing w:40
+MONS:   16-headed hydra zombie, 20-headed hydra zombie
+KMONS:  P = withered plant
+ITEM:   scimitar good_item ego:none / glaive good_item ego:none / \
+        broad axe good_item ego:none / staff of necromancy
+: item(dgn.good_aux_armour)
+ITEM:   scroll of brand weapon / scroll of fear / \
+        scroll of teleportation / scroll of blinking
 ITEM:   randbook title:Reanimation_Made_Easy spells:animate_dead numspells:4 \
             disc:necromancy
-NSUBST: ' = 1 / 2=1' / d / e / f / g / K / '
-SUBST:  Q = t_, D = t., . = ...W
+NSUBST: ' = 3:? / 1:d' / 1:e' / 1:f' / 1:g / 1:K / *:'
+SUBST:  Q = t_, D = t., . = ...W, ? = 12
+NSUBST: 1 = 2:1 / 1:1'' / *:', 2 = 1:2 / 1:2'' / *:'
 : dgn.delayed_decay(_G, "K", "human corpse")
 KMASK:  'defgK = no_monster_gen
 KMASK:  'defgK = no_item_gen
@@ -2712,7 +2779,7 @@ CLEAR:  _
 MAP
  QttttttQ
 QttD.DtttQ
-Qt......ttQ
+Qt....PPttQ
  txm+mx.DttQ
 QQx'''x..DtQQ
  Qm'''m.tttttQ
@@ -2776,17 +2843,17 @@ ORIENT: northwest
 MONS:   spriggan, spriggan rider, spriggan druid, spriggan berserker
 MONS:   spriggan air mage
 ITEM:   gold q:1 / gold q:2 / gold q:3 / gold q:4
-ITEM:   buckler w:30 / robe w:30 / swamp dragon scales w:20 \
-        / steam dragon scales / acid dragon scales / troll leather armour
-ITEM:   short sword / rapier / quick blade / long sword / scimitar \
-        / war axe / morningstar / eveningstar / trident / quarterstaff \
-        / lajatang
+ITEM:   buckler w:30 / robe w:30 / swamp dragon scales w:20 / \
+        steam dragon scales / acid dragon scales / troll leather armour
+ITEM:   rapier / athame / quick blade / long sword / scimitar / \
+        war axe / morningstar / eveningstar / partisan / quarterstaff / \
+        lajatang
 ITEM:   any magical staff, any jewellery, any book, any wand
 NSUBST: L = e / f / eeffhj$ / ghhijj$
 SUBST:  } = }]), O = c., D = tt., P = 112., Q = 1112, . = ...W
 # The shaft is just for flavor, to help hint at the notion of "go downstairs".
 # You can think of it as a "flavor shaft". Or a "flavor hole", if you prefer.
-KFEAT:  ^ = shaft trap
+KFEAT:  ^ = shaft
 MAP
 tttttttttttttttttttt
 tttD...3...Dtttttttt
@@ -2907,7 +2974,6 @@ KMONS:  HZ = bloated husk
 KFEAT:  H = W
 NSUBST: D = t / .
 SUBST:  ' = ..t__, E = .Wt
-COLOUR: t = lightgrey w:5 / brown
 TILE:   t = dngn_tree_dead
 MARKER: H = lua:fog_machine { cloud_type = "foul pestilence", \
             pow_min = 3, pow_max = 4, delay_min = 35, delay_max = 45, \
@@ -2981,12 +3047,12 @@ NAME:    nicolae_swamp_thats_no_hydra
 TAGS:    transparent no_pool_fixup
 DEPTH:   Swamp
 KMONS:   1 = kraken
+KITEM:   H = hydra skeleton
 KFEAT:   @ = . / W
 KFEAT:   1 = w
 SHUFFLE: LMN, OPQ, RSZ
 NSUBST:  `- = 2=H / 2=H. / .
 SUBST:   LOR = @, MNPQSZ = t, - = .W, ` = wW, D = tww
-KITEM:   H = hydra skeleton
 MAP
      LLLLM
    ZZLLLLMMM
@@ -3040,8 +3106,8 @@ ENDMAP
 NAME:   tekkud_bubbles_buried_in_this_jungle
 TAGS:   no_monster_gen
 DEPTH:  Swamp
-KMONS:  1 = fenstrider witch ; staff of alchemy | staff of death . \
-                               orb ego:wrath | orb ego:mayhem w:5 . robe
+KMONS:  1 = fenstrider witch ; staff of alchemy | staff of necromancy . \
+                               orb ego:glass | orb ego:mayhem w:5 . robe
 KMONS:  2 = bog body
 KMONS:  3 = bloated husk
 KFEAT:  123 = W
@@ -3069,7 +3135,7 @@ MONS:   spriggan w:12 ; shortbow | sling good_item / spriggan rider w:8
 MONS:   spriggan druid / spriggan air mage w:5 / \
         spriggan berserker w:5 ; hand cannon . animal skin
 ITEM:   tin of tremorstones / staff of earth randart no_pickup w:2 / \
-        granite talisman / granite talisman randart w:2
+        medusa talisman randart / granite talisman randart w:2
 ITEM:   spear good_item / quick blade w:5 / shortbow / hand cannon w:5
 ITEM:   stone q:1 no_pickup
 KFEAT:  X = x
@@ -3121,7 +3187,7 @@ TAGS:    no_rotate
 MONS:    swamp dragon, swamp drake, hydra
 MONS:    thorn hunter / shambling mangrove / spriggan druid
 KMONS:   O = fire dragon w:1 / ice dragon w:1 / hydra w:18
-KMONS:   & = the lernaean hydra
+KMONS:   & = lernaean hydra
 KITEM:   R = mossy gem
 KITEM:   O& = decaying rune of Zot
 SHUFFLE: 12
@@ -3131,6 +3197,7 @@ NSUBST:  2 = 5:2 / 2:. / * = 2.., 3 = 7:3 / 3:. / * = 3..
 : if crawl.one_chance_in(11) then
 SUBST:   4 = .:999 4:1, O = &
 : end
+FTILE:   .OR1234& = floor_sprouting_squares
 MAP
       -t-t-
      2-2-2-2
@@ -3163,7 +3230,7 @@ MONS:    swamp dragon, swamp drake, hydra, lindwurm, rime drake, bog body
 MONS:    thorn hunter / shambling mangrove / spriggan druid
 KMONS:   O = fire dragon w:2 / hydra w:18
 KMONS:   P = ice dragon w:2 / hydra w:18
-KMONS:   & = the lernaean hydra
+KMONS:   & = lernaean hydra
 KITEM:   R = mossy gem
 KITEM:   OP& = decaying rune of Zot
 SHUFFLE: OR / de, 123,  lLO4 / wWP5, 56
@@ -3203,7 +3270,7 @@ PLACE:   Swamp:$
 WEIGHT:  20
 ORIENT:  southeast
 MONS:    swamp dragon, hydra, swamp drake
-MONS:    the lernaean hydra
+MONS:    lernaean hydra
 KITEM:   R = mossy gem
 KITEM:   O = decaying rune of Zot
 SHUFFLE: ab, 12
@@ -3245,97 +3312,6 @@ tttttttttttttttttttttttttttttttttttttt
 ENDMAP
 
 ###############################################################################
-# Swamp:4 alternative (due)
-NAME:    swamp_fiery
-TAGS:    transparent no_pool_fixup no_rotate
-PLACE:   Swamp:$
-ORIENT:  float
-MONS:    fire dragon, will-o-the-wisp, swamp dragon / hydra w:12
-MONS:    swamp drake / lindwurm w:4
-SUBST:   L = ll., ' = t., " = t
-MARKER:  R = lua:fog_machine { cloud_type = "flame", pow_min = 8, \
-             pow_max = 12, delay_min = 40, delay_max = 70, \
-             size = 2, walk_dist = 1, spread_rate= 3, excl_rad = 0 }
-KPROP:   lR = no_cloud_gen
-KFEAT:   XR = lava
-SHUFFLE: Oo / Pp
-KITEM:   o = mossy gem
-KITEM:   O = decaying rune of Zot
-SUBST:   Pp = l, - = WW.
-MAP
-     --'--
-   ------4-     ...3
-  --tcct-'- - -..ll.    4' -
- --tccc4c.---4-.lRl.-4-------
- -tccc3c.t-ttt-.ll..-tcc--t--
---tc.L.3cctcccc3...ttccL.ct-
--tccL4ll.ccc12cccccccc3Lc.t--
---tcc.LLl.43Ll344cc.c.L4.cct-
--tcccc4llLLlllLLl..L3Lll.Lct-
---tcc.LllllclllllLlllllL.cct-
- --tcc3LllRccllllRll3443cct--
-  -tccL.Lllllccclll2lcccct--
-  --tccc3L2occtccP1pccttt--
-   --ttcc1Occt-tccccct----
-    ---tcccct---tttt---
-      --tttt-- -------
-       ------
-ENDMAP
-
-###############################################################################
-# The way to icy death! (due)
-#
-NAME:    swamp_icy
-TAGS:    no_pool_fixup no_rotate transparent
-PLACE:   Swamp:$
-ORIENT:  southeast
-MONS:    ice dragon, hydra simulacrum, freezing wraith, azure jelly
-KMONS:   ? = swamp worm simulacrum / swamp drake simulacrum
-KITEM:   o = mossy gem
-KITEM:   O = decaying rune of Zot
-KFEAT:   Q? = deep_water
-SHUFFLE: Oo / Pp
-SUBST:   p = ., X = tt., PY = Wwwww., 4 = 1:15 4
-NSUBST:  2 = 4 = 2. / * = 2, 0 = 1:412 / 3:2 / 2:. / * = 2., 3 = 1:. / *:3
-MARKER:  Q = lua:fog_machine { cloud_type = "freezing vapour", \
-             pow_min = 8, pow_max = 12, delay_min = 30, delay_max = 40, \
-             size = 2, walk_dist = 1, excl_rad = 0 }
-MAP
-@@             wwttttttttt
-@.  ..        wwttcccccctt
-@ ..  ..  .....wwcc.c3cctt
-    ..  .....w?.wcXc3.Xctt
-      ..    ?ww......cXctt
-           www.wwXc3c3Xctt
-            w?.wXcXc.3cctt
-             ww.wccc..cctt
-              ..ttcc..cctt
-             ..wwtcc2.cctt
-            ..wwttc..ccctt
-           .twwwttcc0Xcctt
-          .tttwwwtcc.0.ctt
-         .tttttwwtc..ccctt
-         .ttttttttcc0.cctt
-          .wwtttttccX0.ctt
-          ..?wttttccc0.cct
-     @@  2.wwwwttttcc.0cct
-    ?@. ..ww?wttttccc.0cct
-   ttww.wwwwwtttttcc..cctt
-   ttw?ww?wwtttcccc.0ccttt
-  ttttwwwwtttcccccc0Xctttt
-  tttttttttcccwwwY0.Yccttt
-  tttttttcccwwQww.YY.wcctt
-   tttttccwwwww22Yww2wwctt
-     ttccwwww22YwwwwY2wctt
-    ttccwww.2YwwQwwwY2wctt
-   ttccww1oYwwwwwwwY2wwctt
-  ttcccwOYwWWcccWY1pwwcctt
- ttcccccwwwwcW4WwPYYcccttt
-tttccccccccccccccccccttttt
-tttttttttttttttttttttttttt
-ENDMAP
-
-###############################################################################
 # Alternative swamp end, by Lemuel
 #
 NAME:    swamp_pestilence
@@ -3345,11 +3321,11 @@ ORIENT:  southeast
 MONS:    spectral swamp dragon / spectral hydra w:12
 MONS:    swamp dragon zombie / hydra zombie w:12
 MONS:    spectral alligator w:12 / alligator zombie
-MONS:    death drake / vampire mosquito band / spectral bunyip w:5
-MONS:    bloated husk, phantom, bog body
+MONS:    death drake / spectral bunyip w:4
+MONS:    bloated husk, spectral spriggan, bog body
 KMONS:   8 = phantasmal warrior
 KMONS:   9 = ghost crab
-KMONS:   ? = swamp worm zombie / tyrant leech zombie
+KMONS:   ? = swamp worm zombie / tyrant leech zombie w:15
 KMONS:   O = bone dragon
 KITEM:   o = mossy gem
 KITEM:   O = decaying rune of Zot
@@ -3358,13 +3334,10 @@ KFEAT:   ?Y = deep_water
 KFEAT:   O* = shallow_water
 SHUFFLE: Oo / *s
 SUBST:   1 = 113, ? = ??w, " = tc, ' = .w, s = .
-NSUBST:  6 = 1:5 / 3 = 89 / 12 = 5666. / *:., y = 1:Y / *:W
+NSUBST:  6 = 1:5 / 3 = 89 / 14 = 5666. / *:., y = 1:Y / *:W
 MARKER:  Y = lua:fog_machine { cloud_type = "foul pestilence", \
              pow_min = 3, pow_max = 4, delay_min = 35, delay_max = 45, \
              size = 1, walk_dist = 0, excl_rad = 0}
-MARKER:  O = lua:fog_machine { cloud_type = "foul pestilence", \
-             pow_min = 3, pow_max = 4, delay_min = 45, delay_max = 75, \
-             size = 3, walk_dist = 1, excl_rad = 0}
 COLOUR:  YO = green
 MAP
 @@
@@ -3404,13 +3377,12 @@ NAME:    swamp_vile
 TAGS:    no_pool_fixup no_monster_gen
 PLACE:   Swamp:$
 ORIENT:  southeast
-MONS:    bog body / ugly thing / small abomination w:2
-MONS:    shadow / orange demon w:2
-MONS:    large abomination / very ugly thing / thrashing horror w:6
-MONS:    green death, sin beast, great orb of eyes, titanic slime creature
+MONS:    bog body / thrashing horror w:4, cognitogaunt
+MONS:    large abomination / very ugly thing
+MONS:    green death, sin beast band, kobold fleshcrafter
+MONS:    shadow demon / titanic slime creature w:12
 KMONS:   8 = hydra / swamp dragon
 KMONS:   9 = tentacled monstrosity
-KMONS:   & = the Lernaean hydra
 KITEM:   R = mossy gem
 KITEM:   O = decaying rune of Zot
 KFEAT:   8 = shallow_water
@@ -3418,19 +3390,20 @@ KFEAT:   T = demonic_tree
 SHUFFLE: yz, '"
 SUBST:   yX = x:20 t:3 T:1 W:1, z = ..wwwWWW, ' = ....W, " = wWWW
 SUBST:   b = bccc, 5 : 59
-NSUBST:  7 = 1:4 / 1:8 / *:7, 0 = 7:1 / 3:. / *:2
-NSUBST:  5 = 1:5 / 1:6 / * = 56 &:2, 9 = 1 = 9 &:1 / *:.
-TILE:    b = bedeviled_crystal_pandemonium
+NSUBST:  7 = 1:4 / 1:6 / 1:87 / *:7, 0 = 1:2 / 2 = 211 / 6:1 / *:.
+NSUBST:  5 = 1:5 / 1:6 / 1:445563 / * = 556, 9 = 1:9 / * = 3
+FTILE:   .OR12345679T = floor_sprouting_ruin
+TILE:    b = bedevilled_crystal_pandemonium
 TILE:    T = dngn_demonic_tree_10 w:6 / dngn_demonic_tree_11 w:6 / \
              dngn_demonic_tree_12 / dngn_demonic_tree_13
-: set_feature_name("crystal_wall", "bedeviled crystal wall")
+: set_feature_name("crystal_wall", "bedevilled crystal wall")
 MAP
-@@ "' Xxccxcxcct
-@'"'XWXW""'..Wcct
+@@ "' Txccxcxcct
+@'"WXWXW""'..Wcct
   'XWXWx''"zyW.xct
    WXWx"wwwyzwxWcct
-  XXWx.x1wwzyw.x.xct
- txWx"x2wwwyzwx0..cctt
+  XXWx3x1wwzyw.x.xct
+ TxWx"xWwwwyzwx00.cctt
  xt"'w1w28wzywx30xWcctt
  ct"'www88wyxwcxx.xWxttt
   x'"wwwww.cXWwwwwWwWcttt
@@ -3439,20 +3412,20 @@ MAP
  xt"'wWWWwW..wWW.WWw.WwWcct
   x"'WxxxWwzyWwcwc.WyzWwWxct
   c'"wx0x.wyzWc...cWzywWx.cct
- xt"'wx3.xwzy.w.7.w.yzwx00.xct
- ct'"wx0x.wyzWc...cWzywc30xWcct
+ xt"'wx30xwzy.w.7.w.yzwx00.xct
+ ct'"wx0x.wyzWc..4cWzywc30xWcct
   x"'WxxWwWzyW.cwcWWyzwxcxWwWcct
   c"'wWWwWW..wWW.WW..wWwWWwWwWcct
  ctWzyzyzWW.w.yzyzy.W.WWzyzyzWTct
  ct.yzyzyzxw..zyzyzw..xzyzyzy.Tct
-  c"'wWWw.WXWWwwwwwwWXc.WW.w'"cct
+  c"'wWWw.WXWWwwwwwwWXc7WW.w'"cct
   c"'WxxWW.yWwW.x.wWWy7WWxx."'xtt
  ct'"xx.xWwzyWxx0xWwyzWWc0cx'"cct
- ct'"x04.xWyzWx030xWzyWx0R5T"'Tct
- ctt8xx0xxWyzWxxxxxWyz.xc5Oc'"cct
-  ct"'xxxWwzywWwwwWwzyw.xTcb8TXct
-  cc'"8""''yz""'7'""yz'"'"'85Tcct
-  tcccT''""W.''"'"''W."'"'"TTTcct
+ ct'"x04.xWyzWx030xWzyWx0R5T8'Tct
+ ctt8xx0xxWyzWxxxxxWyz.xc5Oc'8cct
+  ct"3xxxWwzywWwwwWwzyw.xTcb5TXct
+  cc7"8""''yz""'7'""yz'"'8'5wTcct
+  tcccT''""W.''"'"''W."'"'8TTTcct
  ttttcccxcccTTcxcTcxcXcTcXXxTccct
 ttttttttttttttttttttttttttttttttt
 ENDMAP
@@ -3465,39 +3438,41 @@ PLACE:   Swamp:$
 ORIENT:  float
 MONS:    swamp dragon, swamp drake, hydra, bog body
 MONS:    fungus w:12 / plant w:5 / bush w:1
-KMONS:   d = patrolling the lernaean hydra / hydra w:1, hydra
+KMONS:   d = patrolling lernaean hydra / hydra w:1, hydra
 KMONS:   ef = patrolling hydra
+KMONS:   P = pile of debris
 KITEM:   d = decaying rune of Zot
 KITEM:   D = mossy gem
 KITEM:   ef = any good_item
 KITEM:   g = stone w:40 / large rock q:1
 NSUBST:  @ = 1:@ / *:.
-SHUFFLE: dD / eE / fF, 123
-SUBST:   EF = ., C = cc., = = +.
+SHUFFLE: dDP / eE? / fF!, 123
+SUBST:   EF?! = ., C = cc., = = +.
 NSUBST:  : = 6:1 / 6:2 / 6:3 / 9:4 / 3 = 0.... / 20:5 / * = '
-SUBST:   ' = .....WW, G = Gg
+SUBST:   ' = .....WW, G = Gg, - = .
+FTILE:   .123450defgDPGUV+ = floor_sprouting_ruin
 MAP
  cccccWWW'''''WWWccccc
 cc%..ccCC=C=C=CCcc..%cc
-c%1...c'::'''::'c...2%c
-c..d..c'G:::::G'c..e..c
-c...D.c':::C::''c.E...c
-cc....+.G:'C':G.+....cc
+c%d...c'::'''::'c...e%c
+c..1.Pc'G:::::G'c?.2..c
+c...DPc':::C::''c?E...c
+cc.PPP+.G:'C':G.+???.cc
 Wcccc+c.::CCC:'.c+ccccW
 WC'''..'G:'C':G'..'''CW
 WC:G:G:G'''C'''G'G'G:CW
 '=::::::'':C:''::::::='
 'C'::'C'':VcV:''C'::'C.
-'=''CCCCCCcccCCCCCC''=@
+'=''CCCCCCcccCCCCCC''-@
 'C'::'C'':VcU:''C'::'C.
 '=::::::'':C:''::::::='
 WC:G'G'G'''C'''G'G'G:CW
 WC'''..'G:'C':G''''''CW
 Wcccc+c.':CCC:''C=CCCCW
-cc....+.G:'C':G'=''':CC
-c...F.c''::C::''C'':::C
-c..f..c'G:::::G'C':::'C
-c%3...c'::'''::'C:::''C
+cc.!!!+.G:'C':G'=''':CC
+c...F!c''::C::''C'':::C
+c..3.!c'G:::::G'C':::'C
+c%f...c'::'''::'C:::''C
 cc%..ccCC=C-C=CCCC:'''C
  cccccWWW'.@.'WWWCCCCC@
 ENDMAP
@@ -3511,7 +3486,7 @@ ORIENT:  float
 WEIGHT:  20
 KMONS:   1 =  swamp dragon / swamp drake / hydra w:15 / bog body w:5
 : if crawl.one_chance_in(11) then
-     KMONS: O = the lernaean hydra
+     KMONS: O = lernaean hydra
 : else
      KMONS: O* = thorn hunter / shambling mangrove / spriggan berserker
      KITEM: * = *
@@ -3554,33 +3529,32 @@ TAGS:    no_monster_gen no_rotate
 PLACE:   Swamp:$
 ORIENT:  float
 MONS:    swamp drake w:12 / swamp dragon / hydra
-MONS:    freezing wraith w:15 / flayed ghost / phantasmal warrior
-MONS:    hydra skeleton / swamp dragon skeleton / swamp drake skeleton w:12
-MONS:    hydra zombie / swamp dragon zombie / swamp drake zombie w:12
+MONS:    freezing wraith w:20 / flayed ghost / phantasmal warrior
+MONS:    hydra draugr / swamp dragon draugr / swamp drake draugr w:13
+MONS:    hydra zombie / swamp dragon zombie / swamp drake zombie w:13
 MONS:    spectral hydra / hydra simulacrum
 MONS:    patrolling thorn hunter / patrolling shambling mangrove
 MONS:    patrolling spriggan druid god:fedhas
 KMONS:   p = plant
 KMONS:   ' = oklob plant
 KMONS:   q = ghoul
-KMONS:   L = patrolling the lernaean hydra zombie / \
-             patrolling the lernaean hydra skeleton
+KMONS:   L = patrolling lernaean hydra zombie
 KITEM:   o = mossy gem
 KITEM:   O = decaying rune of Zot
 KFEAT:   _ = altar_fedhas
 KFEAT:   - = altar_yredelemnul
+KFEAT:   T = tree
 KFEAT:   E = x
 SHUFFLE: Oo / Nn
 SUBST:   N = %, n = ., x = xxxxxxttT
-NSUBST:  1 = 6:1 / 6 = 1. / * = .W, 3 = 5:5 / 7:3 / 7 = 3. / *:.
-NSUBST:  6 = 2:6 / 3 = 6. / ., P = 3=' / ppW
+NSUBST:  1 = 4:1 / 6 = 1. / * = .W, 3 = 5:5 / 4:3 / 4 = 3. / *:.
+NSUBST:  6 = 2:6 / 3 = 6. / *:., P = 3=' / ppW
 SUBST:   3 = 2344, . = ...W
 KPROP:   q = bloody
 TILE:    E = WALL_UNDEAD, T = DNGN_TREE_DEAD
-TILE:    G = DNGN_GRAVESTONE, x = WALL_BRICK_VINES
+TILE:    x = WALL_BRICK_VINES
 COLOUR:  T = brown
-SUBST:   T = t
-: set_feature_name("granite_statue", "a gravestone")
+: vault_granite_statue_setup(_G, "G", "gravestone")
 : dgn.delayed_decay_extra(_G, 'q', 'hydra corpse')
 MAP
          xxx@@@xx
@@ -3617,26 +3591,24 @@ NAME:   nzn_swamp_witches_coven
 PLACE:  Swamp:$
 ORIENT: float
 TAGS:   no_monster_gen no_rotate no_vmirror
-MONS:   fenstrider witch, green death / sin beast / blizzard demon
+MONS:   fenstrider witch, green death / sin beast / shadow demon
 MONS:   smoke demon / soul eater / sixfirhy
 MONS:   orange demon / hellwing / chaos spawn
-MONS:   spriggan druid / orc sorcerer / ogre mage / deep elf pyromancer w:5 / \
-        deep elf zephyrmancer w:5 / arcanist w:5 / occultist w:5
+MONS:   spriggan druid / orc sorcerer / ogre mage / kobold fleshcrafter /\
+        arcanist w:5 / occultist w:5
 KITEM:  R = mossy gem
 KITEM:  O = decaying rune of Zot
 KFEAT:  B = stone_arch
 KFEAT:  a = c
 NSUBST: ' = 16:4 / 6 = 4. / * = W:55 .:20
 SUBST:  4 = 004449, b = baaaa
-MARKER: B = lua:fog_machine { cloud_type = "flame", pow_min = 10, \
-                              pow_max = 10, delay = 10, size = 1, \
-                              walk_dist = 0, excl_rad = 0 }
+: single_cloud(_G, "B", "flame", false)
 TILE:   a = wall_stone_dark
 COLOUR: a = magenta
 TILE:   G = dngn_statue_demonic_bust / dngn_statue_imp / dngn_statue_cerebov \
             / dngn_statue_ancient_evil
-TILE:   b = bedeviled_crystal_pandemonium
-: set_feature_name("crystal_wall", "bedeviled crystal wall")
+TILE:   b = bedevilled_crystal_pandemonium
+: set_feature_name("crystal_wall", "bedevilled crystal wall")
 MAP
          ccccccccc
        ccc''5t5''ccc
@@ -3665,4 +3637,64 @@ ccaaaaaaa'aaabaaa'aaaaaaaac
      ccct'''aaa'''tccc
        ccc'''a'''ccc
          ccccccccc
+ENDMAP
+
+###############################################################################
+# The path to an elemental demise.
+# A mix of the prior swamp_fiery and swamp_icy maps, both by due.
+NAME:    regret_index_swamp_cliche
+TAGS:    no_pool_fixup no_rotate no_monster_gen
+PLACE:   Swamp:$
+ORIENT:  southwest
+MONS:    bog body, swamp dragon, hydra simulacrum
+MONS:    spriggan rider ; robe ego:fire_resistance . spear ego:flaming . \
+                          ring of poison resistance . buckler
+MONS:    alligator simulacrum, lindwurm, will-o-the-wisp
+KMONS:   8 = azure jelly w:15 / \
+             spriggan berserker ; robe ego:poison_resistance . \
+                                  ring of protection from fire . \
+                                  war axe ego:flaming
+KMONS:   9 = fire dragon / ice dragon w:20
+KFEAT:   f = dry_fountain
+KFEAT:   F = lava
+KITEM:   R = mossy gem
+KITEM:   O = decaying rune of Zot
+SUBST:   X = tttw., - = Wwwww., ~ = ll., L : cll
+NSUBST:  O = 1:O / 1:R, ? = 1:155 / 1:6 / 2:. / * = 155666.........
+NSUBST:  8 = 1:882 / 1:992 / * = 7, ! = 1:3 / 1:4 / 2 = 22337. / 2:. / * = 34..
+KPROP:   l = no_cloud_gen
+MARKER:  F = lua:fog_machine { cloud_type = "flame", pow_min = 6, \
+             pow_max = 8, delay = 110, size = 1, excl_rad = 0 }
+MARKER:  f = lua:fog_machine { cloud_type = "freezing vapour", \
+             pow_min = 3, pow_max = 4, delay_min = 35, delay_max = 45, \
+             size = 3, spread_rate = 1, walk_dist = 1, excl_rad = 1 }
+KPROP:   lWwfF = no_cloud_gen
+MAP
+tt                           @@@
+ttt                           .@
+tttt    ttt                  .
+tccttt ttttt@               . .
+tcccctttt....@              . .
+tccccctt.ll...             . .
+tcXwXcctt..tttttttttttttt.. .
+tcwOwwccttttccccccccccccct....
+tcw-9wwccccccl4.8cc6.4lccct.w..
+tcww2wwwcccc2?.ll..ll.?2ccc.1w.
+tcww3-wwccc!..lLllllLl..!cc....
+tcw!l.wwwccc...lFFFFl...ccc...
+tc8cl~.-wccc..lFFFFFFl..cctf.w
+tc.lll..tw.w..lLllllLl..cccw..w
+tc.lll~.w.w....lc..cl...ccf..www
+tc!clll..wtcc33.w..w...cccc.cctw
+tc8~lll~.-ccccccccc.c.ccccwWwctt
+tc-!llll~.-cccccccll.llcctc.ccct
+tc-?~cll3wccccccccc.c.cccc..ctct
+tccw.~~!wcccccccXX......-..$.cct
+ttcww42wwccc$8c......3c...c..?ct
+ttctwO9wtcc$..3..Xc1Xc....?c5wct
+ttcwwwwwwccc13ww!.cwccccccXwXcct
+ttcccccccctcccccccccccccccccccct
+tttttttttttttttttttttttttttttttt
+tttttttttttttttttttttttttttttttt
+tttttttttttttttttttttttttttttttt
 ENDMAP

@@ -53,6 +53,7 @@
 #include "god-abil.h" // just for the Ru sac penalty key
 #include "god-passive.h"
 #include "god-companions.h"
+#include "invent.h"
 #include "item-name.h"
 #include "item-prop.h"
 #include "item-status-flag-type.h"
@@ -60,9 +61,11 @@
 #include "items.h"
 #include "jobs.h"
 #include "mapmark.h"
+#include "map-knowledge.h"
 #include "misc.h"
 #include "mon-death.h"
 #include "mon-ench.h"
+#include "mon-lurk.h"
 #if TAG_MAJOR_VERSION == 34
  #include "mon-place.h"
  #include "mon-poly.h"
@@ -71,6 +74,7 @@
 #endif
 #include "mutation.h"
 #include "place.h"
+#include "player-equip.h"
 #include "player-stats.h"
 #include "player-save-info.h"
 #include "prompt.h" // index_to_letter
@@ -78,11 +82,13 @@
 #include "skills.h"
 #include "species.h"
 #include "spl-damage.h" // vortex_power_key
+#include "spl-summoning.h"
 #include "state.h"
 #include "stringutil.h"
 #include "syscalls.h"
 #include "tag-version.h"
 #include "terrain.h"
+#include "timed-effects.h"
 #include "rltiles/tiledef-dngn.h"
 #include "rltiles/tiledef-player.h"
 #include "tilepick.h"
@@ -93,6 +99,7 @@
 #include "transform.h"
 #include "unwind.h"
 #include "version.h"
+#include "xom.h"
 
 vector<ghost_demon> global_ghosts; // only for reading/writing
 
@@ -329,7 +336,6 @@ static void _tag_read_level_items(reader &th);
 static void _tag_read_level_monsters(reader &th);
 static void _tag_read_level_tiles(reader &th);
 static void _regenerate_tile_flavour();
-static void _draw_tiles();
 
 static void _tag_construct_ghost(writer &th, vector<ghost_demon> &);
 static vector<ghost_demon> _tag_read_ghost(reader &th);
@@ -408,6 +414,12 @@ void marshallInt(writer &th, int32_t data)
     th.writeByte(b2);
     th.writeByte(b3);
     th.writeByte(b4);
+}
+
+// Useful for using marshallMap with ints.
+static void marshallIntReference(writer &th, const int32_t &data)
+{
+    marshallInt(th, data);
 }
 
 // Unmarshall 4 byte signed int in network order.
@@ -519,11 +531,6 @@ template<typename T>
 static void _marshall_as_int(writer& th, const T& t)
 {
     marshallInt(th, static_cast<int>(t));
-}
-
-static misc_item_type _unmarshall_misc_item_type(reader &th)
-{
-    return (misc_item_type)unmarshallInt(th);
 }
 
 template <typename data>
@@ -737,6 +744,7 @@ static void _fix_missing_constrictions()
 static void _marshall_constriction(writer &th, const actor *who)
 {
     marshallInt(th, who->constricted_by);
+    marshallByte(th, who->constricted_type);
     marshallInt(th, who->escape_attempts);
 
     // Assumes an empty vector is marshalled as just the int 0.
@@ -754,6 +762,52 @@ static void _unmarshall_constriction(reader &th, actor *who)
         unmarshallInt(th);
 #endif
     who->constricted_by = unmarshallInt(th);
+#if TAG_MAJOR_VERSION == 34
+    if (th.getMinorVersion() < TAG_MINOR_CONSTRICTED_TYPE)
+    {
+        // Deduce constriction type from enchants.
+        if (monster* mon = who->as_monster())
+        {
+            if (mon->has_ench(ENCH_VILE_CLUTCH_OLD))
+            {
+                who->constricted_type = CONSTRICT_BVC;
+
+                // Convert duration over to the new standardised constriction ench
+                mon_enchant ench = mon->get_ench(ENCH_VILE_CLUTCH_OLD);
+                ench.ench = ENCH_CONSTRICTED;
+                mon->add_ench(ench);
+                mon->del_ench(ENCH_VILE_CLUTCH_OLD);
+            }
+            // Used to be ENCH_GRASPING_ROOTS before this minor version
+            else if (mon->has_ench(ENCH_CONSTRICTED))
+                who->constricted_type = CONSTRICT_ROOTS;
+            else
+            {
+                who->constricted_type = (who->constricted_by ? CONSTRICT_MELEE
+                                                             : CONSTRICT_NONE);
+            }
+        }
+        else
+        {
+            if (you.duration[DUR_VILE_CLUTCH_OLD])
+            {
+                who->constricted_type = CONSTRICT_BVC;
+                you.duration[DUR_CONSTRICTED] = you.duration[DUR_VILE_CLUTCH_OLD];
+                you.duration[DUR_VILE_CLUTCH_OLD] = 0;
+            }
+            // Used to be DUR_GRASPING_ROOTS before this minor version
+            else if (you.duration[DUR_CONSTRICTED])
+                who->constricted_type = CONSTRICT_ROOTS;
+            else
+            {
+                who->constricted_type = (who->constricted_by ? CONSTRICT_MELEE
+                                                             : CONSTRICT_NONE);
+            }
+        }
+    }
+    else
+#endif
+        who->constricted_type = static_cast<constrict_type>(unmarshallByte(th));
     who->escape_attempts = unmarshallInt(th);
 
 #if TAG_MAJOR_VERSION == 34
@@ -775,6 +829,7 @@ static void _unmarshall_constriction(reader &th, actor *who)
         }
     }
     else
+#endif
     {
         vector<mid_t> cvec;
         unsigned int count = unmarshallInt(th);
@@ -784,7 +839,6 @@ static void _unmarshall_constriction(reader &th, actor *who)
         if (!cvec.empty())
             who->constricting = new vector<mid_t>(cvec);
     }
-#endif
 }
 
 template <typename marshall, typename grid>
@@ -848,6 +902,12 @@ void marshallFloat(writer &th, float data)
     float_marshall_kludge k;
     k.f_num = data;
     marshallInt(th, k.l_num);
+}
+
+// Useful for using marshallMap with floats.
+static void marshallFloatReference(writer &th, const float &data)
+{
+    marshallFloat(th, data);
 }
 
 // single precision float -- unmarshall in network order.
@@ -1201,8 +1261,6 @@ static void _add_missing_branches()
         _ensure_entry(BRANCH_VESTIBULE);
     if (lc == level_id(BRANCH_DEPTHS, 2) || lc == level_id(BRANCH_DUNGEON, 24))
         _ensure_entry(BRANCH_PANDEMONIUM);
-    if (lc == level_id(BRANCH_DEPTHS, 3) || lc == level_id(BRANCH_DUNGEON, 25))
-        _ensure_entry(BRANCH_ABYSS);
     if (player_in_branch(BRANCH_VESTIBULE))
     {
         for (rectangle_iterator ri(0); ri; ++ri)
@@ -1295,14 +1353,14 @@ static void _shunt_monsters_out_of_walls()
     {
         monster &m(env.mons[i]);
         if (m.alive() && in_bounds(m.pos()) && cell_is_solid(m.pos())
-            && (env.grid(m.pos()) != DNGN_MALIGN_GATEWAY
-                || mons_genus(m.type) != MONS_ELDRITCH_TENTACLE))
+            // Allow wall dwellers
+            && !m.is_habitable(m.pos()))
         {
             for (distance_iterator di(m.pos()); di; ++di)
                 if (!actor_at(*di) && !cell_is_solid(*di))
                 {
 #if TAG_MAJOR_VERSION == 34
-                    // Could have been a rock worm or a dryad.
+                    // Could have been a rock worm or a dryad from old saves.
                     if (m.type != MONS_GHOST)
 #endif
                     mprf(MSGCH_ERROR, "Error: monster %s in %s at (%d,%d)",
@@ -1317,6 +1375,121 @@ static void _shunt_monsters_out_of_walls()
         }
     }
 }
+
+#if TAG_MAJOR_VERSION == 34
+static bool _is_spectral_weapon(const item_def& weapon)
+{
+    return get_weapon_brand(weapon) == SPWPN_SPECTRAL
+           || is_unrandom_artefact(weapon, UNRAND_GUARD);
+}
+
+static void _fix_player_spectral_weapon()
+{
+    if (!you.props.exists(SPECTRAL_WEAPON_KEY))
+        return;
+
+    mid_t weapon_mid = you.props[SPECTRAL_WEAPON_KEY].get_int();
+    you.props.erase(SPECTRAL_WEAPON_KEY);
+
+    monster* spectral_weapon = monster_by_mid(weapon_mid);
+    if (!spectral_weapon)
+        return;
+
+    vector<item_def*> weapons = you.equipment.get_slot_items(SLOT_WEAPON);
+    weapons.erase(remove_if(weapons.begin(), weapons.end(),
+        [](const item_def* w) { return !_is_spectral_weapon(*w); }),
+        weapons.end());
+
+    item_def* spectral_item = spectral_weapon->mslot_item(MSLOT_WEAPON);
+
+    if (weapons.empty() || !spectral_item)
+    {
+        monster_die(*spectral_weapon, KILL_RESET, NON_MONSTER, true);
+        return;
+    }
+
+    // Because the spectral weapon monster holds a copy of the weapon and
+    // the weapon can be changed afterwards (e.g. by being inscribed), we may
+    // not be able to find an exact match.
+    item_def* best_match = weapons[0];
+    for (size_t i = 1; i < weapons.size(); ++i)
+    {
+        item_def* weapon = weapons[i];
+
+        if (weapon->sub_type == spectral_item->sub_type
+            && best_match->sub_type != spectral_item->sub_type)
+        {
+            best_match = weapon;
+            break;
+        }
+
+        if (weapon->plus == spectral_item->plus
+            && best_match->plus != spectral_item->plus)
+        {
+            best_match = weapon;
+            break;
+        }
+
+        string spectral_item_name = "";
+        if (spectral_item->props.exists(WEAPON_NAME_KEY))
+            spectral_item_name = spectral_item->props[WEAPON_NAME_KEY].get_string();
+        string best_match_name = "";
+        if (best_match->props.exists(WEAPON_NAME_KEY))
+            best_match_name = best_match->props[WEAPON_NAME_KEY].get_string();
+        string weapon_name = "";
+        if (weapon->props.exists(WEAPON_NAME_KEY))
+            weapon_name = weapon->props[WEAPON_NAME_KEY].get_string();
+        if (weapon_name == spectral_item_name
+            && best_match_name != spectral_item_name)
+        {
+            best_match = weapon;
+            break;
+        }
+
+        if (weapon->inscription == spectral_item->inscription
+            && best_match->inscription != spectral_item->inscription)
+        {
+            best_match = weapon;
+            break;
+        }
+    }
+    best_match->props[SPECTRAL_WEAPON_KEY].get_int() = weapon_mid;
+}
+
+static void _fix_spectral_weapons()
+{
+    _fix_player_spectral_weapon();
+    for (monster_iterator mi; mi; ++mi)
+    {
+        monster* mons = *mi;
+        // Monsters as of TAG_MINOR_SPECTRAL_DUAL_WIELDING can only have one
+        // spectral weapon that we'd have to fix.
+        if (mons->props.exists(SPECTRAL_WEAPON_KEY))
+        {
+            mid_t weapon_mid = mons->props[SPECTRAL_WEAPON_KEY].get_int();
+            mons->props.erase(SPECTRAL_WEAPON_KEY);
+
+            item_def* weapon = mons->mslot_item(MSLOT_WEAPON);
+            if (weapon && _is_spectral_weapon(*weapon))
+            {
+                weapon->props[SPECTRAL_WEAPON_KEY].get_int() = weapon_mid;
+                continue;
+            }
+
+            weapon = mons->mslot_item(MSLOT_ALT_WEAPON);
+            if (weapon && _is_spectral_weapon(*weapon))
+            {
+                weapon->props[SPECTRAL_WEAPON_KEY].get_int() = weapon_mid;
+                continue;
+            }
+
+            monster* spectral_weapon = monster_by_mid(weapon_mid);
+            if (spectral_weapon)
+                monster_die(*spectral_weapon, KILL_RESET, NON_MONSTER, true);
+        }
+    }
+}
+#endif
 
 // Read a piece of data from inf into memory, then run the appropriate reader.
 //
@@ -1357,8 +1530,28 @@ void tag_read(reader &inf, tag_type tag_id)
 
         // If somebody SIGHUP'ed out of the skill menu with every skill
         // disabled. Doing this here rather in _tag_read_you() because
-        // you.can_currently_train() requires the player's equipment be loaded.
-        init_can_currently_train();
+        // we want the player's equipment to be loaded.
+        reset_training();
+
+#if TAG_MAJOR_VERSION == 34
+        // Set up Marks and major destruction mutation for current worshippers.
+        // (Done outside _tag_read_you since evidently giving a mutation
+        // requires equipment to be loaded.)
+        if (th.getMinorVersion() < TAG_MINOR_MAKHLEB_REVAMP
+            && you_worship(GOD_MAKHLEB))
+        {
+            makhleb_initialize_marks();
+            if (you.raw_piety >= piety_breakpoint(3))
+            {
+                mutation_type mut = random_choose(MUT_MAKHLEB_DESTRUCTION_GEH,
+                                                MUT_MAKHLEB_DESTRUCTION_COC,
+                                                MUT_MAKHLEB_DESTRUCTION_TAR,
+                                                MUT_MAKHLEB_DESTRUCTION_DIS);
+
+                perma_mutate(mut, 1, "Makhleb's blessing");
+            }
+        }
+#endif
         break;
     case TAG_LEVEL:
         _tag_read_level(th);
@@ -1426,21 +1619,29 @@ void tag_read(reader &inf, tag_type tag_id)
                 }
             }
 
+#if TAG_MAJOR_VERSION == 34
+        // We must do this after loading the player, monsters, and items, but
+        // before removing any items.
+        if (th.getMinorVersion() < TAG_MINOR_SPECTRAL_DUAL_WIELDING)
+            _fix_spectral_weapons();
+#endif
+
         // These you-related changes have to be after terrain is loaded,
         // because they might cause you to lose flight. That will check
         // the terrain below you and crash if the map hasn't loaded yet.
-        if (you.species == SP_FORMICID)
-            remove_one_equip(EQ_HELMET, false, true);
-
-        if (th.getMinorVersion() < TAG_MINOR_COGLIN_NO_JEWELLERY)
         {
-            if (you.has_mutation(MUT_NO_JEWELLERY))
-            {
-                remove_one_equip(EQ_AMULET, false, true);
-                remove_one_equip(EQ_RIGHT_RING, false, true);
-                remove_one_equip(EQ_LEFT_RING, false, true);
-            }
+            vector<item_def*> to_remove = you.equipment.get_forced_removal_list(true, true);
+            for (item_def* item : to_remove)
+                unequip_item(*item);
         }
+
+        if (th.getMinorVersion() >= TAG_MINOR_FIX_HELLFIRE_MORTAR_LAVA_DURATION
+            && th.getMinorVersion() < TAG_MINOR_REMOVE_MORTAR_MARKERS)
+        {
+            end_terrain_changes(you, TERRAIN_CHANGE_HELLFIRE_MORTAR);
+            you.duration[DUR_HELLFIRE_MORTAR_COOLDOWN] = 0;
+        }
+
 #endif
         break;
     case TAG_GHOST:
@@ -1497,10 +1698,19 @@ static bool _calc_score_exists()
     return !lua_isnil(dlua, -1);
 }
 
+static void _marshall_form_xp(writer &th)
+{
+    marshallByte(th, NUM_TRANSFORMS);
+    for (int xl = 0; xl < 27; ++xl)
+        for (int form = 0; form < NUM_TRANSFORMS; ++form)
+            marshallInt(th, you.xp_by_form[xl][form]);
+}
+
 static void _tag_construct_you(writer &th)
 {
     marshallInt(th, you.last_mid);
-    marshallByte(th, you.piety);
+    marshallInt(th, you.last_item_uid);
+    marshallByte(th, you.raw_piety);
     marshallShort(th, you.pet_target);
 
     marshallByte(th, you.max_level);
@@ -1516,19 +1726,21 @@ static void _tag_construct_you(writer &th)
     marshallShort(th, you.pending_revival ? 0 : you.hp);
 
     marshallBoolean(th, you.fishtail);
-    marshallBoolean(th, you.vampire_alive);
     _marshall_as_int(th, you.form);
     _marshall_as_int(th, you.default_form);
     CANARY;
 
-    // how many you.equip?
-    marshallByte(th, NUM_EQUIP - EQ_FIRST_EQUIP);
-    for (int i = EQ_FIRST_EQUIP; i < NUM_EQUIP; ++i)
-        marshallByte(th, you.equip[i]);
-    for (int i = EQ_FIRST_EQUIP; i < NUM_EQUIP; ++i)
-        marshallBoolean(th, you.melded[i]);
-    for (int i = EQ_FIRST_EQUIP; i < NUM_EQUIP; ++i)
-        marshallBoolean(th, you.activated[i]);
+    // We *only* need to marshal player_equip_set::items. Everything else in
+    // player_equip_set can be recreated live.
+    marshallByte(th, you.equipment.items.size());
+    for (player_equip_entry& entry : you.equipment.items)
+    {
+        marshallByte(th, entry.item);
+        marshallByte(th, entry.slot);
+        marshallBoolean(th, entry.melded);
+        marshallBoolean(th, entry.attuned);
+        marshallBoolean(th, entry.is_overflow);
+    }
 
     ASSERT_RANGE(you.magic_points, 0, you.max_magic_points + 1);
     marshallUByte(th, you.magic_points);
@@ -1537,8 +1749,6 @@ static void _tag_construct_you(writer &th)
     COMPILE_CHECK(NUM_STATS == 3);
     for (int i = 0; i < NUM_STATS; ++i)
         marshallByte(th, you.base_stats[i]);
-    for (int i = 0; i < NUM_STATS; ++i)
-        marshallByte(th, you.stat_loss[i]);
 
     CANARY;
 
@@ -1546,10 +1756,11 @@ static void _tag_construct_you(writer &th)
     marshallInt(th, you.magic_points_regeneration);
 
     marshallInt(th, you.experience);
-    marshallInt(th, you.total_experience);
+    marshallInt(th, you.skill_exp_spent);
     marshallInt(th, you.gold);
 
-    marshallInt(th, you.exp_available);
+    marshallInt(th, you.skill_exp_available);
+    marshallInt(th, you.skill_points_available);
 
     marshallInt(th, you.zigs_completed);
     marshallByte(th, you.zig_max);
@@ -1565,6 +1776,7 @@ static void _tag_construct_you(writer &th)
 
     _marshallFixedBitVector<NUM_SPELLS>(th, you.spell_library);
     _marshallFixedBitVector<NUM_SPELLS>(th, you.hidden_spells);
+    _marshallFixedBitVector<NUM_SPELLS>(th, you.hidden_exegesis_spells);
 
     // how many spells?
     marshallUByte(th, MAX_KNOWN_SPELLS);
@@ -1600,6 +1812,7 @@ static void _tag_construct_you(writer &th)
         marshallInt(th, you.skill_points[j]);
         marshallByte(th, you.skill_order[j]);   // skills ordering
         marshallInt(th, you.training_targets[j]);
+        marshallInt(th, you.base_training_targets[j]);
         marshallInt(th, you.skill_manual_points[j]);
     }
 
@@ -1656,6 +1869,10 @@ static void _tag_construct_you(writer &th)
     marshallShort(th, 1 + ABIL_FINAL_SACRIFICE - ABIL_FIRST_SACRIFICE);
     for (int j = ABIL_FIRST_SACRIFICE; j <= ABIL_FINAL_SACRIFICE; ++j)
         marshallByte(th, you.sacrifice_piety[j]);
+
+    marshallUByte(th, NUM_BANES);
+    for (int j = 0; j < NUM_BANES; ++j)
+        marshallInt(th, you.banes[j]);
 
     CANARY;
 
@@ -1732,8 +1949,6 @@ static void _tag_construct_you(writer &th)
     for (mid_t monger : you.fearmongers)
         _marshall_as_int(th, monger);
 
-    marshallByte(th, you.piety_hysteresis);
-
     you.quiver_action.save(QUIVER_MAIN_SAVE_KEY);
 
     CANARY;
@@ -1767,13 +1982,13 @@ static void _tag_construct_you(writer &th)
 
     marshallUByte(th, you.octopus_king_rings);
 
-    marshallSet(th, you.generated_misc, _marshall_as_int);
-
     marshallUnsigned(th, you.uncancel.size());
-    for (const pair<uncancellable_type, int>& unc : you.uncancel)
+    for (const uncancellable& unc : you.uncancel)
     {
-        marshallUByte(th, unc.first);
-        marshallInt(th, unc.second);
+        marshallUByte(th, unc.kind);
+        marshallInt(th, unc.piety_cost_or_in_inventory);
+        marshallInt(th, unc.mp_cost_or_item_index);
+        marshallInt(th, unc.hp_cost);
     }
 
     marshallUByte(th, 1); // number of seeds, for historical reasons: always 1
@@ -1800,6 +2015,8 @@ static void _tag_construct_you(writer &th)
     revision += Version::Long;
     marshallString(th, revision);
 
+    _marshall_form_xp(th);
+
     you.props.write(th);
 }
 
@@ -1811,7 +2028,7 @@ static void _tag_construct_you_items(writer &th)
     marshallByte(th, ENDOFPACK);
     for (int i = 0; i < ENDOFPACK; ++i)
         marshallItem(th, you.inv[i]);
-    marshallItem(th, you.active_talisman);
+    marshallByte(th, you.cur_talisman);
 
     _marshallFixedBitVector<NUM_RUNE_TYPES>(th, you.runes);
     marshallByte(th, you.obtainable_runes);
@@ -1860,6 +2077,8 @@ static void _tag_construct_you_items(writer &th)
     for (int i = 0; i < NUM_OBJECT_CLASSES; i++)
         for (int j = 0; j < MAX_SUBTYPES; j++)
             marshallInt(th, you.force_autopickup[i][j]);
+
+    you.equipment.update();
 }
 
 static void marshallPlaceInfo(writer &th, PlaceInfo place_info)
@@ -1899,6 +2118,95 @@ static void marshallLevelXPInfo(writer &th, LevelXPInfo xp_info)
     marshallInt(th, xp_info.vault_count);
 }
 
+static void marshallRankPietyInfo(writer &th, RankPietyInfo r)
+{
+    marshallByte(th, r.god);
+    marshallInt(th, r.initial_piety);
+    marshallInt(th, r.start_time);
+    marshallInt(th, r.piety_lost);
+    marshallInt(th, r.piety_gained);
+    marshallInt(th, r.piety_decayed);
+    marshallInt(th, r.piety_on_penance);
+    marshallInt(th, r.piety_on_gifts);
+    marshallInt(th, r.piety_on_stepdowns);
+    marshallInt(th, r.piety_at_max);
+}
+
+static void marshallConductInfo(writer &th, const ConductPietyInfo &cp_info)
+{
+    marshallMap(th, cp_info.conducts_count,
+                _marshall_as_int<conduct_type>, marshallIntReference);
+    marshallMap(th, cp_info.piety_from_conducts,
+                _marshall_as_int<conduct_type>, marshallFloatReference);
+}
+
+static void marshallXLToConductMap(writer &th,
+    const map<int, ConductPietyInfo> &conduct_info_by_xl)
+{
+    marshallMap(th, conduct_info_by_xl,
+                marshallIntReference, marshallConductInfo);
+}
+
+static void marshallPietyInfo(writer &th, PietyInfo piety_info)
+{
+    marshallShort(th, piety_info.rank_info.size());
+    for (auto &r : piety_info.rank_info)
+        marshallRankPietyInfo(th, r);
+    marshallMap(th, piety_info.conduct_info_by_god, _marshall_as_int<god_type>,
+                marshallXLToConductMap);
+    marshallInt(th, piety_info.rank);
+}
+
+static RankPietyInfo unmarshallRankPietyInfo(reader &th)
+{
+    RankPietyInfo r;
+    r.god = static_cast<god_type>(unmarshallUByte(th));
+    r.initial_piety = unmarshallInt(th);
+    r.start_time = unmarshallInt(th);
+    r.piety_lost = unmarshallInt(th);
+    r.piety_gained = unmarshallInt(th);
+    r.piety_decayed = unmarshallInt(th);
+    r.piety_on_penance = unmarshallInt(th);
+    r.piety_on_gifts = unmarshallInt(th);
+    r.piety_on_stepdowns = unmarshallInt(th);
+#if TAG_MAJOR_VERSION == 34
+    if (th.getMinorVersion() >= TAG_MINOR_MAX_PIETY_LOGGING)
+#endif
+        r.piety_at_max = unmarshallInt(th);
+
+    return r;
+}
+
+static ConductPietyInfo unmarshallConductInfo(reader &th)
+{
+    ConductPietyInfo cp_info;
+    unmarshallMap(th, cp_info.conducts_count,
+                  unmarshall_int_as<conduct_type>, unmarshallInt);
+    unmarshallMap(th, cp_info.piety_from_conducts,
+                  unmarshall_int_as<conduct_type>, unmarshallFloat);
+    return cp_info;
+}
+
+static map<int, ConductPietyInfo> unmarshallXLToConductInfo(reader &th)
+{
+    map<int, ConductPietyInfo> conduct_info_by_xl;
+    unmarshallMap(th, conduct_info_by_xl,
+                  unmarshallInt, unmarshallConductInfo);
+    return conduct_info_by_xl;
+}
+
+static PietyInfo unmarshallPietyInfo(reader &th)
+{
+    PietyInfo piety_info;
+    int rank_info_size = unmarshallShort(th);
+    for (int i = 0; i < rank_info_size; ++i)
+        piety_info.rank_info.push_back(unmarshallRankPietyInfo(th));
+    unmarshallMap(th, piety_info.conduct_info_by_god,
+        unmarshall_int_as<god_type>, unmarshallXLToConductInfo);
+    piety_info.rank = unmarshallInt(th);
+    return piety_info;
+}
+
 static void _tag_construct_you_dungeon(writer &th)
 {
     // how many unique creatures?
@@ -1912,6 +2220,7 @@ static void _tag_construct_you_dungeon(writer &th)
     {
         marshallInt(th, brdepth[j]);
         marshall_level_id(th, brentry[j]);
+        marshallSet(th, branch_uniq_map_tags[j], marshallString);
         marshallInt(th, branch_bribe[j]);
     }
 
@@ -1963,6 +2272,11 @@ static void _tag_construct_you_dungeon(writer &th)
     marshallMap(th, you.vault_list, marshall_level_id, marshallStringVector);
 
     write_level_connectivity(th);
+
+    marshallMonType(th, you.zot_orb_monster);
+    marshallBoolean(th, you.zot_orb_monster_known);
+
+    marshallPietyInfo(th, you.piety_info);
 }
 
 static void marshall_follower(writer &th, const follower &f)
@@ -2026,6 +2340,22 @@ static apostle_data unmarshall_apostle_data(reader &th)
     a.corpse_location = unmarshall_level_id(th);
     a.state = static_cast<apostle_state>(unmarshallInt(th));
     a.vengeance_bonus = unmarshallInt(th);
+    return a;
+}
+
+static void marshall_xom_guardian(writer &th, const xom_guardian_data &a)
+{
+    marshall_follower(th, a.guardian);
+    marshallInt(th, a.respawn_timer);
+    marshallByte(th, a.lives_remaining);
+}
+
+static xom_guardian_data unmarshall_xom_guardian_data(reader &th)
+{
+    xom_guardian_data a;
+    a.guardian = unmarshall_follower(th);
+    a.respawn_timer = unmarshallInt(th);
+    a.lives_remaining = unmarshallByte(th);
     return a;
 }
 
@@ -2099,6 +2429,8 @@ static void marshall_level_map_unique_ids(writer &th)
 {
     marshallSet(th, env.level_uniq_maps, marshallString);
     marshallSet(th, env.level_uniq_map_tags, marshallString);
+    // Note: env.current_branch_uniq_map_tags is not persisted, it only needs
+    // to be correct during level generation
 }
 
 static void unmarshall_level_map_unique_ids(reader &th)
@@ -2165,6 +2497,48 @@ static subvault_place unmarshall_subvault_place(reader &th)
     subvault.br = unmarshallCoord(th);
     subvault.set_subvault(unmarshall_mapdef(th));
     return subvault;
+}
+
+static invis_mon_data unmarshall_invis_mon_data(reader &th)
+{
+    invis_mon_data data;
+    data.mid = unmarshallInt(th);
+    data.last_seen_time = unmarshallInt(th);
+    data.last_known_pos = unmarshallCoord(th);
+    data.last_player_pos = unmarshallCoord(th);
+
+    return data;
+}
+
+static void marshall_invis_mon_data(writer &th, const invis_mon_data &data)
+{
+    marshallInt(th, data.mid);
+    marshallInt(th, data.last_seen_time);
+    marshallCoord(th, data.last_known_pos);
+    marshallCoord(th, data.last_player_pos);
+}
+
+void invis_monster_knowledge::marshall(writer &th) const
+{
+    marshallInt(th, data.size());
+    for (const auto& entry : data)
+        marshall_invis_mon_data(th, entry);
+}
+
+void invis_monster_knowledge::unmarshall(reader &th)
+{
+    _unmarshall_vector(th, data, unmarshall_invis_mon_data);
+}
+
+static lurker_data _unmarshall_lurker_data(reader &th)
+{
+    lurker_data data;
+    data.mon = unmarshall_follower(th);
+    data.pos = unmarshallCoord(th);
+    data.alerted = unmarshallBoolean(th);
+    data.timer = unmarshallInt(th);
+    data.ignore_threat = unmarshallBoolean(th);
+    return data;
 }
 
 static void marshall_vault_placement(writer &th, const vault_placement &vp)
@@ -2278,6 +2652,11 @@ static void unmarshall_shop(reader &th, shop_struct& shop)
     shop.keeper_name[0] = unmarshallUByte(th);
     shop.keeper_name[1] = unmarshallUByte(th);
     shop.keeper_name[2] = unmarshallUByte(th);
+#if TAG_MAJOR_VERSION == 34
+    // We used to use keeper_name[1] twice, so fix to keep existing names.
+    if (th.getMinorVersion() < TAG_MINOR_SHOP_KEEPER_NAME)
+        shop.keeper_name[2] = shop.keeper_name[1];
+#endif
     shop.pos.x = unmarshallByte(th);
     shop.pos.y = unmarshallByte(th);
     shop.greed = unmarshallByte(th);
@@ -2349,10 +2728,15 @@ static void _tag_construct_companions(writer &th)
     marshallMap(th, companion_list, _marshall_as_int<mid_t>,
                  marshall_companion);
 
-    const uint8_t size = apostles.size();
+    uint8_t size = apostles.size();
     marshallByte(th, size);
     for (auto &apostle: apostles)
         marshall_apostle(th, apostle);
+
+    size = xom_guardians.size();
+    marshallByte(th, size);
+    for (auto &guardian : xom_guardians)
+        marshall_xom_guardian(th, guardian);
 }
 
 // Save versions 30-32.26 are readable but don't store the names.
@@ -2449,6 +2833,8 @@ static void _cap_mutation_at(mutation_type mut, int cap)
     }
     if (you.innate_mutation[mut] > cap)
         you.innate_mutation[mut] = cap;
+    if (you.sacrifices[mut] > cap)
+        you.sacrifices[mut] = cap;
 }
 
 static void _clear_mutation(mutation_type mut)
@@ -2488,8 +2874,17 @@ static spell_type _fixup_removed_spells(spell_type s)
         case SPELL_IRON_SHOT:
             return SPELL_BOMBARD;
 
-        case SPELL_AGONIZING_TOUCH:
+        case SPELL_AGONISING_TOUCH:
             return SPELL_CURSE_OF_AGONY;
+
+        case SPELL_ANIMATE_SKELETON:
+            return SPELL_SOUL_SPLINTER;
+
+        case SPELL_STING:
+            return SPELL_POISONOUS_VAPOURS;
+
+        case SPELL_MONSTROUS_MENAGERIE:
+            return SPELL_SPHINX_SISTERS;
 
         default:
             return s;
@@ -2500,7 +2895,7 @@ static spell_type _fixup_positional_monster_spell(spell_type s)
 {
     switch (s)
     {
-        case SPELL_DAZZLING_FLASH:
+        case SPELL_GLOOM:
         case SPELL_INNER_FLAME:
         case SPELL_CONJURE_FLAME:
             return SPELL_NO_SPELL;
@@ -2508,7 +2903,7 @@ static spell_type _fixup_positional_monster_spell(spell_type s)
         case SPELL_ISKENDERUNS_MYSTIC_BLAST:
             return SPELL_FORCE_LANCE;
 
-        case SPELL_AGONIZING_TOUCH:
+        case SPELL_AGONISING_TOUCH:
             return SPELL_AGONY;
 
         case SPELL_DISPEL_UNDEAD:
@@ -2649,13 +3044,14 @@ static void _fixup_species_mutations(mutation_type mut)
 }
 
 #if TAG_MAJOR_VERSION == 34
-// Copy action counts from one action to another, keeping the sub-action the
-// same. Retain any counts which were already against the "new" action.
+// Copy action counts from one action to another, possibly modifying the
+// sub-action in the process. Retain any counts which were already against the
+// "new" action.
 static void _move_action_count(caction_type old_action, caction_type new_action,
-                               int subtype)
+                               int old_subtype, int new_subtype)
 {
-    pair<caction_type, int> oldkey(old_action, caction_compound(subtype)),
-        newkey(new_action, caction_compound(subtype));
+    pair<caction_type, int> oldkey(old_action, caction_compound(old_subtype)),
+        newkey(new_action, caction_compound(new_subtype));
     if (!you.action_count.count(oldkey))
         return;
     if (!you.action_count.count(newkey))
@@ -2664,7 +3060,112 @@ static void _move_action_count(caction_type old_action, caction_type new_action,
         you.action_count[newkey][i] += you.action_count[oldkey][i];
     you.action_count.erase(oldkey);
 }
+
+
+// Vectors of information from old-style equipment slots.
+// Since player equip info is unmarshalled long before items in our inventory
+// are, we need to store this information as an interim step, since the new
+// mappings cannot be created without seeing what items are in them.
+vector<int8_t> old_eq;
+vector<bool> old_melded;
+vector<bool> old_attuned;
+
+// Read old style equip arrays and equip items in the new system. (Will later
+// be used by _convert_old_player_equipment())
+static void _read_old_player_equipment(reader &th)
+{
+    // First, read old data.
+    const int count = unmarshallByte(th);
+    for (int i = 0; i < count; ++i)
+        old_eq.push_back(unmarshallByte(th));
+    for (int i = 0; i < count; ++i)
+        old_melded.push_back(unmarshallBoolean(th));
+    if (th.getMinorVersion() >= TAG_MINOR_TRACK_REGEN_ITEMS)
+    {
+        for (int i = 0; i < count; ++i)
+            old_attuned.push_back(unmarshallBoolean(th));
+    }
+    else
+    {
+        for (int i = 0; i < count; ++i)
+            old_attuned.push_back(false);
+    }
+}
+
+static void _read_old_uncancels(reader& th)
+{
+    if (th.getMinorVersion() < TAG_MINOR_UNCANCELLABLES
+        || th.getMinorVersion() == TAG_MINOR_0_11)
+    {
+        return;
+    }
+
+    vector<pair<uint8_t, int>> uncancel;
+    int count = unmarshallUnsigned(th);
+    ASSERT_RANGE(count, 0, 16); // sanity check
+    uncancel.resize(count);
+    for (int i = 0; i < count; i++)
+    {
+        uncancel[i].first = unmarshallUByte(th);
+        uncancel[i].second = unmarshallInt(th);
+    }
+
+    uint8_t old_unc_acquirement = 0;
+    uint8_t old_unc_mercenary = 3;
+    erase_if(uncancel,
+             [=](const pair<uint8_t, int> uc)
+             {
+                 return uc.first == old_unc_acquirement
+                        || uc.first == old_unc_mercenary;
+             });
+    for (pair<uint8_t, int>& uc : uncancel)
+    {
+        uint8_t to_reduce = 0;
+        if (uc.first > old_unc_acquirement)
+            ++to_reduce;
+        if (uc.first > old_unc_mercenary)
+            ++to_reduce;
+
+        uc.first -= to_reduce;
+    }
+
+    // Cancel any item-based deck manipulations
+    if (th.getMinorVersion() < TAG_MINOR_REMOVE_DECKS)
+    {
+        erase_if(uncancel,
+                 [](const pair<uint8_t, int> uc) {
+                    return uc.first == UNC_DRAW_THREE
+                           || uc.first == UNC_STACK_FIVE;
+                });
+    }
+
+    you.uncancel.reserve(uncancel.size());
+    for (pair<uint8_t, int> uc : uncancel)
+    {
+        uncancellable unc{(uncancellable_type)uc.first, -1, -1, -1};
+        you.uncancel.push_back(unc);
+    }
+}
 #endif
+
+static void _unmarshall_form_xp(reader &th)
+{
+#if TAG_MAJOR_VERSION == 34
+    if (th.getMinorVersion() >= TAG_MINOR_FORM_XP_TRACKING)
+    {
+#endif
+    const int num_forms = unmarshallByte(th);
+    for (int xl = 0; xl < 27; ++xl)
+    {
+        for (int form = 0; form < num_forms; ++form)
+            you.xp_by_form[xl][form] = unmarshallInt(th);
+        for (int form = num_forms; form < NUM_TRANSFORMS; ++form)
+            you.xp_by_form[xl][form] = 0;
+    }
+#if TAG_MAJOR_VERSION == 34
+    }
+#endif
+}
 
 static void _tag_read_you(reader &th)
 {
@@ -2680,8 +3181,14 @@ static void _tag_read_you(reader &th)
     ASSERT_RANGE(crawl_state.type, GAME_TYPE_UNSPECIFIED + 1, NUM_GAME_TYPE);
     // now start reading the chunk proper
     you.last_mid          = unmarshallInt(th);
-    you.piety             = unmarshallUByte(th);
-    ASSERT(you.piety <= MAX_PIETY);
+#if TAG_MAJOR_VERSION == 34
+    if (th.getMinorVersion() < TAG_MINOR_UNIQUE_ITEM_ID)
+        you.last_item_uid = 0;
+    else
+#endif
+    you.last_item_uid = unmarshallInt(th);
+    you.raw_piety             = unmarshallUByte(th);
+    ASSERT(you.raw_piety <= MAX_PIETY);
 #if TAG_MAJOR_VERSION == 34
     if (th.getMinorVersion() < TAG_MINOR_ROTTING)
         unmarshallUByte(th);
@@ -2742,12 +3249,11 @@ static void _tag_read_you(reader &th)
 #endif
     you.fishtail        = unmarshallBoolean(th);
 #if TAG_MAJOR_VERSION == 34
-    if (th.getMinorVersion() >= TAG_MINOR_VAMPIRE_NO_EAT)
-        you.vampire_alive = unmarshallBoolean(th);
-    else
-        you.vampire_alive = true;
-#else
-    you.vampire_alive   = unmarshallBoolean(th);
+    if (th.getMinorVersion() >= TAG_MINOR_VAMPIRE_NO_EAT
+        && th.getMinorVersion() < TAG_MINOR_REMOVE_VAMPIRES)
+    {
+        unmarshallBoolean(th);
+    }
 #endif
 #if TAG_MAJOR_VERSION == 34
     if (th.getMinorVersion() < TAG_MINOR_NOME_NO_MORE)
@@ -2786,29 +3292,26 @@ static void _tag_read_you(reader &th)
     }
 #endif
 
-    // How many you.equip?
-    count = unmarshallByte(th);
-    ASSERT(count <= NUM_EQUIP);
-    for (int i = EQ_FIRST_EQUIP; i < count; ++i)
-    {
-        you.equip[i] = unmarshallByte(th);
-        ASSERT_RANGE(you.equip[i], -1, ENDOFPACK);
-    }
-    for (int i = count; i < NUM_EQUIP; ++i)
-        you.equip[i] = -1;
-    for (int i = 0; i < count; ++i)
-        you.melded.set(i, unmarshallBoolean(th));
-    for (int i = count; i < NUM_EQUIP; ++i)
-        you.melded.set(i, false);
 #if TAG_MAJOR_VERSION == 34
-    if (th.getMinorVersion() >= TAG_MINOR_TRACK_REGEN_ITEMS)
+    if (th.getMinorVersion() < TAG_MINOR_EQUIP_SLOT_REWRITE)
+        _read_old_player_equipment(th);
+
+    if (th.getMinorVersion() >= TAG_MINOR_EQUIP_SLOT_REWRITE)
     {
 #endif
-        for (int i = 0; i < count; ++i)
-            you.activated.set(i, unmarshallBoolean(th));
 
-        for (int i = count; i < NUM_EQUIP; ++i)
-            you.activated.set(i, false);
+    // Unmarshall equipment slot data
+    count = unmarshallByte(th);
+    for (int i = 0; i < count; ++i)
+    {
+        const int8_t item = unmarshallByte(th);
+        const equipment_slot slot = static_cast<equipment_slot>(unmarshallByte(th));
+        const bool melded = unmarshallBoolean(th);
+        const bool attuned = unmarshallBoolean(th);
+        const bool is_overflow = unmarshallBoolean(th);
+        you.equipment.items.emplace_back(item, slot, melded, attuned, is_overflow);
+    }
+
 #if TAG_MAJOR_VERSION == 34
     }
 #endif
@@ -2841,11 +3344,12 @@ static void _tag_read_you(reader &th)
             modify_stat(*random_iterator(sd.level_stats), 1, false);
     }
 #endif
-
-    for (int i = 0; i < NUM_STATS; ++i)
-        you.stat_loss[i] = unmarshallByte(th);
-
 #if TAG_MAJOR_VERSION == 34
+    if (th.getMinorVersion() < TAG_MINOR_REMOVE_STAT_DRAIN)
+    {
+        for (int i = 0; i < NUM_STATS; ++i)
+            unmarshallByte(th);
+    }
     if (th.getMinorVersion() < TAG_MINOR_STAT_ZERO_DURATION)
     {
         for (int i = 0; i < NUM_STATS; ++i)
@@ -2876,18 +3380,43 @@ static void _tag_read_you(reader &th)
 #endif
 
     you.experience                = unmarshallInt(th);
-    you.total_experience = unmarshallInt(th);
+    you.skill_exp_spent           = unmarshallInt(th);
     you.gold                      = unmarshallInt(th);
-    you.exp_available             = unmarshallInt(th);
+    you.skill_exp_available       = unmarshallInt(th);
 #if TAG_MAJOR_VERSION == 34
     if (th.getMinorVersion() < TAG_MINOR_XP_SCALING)
     {
-        you.total_experience *= 10;
-        you.exp_available *= 10;
+        you.skill_exp_spent *= 10;
+        you.skill_exp_available *= 10;
     }
     if (th.getMinorVersion() < TAG_MINOR_NO_ZOTDEF)
         unmarshallInt(th);
 #endif
+
+#if TAG_MAJOR_VERSION == 34
+    if (th.getMinorVersion() < TAG_MINOR_FIX_BAD_SKILL_XP
+        && you.skill_exp_spent < 0)
+    {
+        you.skill_exp_spent = 0;
+    }
+#endif
+
+    // Set up you.skill_cost_level.
+    you.skill_cost_level = 0;
+    check_skill_cost_change();
+
+#if TAG_MAJOR_VERSION == 34
+    if (th.getMinorVersion() < TAG_MINOR_SKILL_POINTS)
+    {
+        int skill_xp = you.skill_exp_available;
+        you.skill_points_available = 0;
+        you.skill_exp_available = 0;
+        gain_skill_experience(skill_xp);
+    }
+    else
+#endif
+        you.skill_points_available = unmarshallInt(th);
+
     you.zigs_completed            = unmarshallInt(th);
     you.zig_max                   = unmarshallByte(th);
 #if TAG_MAJOR_VERSION == 34
@@ -2910,11 +3439,14 @@ static void _tag_read_you(reader &th)
         you.hp_max_adj_perm -= 8;
 #endif
 
+    you.check_hp_regen_attunement = true;
+    you.check_mp_regen_attunement = true;
+
     const int x = unmarshallShort(th);
     const int y = unmarshallShort(th);
     // SIGHUP during Step from Time/etc is ok.
     ASSERT(!x && !y || in_bounds(x, y));
-    you.moveto(coord_def(x, y));
+    you.move_to(coord_def(x, y), MV_INTERNAL);
 
 #if TAG_MAJOR_VERSION == 34
     if (th.getMinorVersion() < TAG_MINOR_WEIGHTLESS)
@@ -2933,8 +3465,19 @@ static void _tag_read_you(reader &th)
     }
 #endif
 
+#if TAG_MAJOR_VERSION == 34
+    if (th.getMinorVersion() >= TAG_MINOR_EXEGESIS_HIDDEN)
+    {
+#endif
+        _unmarshallFixedBitVector<NUM_SPELLS>(th, you.hidden_exegesis_spells);
+#if TAG_MAJOR_VERSION == 34
+        _fixup_library_spells(you.hidden_exegesis_spells);
+    }
+#endif
+
     remove_removed_library_spells(you.spell_library);
     remove_removed_library_spells(you.hidden_spells);
+    remove_removed_library_spells(you.hidden_exegesis_spells);
 
     you.spells = unmarshall_player_spells(th);
     you.spell_letter_table = unmarshall_player_spell_letter_table(th);
@@ -2989,7 +3532,8 @@ static void _tag_read_you(reader &th)
         if (th.getMinorVersion() < TAG_MINOR_NEW_DRACONIAN_BREATH
             && species::is_draconian(you.species) && you.experience_level >= 7)
         {
-            if (a == ABIL_BREATHE_FIRE)
+            // XXX: Used to be ABIL_BREATHE_FIRE
+            if (a == ABIL_GOLDEN_BREATH)
                 a = ABIL_COMBUSTION_BREATH;
 
             // Give some charges to existing draconians
@@ -3043,6 +3587,15 @@ static void _tag_read_you(reader &th)
         else
             you.training_targets[j] = 0;
 
+        if (th.getMinorVersion() >= TAG_MINOR_BASE_TRAINING_TARGETS)
+        {
+#endif
+            you.base_training_targets[j] = unmarshallInt(th);
+#if TAG_MAJOR_VERSION == 34
+        }
+        else
+            you.base_training_targets[j] = 0;
+
         if (th.getMinorVersion() >= TAG_MINOR_GOLDIFY_MANUALS)
         {
 #endif
@@ -3056,14 +3609,15 @@ static void _tag_read_you(reader &th)
 #if TAG_MAJOR_VERSION == 34
     if (th.getMinorVersion() < TAG_MINOR_SHAPESHIFTING)
     {
-        you.skills[SK_SHAPESHIFTING]              = you.skills[SK_TRANSMUTATIONS];
-        you.train[SK_SHAPESHIFTING]               = you.train[SK_TRANSMUTATIONS];
-        you.train_alt[SK_SHAPESHIFTING]           = you.train_alt[SK_TRANSMUTATIONS];
-        you.training[SK_SHAPESHIFTING]            = you.training[SK_TRANSMUTATIONS];
-        you.skill_points[SK_SHAPESHIFTING]        = you.skill_points[SK_TRANSMUTATIONS];
-        you.skill_order[SK_SHAPESHIFTING]         = you.skill_order[SK_TRANSMUTATIONS] + 1;
-        you.training_targets[SK_SHAPESHIFTING]    = you.training_targets[SK_TRANSMUTATIONS];
-        you.skill_manual_points[SK_SHAPESHIFTING] = you.skill_manual_points[SK_TRANSMUTATIONS];
+        // Historical note: SK_FORGECRAFT was SK_TRANSMUTATIONS at the time
+        you.skills[SK_SHAPESHIFTING]              = you.skills[SK_FORGECRAFT];
+        you.train[SK_SHAPESHIFTING]               = you.train[SK_FORGECRAFT];
+        you.train_alt[SK_SHAPESHIFTING]           = you.train_alt[SK_FORGECRAFT];
+        you.training[SK_SHAPESHIFTING]            = you.training[SK_FORGECRAFT];
+        you.skill_points[SK_SHAPESHIFTING]        = you.skill_points[SK_FORGECRAFT];
+        you.skill_order[SK_SHAPESHIFTING]         = you.skill_order[SK_FORGECRAFT] + 1;
+        you.training_targets[SK_SHAPESHIFTING]    = you.training_targets[SK_FORGECRAFT];
+        you.skill_manual_points[SK_SHAPESHIFTING] = you.skill_manual_points[SK_FORGECRAFT];
     }
 #endif
 
@@ -3088,10 +3642,6 @@ static void _tag_read_you(reader &th)
         for (int j = 0; j < 4; ++j)
             unmarshallInt(th);
 #endif
-
-    // Set up you.skill_cost_level.
-    you.skill_cost_level = 0;
-    check_skill_cost_change();
 
 #if TAG_MAJOR_VERSION == 34
     if (th.getMinorVersion() < TAG_MINOR_MERGE_RANGED)
@@ -3135,15 +3685,28 @@ static void _tag_read_you(reader &th)
 
     if (th.getMinorVersion() < TAG_MINOR_ALCHEMY_MERGER)
     {
+        // Historical note: SK_FORGECRAFT was SK_TRANSMUTATIONS at the time
         if (you.species != SP_GNOLL)
-            you.skill_points[SK_ALCHEMY] += you.skill_points[SK_TRANSMUTATIONS];
+            you.skill_points[SK_ALCHEMY] += you.skill_points[SK_FORGECRAFT];
 
         you.train[SK_ALCHEMY] = max(you.train[SK_ALCHEMY],
-                                    you.train[SK_TRANSMUTATIONS]);
+                                    you.train[SK_FORGECRAFT]);
         you.train_alt[SK_ALCHEMY] = max(you.train_alt[SK_ALCHEMY],
-                                        you.train_alt[SK_TRANSMUTATIONS]);
+                                        you.train_alt[SK_FORGECRAFT]);
         you.training_targets[SK_ALCHEMY] = max(you.training_targets[SK_ALCHEMY],
-                                               you.training_targets[SK_TRANSMUTATIONS]);
+                                               you.training_targets[SK_FORGECRAFT]);
+    }
+
+    if (th.getMinorVersion() < TAG_MINOR_ADD_FORGECRAFT)
+    {
+        you.skills[SK_FORGECRAFT]              = you.skills[SK_SUMMONINGS];
+        you.train[SK_FORGECRAFT]               = you.train[SK_SUMMONINGS];
+        you.train_alt[SK_FORGECRAFT]           = you.train_alt[SK_SUMMONINGS];
+        you.training[SK_FORGECRAFT]            = you.training[SK_SUMMONINGS];
+        you.skill_points[SK_FORGECRAFT]        = you.skill_points[SK_SUMMONINGS];
+        you.skill_order[SK_FORGECRAFT]         = you.skill_order[SK_SUMMONINGS] + 1;
+        you.training_targets[SK_FORGECRAFT]    = you.training_targets[SK_SUMMONINGS];
+        you.skill_manual_points[SK_FORGECRAFT] = you.skill_manual_points[SK_SUMMONINGS];
     }
 #endif
 
@@ -3199,30 +3762,80 @@ static void _tag_read_you(reader &th)
         unmarshallInt(th);
 
 #if TAG_MAJOR_VERSION == 34
-    if (you.attribute[ATTR_DIVINE_REGENERATION])
+    if (th.getMinorVersion() < TAG_MINOR_XOM_EXPLORATION)
     {
-        you.attribute[ATTR_DIVINE_REGENERATION] = 0;
-        you.duration[DUR_TROGS_HAND] = max(you.duration[DUR_TROGS_HAND],
-                                           you.duration[DUR_REGENERATION]);
-        you.duration[DUR_REGENERATION] = 0;
-    }
-    if (you.attribute[ATTR_SEARING_RAY] > 3)
-        you.attribute[ATTR_SEARING_RAY] = 0;
+        you.attribute[ATTR_XOM_EXPLORE_COUNT] = 0;
+        if (you_worship(GOD_XOM))
+            you.gift_timeout = 0;   // Used to be a boredom meter. Is now initial generousity.
 
-    if (you.attribute[ATTR_DELAYED_FIREBALL])
-        you.attribute[ATTR_DELAYED_FIREBALL] = 0;
-
-    if (th.getMinorVersion() < TAG_MINOR_STAT_LOSS_XP)
-    {
-        for (int i = 0; i < NUM_STATS; ++i)
+        // Used to be ATTR_DIVINE_REGENERATION
+        if (you.attribute[ATTR_XOM_BLESSING])
         {
-            if (you.stat_loss[i] > 0)
-            {
-                you.attribute[ATTR_STAT_LOSS_XP] = stat_loss_roll();
-                break;
-            }
+            you.attribute[ATTR_XOM_BLESSING] = 0;
+            you.duration[DUR_TROGS_HAND] = max(you.duration[DUR_TROGS_HAND],
+                                            you.duration[DUR_REGENERATION]);
+            you.duration[DUR_REGENERATION] = 0;
         }
+
+        // Used to be ATTR_DELAYED_FIREBALL
+        if (you.attribute[ATTR_XOM_BLESSING_TIMER])
+            you.attribute[ATTR_XOM_BLESSING_TIMER] = 0;
     }
+
+    if (th.getMinorVersion() < TAG_MINOR_ENDLESS_DIVINE_SHIELD)
+    {
+        // Prevent players who upgraded with Divine Shield active from starting
+        // with potentially hundreds of stored blocks.
+        if (you.duration[DUR_DIVINE_SHIELD])
+            you.duration[DUR_DIVINE_SHIELD] = you.attribute[ATTR_DIVINE_SHIELD];
+    }
+
+    if (th.getMinorVersion() < TAG_MINOR_NEGATIVE_DIVINE_SHIELD)
+    {
+        // Fix bugged negative charges.
+        if (you.duration[DUR_DIVINE_SHIELD] < 0)
+            you.duration[DUR_DIVINE_SHIELD] = 0;
+    }
+
+    if (th.getMinorVersion() < TAG_MINOR_SWIFTNESS_REFACTOR
+        && you.attribute[ATTR_SWIFTNESS] < 0)
+    {
+        // Swiftness's backlash used to be tracked as DUR_SWIFTNESS with a
+        // negative ATTR_SWIFTNESS; it now has its own duration.
+        you.duration[DUR_ANTISWIFT] = you.duration[DUR_SWIFTNESS];
+        you.duration[DUR_SWIFTNESS] = 0;
+        you.attribute[ATTR_SWIFTNESS] = 0;
+    }
+
+    if (th.getMinorVersion() < TAG_MINOR_SIMPLIFY_STAT_ZERO)
+    {
+        // Remove old stat-zero statuses.
+        you.duration[DUR_COLLAPSE] = 0;
+        you.duration[DUR_BRAINLESS] = 0;
+        you.duration[DUR_CLUMSY] = 0;
+
+        // Set new stat zero tracking, if any stats are currently below zero.
+        you.attribute[ATTR_STAT_ZERO] = 0;
+        for (int i = STAT_STR; i <= STAT_DEX; ++i)
+            if (you.stat(static_cast<stat_type>(i), false) <= 0)
+                you.attribute[ATTR_STAT_ZERO] |= 1 << i;
+    }
+
+    // Don't make pre-upgrade saves have to kill potentially thousands of
+    // monsters to fix their temp mutations.
+    if (th.getMinorVersion() < TAG_MINOR_TEMP_MUT_KILLS
+        && you.attribute[ATTR_TEMP_MUT_KILLS] > 0)
+    {
+        you.attribute[ATTR_TEMP_MUT_KILLS] = 1;
+    }
+
+    if (th.getMinorVersion() < TAG_MINOR_XOM_BLESSING_BUMP
+        && you.attribute[ATTR_XOM_BLESSING])
+    {
+        // 66 was the index of the first blessing at the time of this minor version
+        you.attribute[ATTR_XOM_BLESSING] += XOM_FIRST_BLESSING - 66;
+    }
+
 #endif
 
 #if TAG_MAJOR_VERSION == 34
@@ -3474,7 +4087,6 @@ static void _tag_read_you(reader &th)
     SP_MUT_FIX(MUT_DISTRIBUTED_TRAINING, SP_GNOLL);
     SP_MUT_FIX(MUT_MERTAIL, SP_MERFOLK);
     SP_MUT_FIX(MUT_TENTACLE_ARMS, SP_OCTOPODE);
-    SP_MUT_FIX(MUT_VAMPIRISM, SP_VAMPIRE);
     SP_MUT_FIX(MUT_FLOAT, SP_DJINNI);
     SP_MUT_FIX(MUT_INNATE_CASTER, SP_DJINNI);
     SP_MUT_FIX(MUT_HP_CASTING, SP_DJINNI);
@@ -3486,6 +4098,7 @@ static void _tag_read_you(reader &th)
     SP_MUT_FIX(MUT_ACROBATIC, SP_TENGU);
     SP_MUT_FIX(MUT_DOUBLE_POTION_HEAL, SP_ONI);
     SP_MUT_FIX(MUT_DRUNKEN_BRAWLING, SP_ONI);
+    SP_MUT_FIX(MUT_ARMOURED_TAIL, SP_ARMATAUR);
 
     if (you.has_innate_mutation(MUT_NIMBLE_SWIMMER)
         || you.species == SP_MERFOLK || you.species == SP_OCTOPODE)
@@ -3506,14 +4119,28 @@ static void _tag_read_you(reader &th)
     }
     // not sure this is safe for SP_MUT_FIX, leaving it out for now
     if (you.species == SP_GREY_DRACONIAN || you.species == SP_GARGOYLE
-        || you.species == SP_GHOUL || you.species == SP_MUMMY
-        || you.species == SP_VAMPIRE)
+        || you.species == SP_GHOUL || you.species == SP_MUMMY)
     {
         _fixup_species_mutations(MUT_UNBREATHING);
     }
 
     if (you.species == SP_FELID && you.has_innate_mutation(MUT_FAST))
         _fixup_species_mutations(MUT_FAST);
+
+    if (species::is_draconian(you.species))
+        _fixup_species_mutations(MUT_ARMOURED_TAIL);
+
+    if ((you.species == SP_NAGA || you.species == SP_BARACHI)
+        && you.has_innate_mutation(MUT_SLOW))
+    {
+        _fixup_species_mutations(MUT_SLOW);
+    }
+
+    if (you.species == SP_MUMMY || you.species == SP_POLTERGEIST
+        || you.species == SP_REVENANT)
+    {
+        _fixup_species_mutations(MUT_ACCURSED);
+    }
 
     #undef SP_MUT_FIX
 
@@ -3548,8 +4175,8 @@ static void _tag_read_you(reader &th)
 
     if (th.getMinorVersion() < TAG_MINOR_DETERIORATION)
     {
-        if (you.mutation[MUT_DETERIORATION] > 2)
-            you.mutation[MUT_DETERIORATION] = 2;
+        if (you.mutation[MUT_POOR_CONSTITUTION] > 2)
+            you.mutation[MUT_POOR_CONSTITUTION] = 2;
     }
 
     if (th.getMinorVersion() < TAG_MINOR_BLINK_MUT)
@@ -3630,8 +4257,8 @@ static void _tag_read_you(reader &th)
         if (you.mutation[MUT_BERSERK] > 2)
             you.mutation[MUT_BERSERK] = 2;
 
-        if (you.mutation[MUT_TELEPORT] > 2)
-            you.mutation[MUT_TELEPORT] = 2;
+        if (you.mutation[MUT_TELEPORTITIS] > 2)
+            you.mutation[MUT_TELEPORTITIS] = 2;
     }
 
     if (th.getMinorVersion() < TAG_MINOR_RAMPAGE_HEAL
@@ -3639,9 +4266,28 @@ static void _tag_read_you(reader &th)
     {
         _fixup_species_mutations(MUT_RUGGED_BROWN_SCALES);
         _fixup_species_mutations(MUT_TOUGH_SKIN);
-        _fixup_species_mutations(MUT_ROLLPAGE);
+        _fixup_species_mutations(MUT_STAMPEDE);
         _fixup_species_mutations(MUT_AWKWARD_TONGUE);
     }
+
+    if (th.getMinorVersion() < TAG_MINOR_COMPRESS_MAPPING)
+    {
+        if (you.mutation[MUT_PASSIVE_MAPPING] > 2)
+            you.mutation[MUT_PASSIVE_MAPPING] = 2;
+    }
+
+    if (th.getMinorVersion() < TAG_MINOR_EXCLUSIVE_ROLLPAGE
+        && you.species == SP_ARMATAUR
+        && you.mutation[MUT_INHIBITED_REGENERATION] > 0)
+    {
+        _clear_mutation(MUT_INHIBITED_REGENERATION);
+    }
+
+    if (you.mutation[MUT_STOCHASTIC_TORMENT_RESISTANCE])
+        you.mutation[MUT_TORMENT_RESISTANCE] = 1;
+
+    _cap_mutation_at(MUT_RENOUNCE_SCROLLS, 1);
+    _cap_mutation_at(MUT_RENOUNCE_POTIONS, 1);
 
     // fully clean up any removed mutations
     for (auto m : get_removed_mutations())
@@ -3713,6 +4359,18 @@ static void _tag_read_you(reader &th)
                 you.sacrifice_piety[idx] = val;
         }
     }
+
+#if TAG_MAJOR_VERSION == 34
+    if (th.getMinorVersion() >= TAG_MINOR_BANES)
+    {
+#endif
+        count = unmarshallUByte(th);
+        ASSERT(count <= NUM_BANES);
+        for (int i = 0; i < count; ++i)
+            you.banes[i] = unmarshallInt(th);
+#if TAG_MAJOR_VERSION == 34
+    }
+#endif
 
     EAT_CANARY;
 
@@ -3887,7 +4545,7 @@ static void _tag_read_you(reader &th)
             }
             else
 #endif
-            die("Timer %d next trigger in the past [%d < %d]",
+            mprf(MSGCH_ERROR, "Timer %d next trigger in the past [%d < %d]",
                 j, you.next_timer_effect[j], you.elapsed_time);
         }
     }
@@ -3906,6 +4564,11 @@ static void _tag_read_you(reader &th)
     else
 #endif
         you.magic_contamination = unmarshallInt(th);
+
+#if TAG_MAJOR_VERSION == 34
+    if (th.getMinorVersion() < TAG_MINOR_CONTAM_PERCENT)
+        you.magic_contamination = min(3000, you.magic_contamination / 5);
+#endif
 
 #if TAG_MAJOR_VERSION == 34
     unmarshallUByte(th);
@@ -3991,7 +4654,10 @@ static void _tag_read_you(reader &th)
         you.fearmongers.push_back(unmarshall_int_as<mid_t>(th));
     }
 
-    you.piety_hysteresis = unmarshallByte(th);
+#if TAG_MAJOR_VERSION == 34
+    if (th.getMinorVersion() < TAG_MINOR_REMOVE_PIETY_DECAY)
+        unmarshallByte(th);
+#endif
 
 #if TAG_MAJOR_VERSION == 34
     you.m_quiver_history.load(th);
@@ -4032,8 +4698,17 @@ static void _tag_read_you(reader &th)
 #if TAG_MAJOR_VERSION == 34
     if (th.getMinorVersion() < TAG_MINOR_WU_ABILITIES)
     {
-        _move_action_count(CACT_INVOKE, CACT_ABIL, ABIL_WU_JIAN_LUNGE);
-        _move_action_count(CACT_INVOKE, CACT_ABIL, ABIL_WU_JIAN_WHIRLWIND);
+        _move_action_count(CACT_INVOKE, CACT_ABIL, ABIL_WU_JIAN_LUNGE,
+                                                   ABIL_WU_JIAN_LUNGE);
+        _move_action_count(CACT_INVOKE, CACT_ABIL, ABIL_WU_JIAN_WHIRLWIND,
+                                                   ABIL_WU_JIAN_WHIRLWIND);
+    }
+    if (th.getMinorVersion() < TAG_MINOR_ATTACK_ACTION_COUNTS)
+    {
+        _move_action_count(CACT_ABIL, CACT_ATTACK, ABIL_WU_JIAN_LUNGE,
+                                                   ATTACK_LUNGE);
+        _move_action_count(CACT_ABIL, CACT_ATTACK, ABIL_WU_JIAN_WHIRLWIND,
+                                                   ATTACK_WHIRLWIND);
     }
     if (th.getMinorVersion() >= TAG_MINOR_BRANCHES_LEFT) // 33:17 has it
     {
@@ -4094,35 +4769,37 @@ static void _tag_read_you(reader &th)
     you.octopus_king_rings = unmarshallUByte(th);
 
 #if TAG_MAJOR_VERSION == 34
-    if (th.getMinorVersion() >= TAG_MINOR_GENERATED_MISC)
+    if (th.getMinorVersion() >= TAG_MINOR_GENERATED_MISC
+        && th.getMinorVersion() < TAG_MINOR_STACKABLE_EVOKERS_TWO)
+    {
+        set<int> dummy;
+        unmarshallSet(th, dummy, unmarshallInt);
+    }
 #endif
-        unmarshallSet(th, you.generated_misc, _unmarshall_misc_item_type);
+
+    you.uncancel.clear();
+#if TAG_MAJOR_VERSION == 34
+    if (th.getMinorVersion() < TAG_MINOR_FIX_UNCANCELS)
+        _read_old_uncancels(th);
+    else
+    {
+#endif
+        count = unmarshallUnsigned(th);
+        ASSERT_RANGE(count, 0, 16); // sanity check
+        you.uncancel.resize(count);
+        for (int i = 0; i < count; ++i)
+        {
+            uncancellable& unc = you.uncancel[i];
+            unc.kind = (uncancellable_type)unmarshallUByte(th);
+            unc.piety_cost_or_in_inventory = unmarshallInt(th);
+            unc.mp_cost_or_item_index = unmarshallInt(th);
+            unc.hp_cost = unmarshallInt(th);
+        }
+#if TAG_MAJOR_VERSION == 34
+    }
+#endif
 
 #if TAG_MAJOR_VERSION == 34
-    if (th.getMinorVersion() >= TAG_MINOR_UNCANCELLABLES
-        && th.getMinorVersion() != TAG_MINOR_0_11)
-    {
-#endif
-    count = unmarshallUnsigned(th);
-    ASSERT_RANGE(count, 0, 16); // sanity check
-    you.uncancel.resize(count);
-    for (int i = 0; i < count; i++)
-    {
-        you.uncancel[i].first = (uncancellable_type)unmarshallUByte(th);
-        you.uncancel[i].second = unmarshallInt(th);
-    }
-#if TAG_MAJOR_VERSION == 34
-    // Cancel any item-based deck manipulations
-    if (th.getMinorVersion() < TAG_MINOR_REMOVE_DECKS)
-    {
-        erase_if(you.uncancel,
-                 [](const pair<uncancellable_type, int> uc) {
-                    return uc.first == UNC_DRAW_THREE
-                           || uc.first == UNC_STACK_FIVE;
-                });
-    }
-    }
-
     if (th.getMinorVersion() >= TAG_MINOR_INCREMENTAL_RECALL
         && th.getMinorVersion() < TAG_MINOR_NO_INCREMENTAL_RECALL)
     {
@@ -4198,6 +4875,8 @@ static void _tag_read_you(reader &th)
     EAT_CANARY;
 
     crawl_state.save_rcs_version = unmarshallString(th);
+
+    _unmarshall_form_xp(th);
 
     you.props.clear();
     you.props.read(th);
@@ -4321,6 +5000,55 @@ static void _tag_read_you(reader &th)
         // state with no associated mutations. It's fine, it'll
         // all clear up once the form ends.
     }
+
+    // Set up recharge info so players can actually cast the spell ever.
+    if (th.getMinorVersion() < TAG_MINOR_GRAVE_CLAW_CHARGES
+        && you.has_spell(SPELL_GRAVE_CLAW))
+    {
+        gain_grave_claw_soul(true);
+    }
+
+    // Unify handling of multiple wait spells into common attributes
+    if (th.getMinorVersion() < TAG_MINOR_REFACTOR_CHANNEL_SPELLS)
+    {
+        const string FLAME_WAVE_KEY = "flame_waves";
+
+        if (you.props.exists(FLAME_WAVE_KEY))
+        {
+            you.attribute[ATTR_CHANNELLED_SPELL] = SPELL_FLAME_WAVE;
+            you.attribute[ATTR_CHANNEL_DURATION] = you.props[FLAME_WAVE_KEY].get_int();
+        }
+        else if (you.props.exists(COUPLING_TIME_KEY))
+        {
+            you.attribute[ATTR_CHANNELLED_SPELL] = SPELL_MAXWELLS_COUPLING;
+            you.attribute[ATTR_CHANNEL_DURATION] = 1; // Irrelevant in this case.
+            you.props[COUPLING_TIME_KEY].get_int() += you.elapsed_time - 10;
+        }
+        // Old Searing Ray handling
+        else if (you.attribute[ATTR_CHANNEL_DURATION] != 0)
+        {
+            // -1 used to be special-cased for the first turn of channelling.
+            // This is no longer done.
+            if (you.attribute[ATTR_CHANNEL_DURATION] == -1)
+                you.attribute[ATTR_CHANNEL_DURATION] = 1;
+
+            you.attribute[ATTR_CHANNELLED_SPELL] = SPELL_SEARING_RAY;
+        }
+        else
+        {
+            you.attribute[ATTR_CHANNELLED_SPELL] = SPELL_NO_SPELL;
+            you.attribute[ATTR_CHANNEL_DURATION] = 0;
+        }
+    }
+
+    // We didn't always used to increase the vengeance number when ending a
+    // vengeance, but monster::is_vengeance_target requires it to be higher
+    // than it was during the last vengeance if we are no longer in vengeance
+    if (th.getMinorVersion() < TAG_MINOR_FIX_VENGEANCE_CLEANUP
+        && !you.duration[DUR_BEOGH_SEEKING_VENGEANCE])
+    {
+        you.props[BEOGH_VENGEANCE_NUM_KEY].get_int() += 1;
+    }
 #endif
 }
 
@@ -4343,6 +5071,67 @@ static void _cleanup_book_ids(reader &th, int n_subtypes)
             unmarshallBoolean(th);
     }
 }
+
+// Attempt to convert data loaded from the old equip slot system into valid data
+// in the new one. Since there isn't an exact 1-to-1 mapping of slots, we
+// simply tell the game to equip each item into the 'most appropriate' slot it
+// finds for it (handling overflow slots gracefully in the process). This should
+// hopefully 'just work' in basically all normal cases.
+static void _convert_old_player_equipment()
+{
+    bool dummy;
+    // Calculate current player slots first.
+    you.equipment.update();
+    for (int i = 0; i < (int)old_eq.size(); ++i)
+    {
+        // Skip empty slots.
+        if (old_eq[i] == -1)
+            continue;
+
+        item_def& item = you.inv[old_eq[i]];
+        equipment_slot slot = you.equipment.find_slot_to_equip_item(item, dummy);
+
+        // This mostly handles cases of not having enough room for all rings due
+        // to wearing the Macabre Finger. (The previous line should already have
+        // ensured that coglins have weapons in the right places).
+        if (slot == SLOT_UNUSED)
+            slot = get_item_slot(item);
+
+        // If we still don't have a proper slot for this item (probably because
+        // we're upgrading the save of someone wielding a non-weapon), skip this
+        // item entirely.
+        if (slot == SLOT_UNUSED)
+            continue;
+
+        you.equipment.add(item, slot);
+
+        // If the old item was melded or attuned, we need to find its entries
+        // (there may be more than one of them, if it's an overflow item!) and
+        // mark them appropriately.
+        if (old_melded[i] || old_attuned[i])
+        {
+            for (player_equip_entry& entry : you.equipment.items)
+            {
+                if (entry.item == old_eq[i])
+                {
+                    if (old_melded[i])
+                        entry.melded = true;
+                    if (old_attuned[i])
+                        entry.attuned = true;
+                }
+            }
+        }
+    }
+
+    you.equipment.update();
+
+    // Clear interim storage data, in case the user returns to the main menu and
+    // tries to upgrade another save before quitting
+    old_eq.clear();
+    old_melded.clear();
+    old_attuned.clear();
+}
+
 #endif
 
 static void _tag_read_you_items(reader &th)
@@ -4351,7 +5140,6 @@ static void _tag_read_you_items(reader &th)
 
     // how many inventory slots?
     count = unmarshallByte(th);
-    ASSERT(count == ENDOFPACK); // not supposed to change
 #if TAG_MAJOR_VERSION == 34
     string bad_slots;
 #endif
@@ -4384,53 +5172,86 @@ static void _tag_read_you_items(reader &th)
                           bad_slots.c_str());
     }
 
+    if (th.getMinorVersion() < TAG_MINOR_CONSUMABLE_INV)
+    {
+        int consumable_slot = MAX_GEAR;
+        for (int i = 0; i < MAX_GEAR; ++i)
+        {
+            if (inventory_category_for(you.inv[i]) == INVENT_CONSUMABLE)
+            {
+                you.inv[consumable_slot] = you.inv[i];
+                you.inv[consumable_slot].link = consumable_slot;
+                you.inv[i].clear();
+                ++consumable_slot;
+            }
+        }
+    }
+
     if (th.getMinorVersion() < TAG_MINOR_SAVE_TALISMANS)
-        you.active_talisman.clear();
+        you.cur_talisman = -1;
+    else if (th.getMinorVersion() < TAG_MINOR_EQUIP_TALISMAN)
+    {
+        item_def talisman;
+        unmarshallItem(th, talisman);
+
+        if (talisman.defined())
+        {
+            if (inv_count(INVENT_GEAR) < MAX_GEAR)
+            {
+                int slot = find_free_slot(talisman);
+                you.inv[slot] = talisman;
+                you.inv[slot].link = slot;
+                you.inv[slot].pos = ITEM_IN_INVENTORY;
+                you.cur_talisman = slot;
+            }
+            // In the *incredibly* unlikely case that the player is transformed via
+            // a talisman they're not carrying *and* they have 52 pieces of gear in
+            // their inventory, just drop the talisman at their feet.
+            else
+            {
+                // We can't drop items on the ground at this point in loading, so
+                // cache the talisman to drop it later on.
+                you.props["consolation_talisman"].get_item() = talisman;
+                you.cur_talisman = -1;
+                you.default_form = transformation::none;
+                return_to_default_form();
+            }
+        }
+        else
+            you.cur_talisman = -1;
+    }
     else
 #endif
-         unmarshallItem(th, you.active_talisman);
+        you.cur_talisman = unmarshallByte(th);
 
-
-    // Initialize cache of equipped unrand functions
-    for (int i = EQ_FIRST_EQUIP; i < NUM_EQUIP; ++i)
-    {
-        const item_def *item = you.slot_item(static_cast<equipment_type>(i));
-
-        if (item && is_unrandom_artefact(*item))
-        {
 #if TAG_MAJOR_VERSION == 34
-            // save-compat: if the player was wearing the Ring of Vitality before
-            // it turned into an amulet, take it off safely
-            if (is_unrandom_artefact(*item, UNRAND_VITALITY) && i != EQ_AMULET)
-            {
-                you.equip[i] = -1;
-                you.melded.set(i, false);
-                continue;
-            }
-            // likewise the boots of the Assassin before it became a hat
-            if (is_unrandom_artefact(*item, UNRAND_HOOD_ASSASSIN)
-                && i != EQ_HELMET)
-            {
-                you.equip[i] = -1;
-                you.melded.set(i, false);
-                continue;
-            }
-            // and the staves of Dispater/Wucad Mu/Battle before orbification
-            if ((is_unrandom_artefact(*item, UNRAND_DISPATER)
-                 || is_unrandom_artefact(*item, UNRAND_WUCAD_MU)
-                 || is_unrandom_artefact(*item, UNRAND_BATTLE))
-                && i != EQ_OFFHAND)
-            {
-                you.equip[i] = -1;
-                you.melded.set(i, false);
-                continue;
-            }
+    if (th.getMinorVersion() >= TAG_MINOR_TEMPORARY_WEAPONS
+        && th.getMinorVersion() < TAG_MINOR_UNIQUE_ITEM_ID)
+    {
+        unmarshallByte(th);
+    }
 #endif
 
-            const unrandart_entry *entry = get_unrand_entry(item->unrand_idx);
+#if TAG_MAJOR_VERSION == 34
+    if (th.getMinorVersion() < TAG_MINOR_EQUIP_SLOT_REWRITE)
+        _convert_old_player_equipment();
+#endif
 
-            if (entry->world_reacts_func)
-                you.unrand_reacts.set(i);
+    // Recalculate cached properties of equipment
+    you.equipment.update();
+    for (player_equip_entry& entry : you.equipment.items)
+    {
+        if (entry.is_overflow)
+            continue;
+
+        const item_def& item = entry.get_item();
+        if (is_unrandom_artefact(item))
+        {
+            const unrandart_entry *u_entry = get_unrand_entry(item.unrand_idx);
+            if (u_entry->world_reacts_func)
+                ++you.equipment.do_unrand_reacts;
+            if (u_entry->death_effects)
+                ++you.equipment.do_unrand_death_effects;
         }
     }
 
@@ -4643,7 +5464,7 @@ static void _tag_read_you_items(reader &th)
 
     for (int i = 0; i < ENDOFPACK; ++i)
         if (you.inv[i].defined())
-            god_id_item(you.inv[i], true);
+            ash_id_item(you.inv[i], true);
 
     if (you.duration[DUR_EXCRUCIATING_WOUNDS])
     {
@@ -4810,6 +5631,10 @@ static void _tag_read_you_dungeon(reader &th)
 #endif
         brentry[j]    = unmarshall_level_id(th);
 #if TAG_MAJOR_VERSION == 34
+        if (th.getMinorVersion() >= TAG_MINOR_BRANCH_UNIQ_MAPS)
+#endif
+            unmarshallSet(th, branch_uniq_map_tags[j], unmarshallString);
+#if TAG_MAJOR_VERSION == 34
         // Have to check this in case of old saves with 6-floor Depths.
         if (th.getMinorVersion() < TAG_MINOR_ZOT_ENTRY_FIXUP
             && j == BRANCH_ZOT
@@ -4829,6 +5654,7 @@ static void _tag_read_you_dungeon(reader &th)
         brdepth[j] = branches[j].numlevels;
         brentry[j] = level_id(branches[j].parent_branch, branches[j].mindepth);
         branch_bribe[j] = 0;
+        branch_uniq_map_tags[j].clear();
     }
 
 #if TAG_MAJOR_VERSION == 34
@@ -4972,6 +5798,25 @@ static void _tag_read_you_dungeon(reader &th)
                   unmarshallStringVector);
 
     read_level_connectivity(th);
+
+#if TAG_MAJOR_VERSION == 34
+    if (th.getMinorVersion() < TAG_MINOR_ZOT_ORB_ROTATION)
+        you.zot_orb_monster = MONS_ORB_OF_FIRE;
+    else
+#endif
+    you.zot_orb_monster = unmarshallMonType(th);
+
+#if TAG_MAJOR_VERSION == 34
+    if (th.getMinorVersion() < TAG_MINOR_ZOT_ORB_MEMORY)
+        you.zot_orb_monster_known = false;
+    else
+#endif
+    you.zot_orb_monster_known = unmarshallBoolean(th);
+
+#if TAG_MAJOR_VERSION == 34
+    if (th.getMinorVersion() >= TAG_MINOR_PIETY_LOGGING)
+        you.piety_info = unmarshallPietyInfo(th);
+#endif
 }
 
 static void _tag_read_lost_monsters(reader &th)
@@ -5007,6 +5852,16 @@ static void _tag_read_companions(reader &th)
     int count = unmarshallByte(th);
     for (int i = 0; i < count; ++i)
         apostles.push_back(unmarshall_apostle_data(th));
+
+#if TAG_MAJOR_VERSION == 34
+    if (th.getMinorVersion() < TAG_MINOR_XOM_GUARDIANS)
+        return;
+#endif
+
+    xom_guardians.clear();
+    count = unmarshallByte(th);
+    for (int i = 0; i < count; ++i)
+        xom_guardians.push_back(unmarshall_xom_guardian_data(th));
 }
 
 template <typename Z>
@@ -5105,6 +5960,18 @@ static void _tag_construct_level(writer &th)
     marshallInt(th, env.forest_awoken_until);
     marshall_level_vault_data(th);
     marshallInt(th, env.density);
+
+    env.invis_knowledge.marshall(th);
+
+    marshallInt(th, env.lurkers.size());
+    for (const lurker_data& data : env.lurkers)
+    {
+        marshall_follower(th, data.mon);
+        marshallCoord(th, data.pos);
+        marshallBoolean(th, data.alerted);
+        marshallInt(th, data.timer);
+        marshallBoolean(th, data.ignore_threat);
+    }
 }
 
 void marshallItem(writer &th, const item_def &item, bool iinfo)
@@ -5300,13 +6167,6 @@ void unmarshallItem(reader &th, item_def &item)
         }
     }
 
-    // Upgrade item knowledge to cope with the fix for #1083
-    if (item.base_type == OBJ_JEWELLERY)
-    {
-        if (item.flags & ISFLAG_KNOW_PROPERTIES)
-            item.flags |= ISFLAG_KNOW_TYPE;
-    }
-
     if (item.base_type == OBJ_POTIONS)
     {
         switch (item.sub_type)
@@ -5323,7 +6183,7 @@ void unmarshallItem(reader &th, item_def &item)
             case POT_STRONG_POISON:
             case POT_BLOOD:
             case POT_BLOOD_COAGULATED:
-                item.sub_type = POT_DEGENERATION;
+                item.sub_type = POT_MOONSHINE;
                 break;
             case POT_CURE_MUTATION:
             case POT_BENEFICIAL_MUTATION:
@@ -5346,7 +6206,7 @@ void unmarshallItem(reader &th, item_def &item)
         }
     }
 
-    if (item.is_type(OBJ_STAVES, STAFF_CHANNELING))
+    if (item.is_type(OBJ_STAVES, STAFF_CHANNELLING))
         item.sub_type = STAFF_ENERGY;
 
     if (th.getMinorVersion() < TAG_MINOR_GOD_GIFT)
@@ -5395,14 +6255,14 @@ void unmarshallItem(reader &th, item_def &item)
 
     // Not putting these in a minor tag since it's possible for an old
     // random monster spawn list to place flame/frost weapons.
-    if (item.base_type == OBJ_WEAPONS && get_weapon_brand(item) == SPWPN_FROST)
+    if (item.base_type == OBJ_WEAPONS && get_weapon_brand(item) == SPWPN_FROST_OLD)
     {
         if (is_artefact(item))
             artefact_set_property(item, ARTP_BRAND, SPWPN_FREEZING);
         else
             item.brand = SPWPN_FREEZING;
     }
-    if (item.base_type == OBJ_WEAPONS && get_weapon_brand(item) == SPWPN_FLAME)
+    if (item.base_type == OBJ_WEAPONS && get_weapon_brand(item) == SPWPN_FLAME_OLD)
     {
         if (is_artefact(item))
             artefact_set_property(item, ARTP_BRAND, SPWPN_FLAMING);
@@ -5566,6 +6426,17 @@ void unmarshallItem(reader &th, item_def &item)
         }
     }
 
+    if (th.getMinorVersion() < TAG_MINOR_SIMPLIFY_ID)
+    {
+        // If this item has any of the old ID flags, give it the new one.
+        constexpr int OLD_ISFLAG_IDENT_MASK = 0x0000000F;
+        if (item.flags & OLD_ISFLAG_IDENT_MASK)
+        {
+            item.flags &= ~OLD_ISFLAG_IDENT_MASK;
+            item.flags |= ISFLAG_IDENTIFIED;
+        }
+    }
+
     if (th.getMinorVersion() < TAG_MINOR_CUT_CUTLASSES)
     {
         if (item.is_type(OBJ_WEAPONS, WPN_CUTLASS))
@@ -5705,7 +6576,7 @@ void unmarshallItem(reader &th, item_def &item)
         { ARM_ICE_DRAGON_HIDE,          ARM_ICE_DRAGON_ARMOUR },
         { ARM_STEAM_DRAGON_HIDE,        ARM_STEAM_DRAGON_ARMOUR },
         { ARM_STORM_DRAGON_HIDE,        ARM_STORM_DRAGON_ARMOUR },
-        { ARM_GOLD_DRAGON_HIDE,         ARM_GOLD_DRAGON_ARMOUR },
+        { ARM_GOLDEN_DRAGON_HIDE,       ARM_GOLDEN_DRAGON_ARMOUR },
         { ARM_SWAMP_DRAGON_HIDE,        ARM_SWAMP_DRAGON_ARMOUR },
         { ARM_PEARL_DRAGON_HIDE,        ARM_PEARL_DRAGON_ARMOUR },
         { ARM_SHADOW_DRAGON_HIDE,       ARM_SHADOW_DRAGON_ARMOUR },
@@ -5797,10 +6668,11 @@ void unmarshallItem(reader &th, item_def &item)
     bind_item_tile(item);
 }
 
-#define MAP_SERIALIZE_FLAGS_MASK 3
+#define MAP_SERIALIZE_FLAGS_MASK (3 | 0x100)
 #define MAP_SERIALIZE_FLAGS_8 1
 #define MAP_SERIALIZE_FLAGS_16 2
 #define MAP_SERIALIZE_FLAGS_32 3
+#define MAP_SERIALIZE_FLAGS_64 0x100
 
 #define MAP_SERIALIZE_FEATURE 4
 #define MAP_SERIALIZE_FEATURE_COLOUR 8
@@ -5812,7 +6684,9 @@ void marshallMapCell(writer &th, const map_cell &cell)
 {
     unsigned flags = 0;
 
-    if (cell.flags > 0xffff)
+    if (cell.flags > 0xffffffff)
+        flags |= MAP_SERIALIZE_FLAGS_64;
+    else if (cell.flags > 0xffff)
         flags |= MAP_SERIALIZE_FLAGS_32;
     else if (cell.flags > 0xff)
         flags |= MAP_SERIALIZE_FLAGS_16;
@@ -5831,7 +6705,7 @@ void marshallMapCell(writer &th, const map_cell &cell)
     if (cell.item())
         flags |= MAP_SERIALIZE_ITEM;
 
-    if (cell.monster() != MONS_NO_MONSTER)
+    if (cell.mon_type() != MONS_NO_MONSTER)
         flags |= MAP_SERIALIZE_MONSTER;
 
     marshallUnsigned(th, flags);
@@ -5847,6 +6721,9 @@ void marshallMapCell(writer &th, const map_cell &cell)
     case MAP_SERIALIZE_FLAGS_32:
         marshallInt(th, static_cast<int32_t>(cell.flags));
         break;
+    case MAP_SERIALIZE_FLAGS_64:
+        marshallUnsigned(th, cell.flags);
+        break;
     }
 
     if (flags & MAP_SERIALIZE_FEATURE)
@@ -5859,15 +6736,12 @@ void marshallMapCell(writer &th, const map_cell &cell)
     if (flags & MAP_SERIALIZE_FEATURE_COLOUR)
         marshallUnsigned(th, cell.feat_colour());
 
-    if (feat_is_trap(cell.feat()))
-        marshallByte(th, cell.trap());
-
     if (flags & MAP_SERIALIZE_CLOUD)
     {
         cloud_info* ci = cell.cloudinfo();
         marshallUnsigned(th, ci->type);
         marshallUnsigned(th, ci->colour);
-        marshallUnsigned(th, ci->duration);
+        marshallUnsigned(th, ci->variety);
         marshallShort(th, ci->tile);
         marshallUByte(th, ci->killer);
     }
@@ -5882,8 +6756,7 @@ void marshallMapCell(writer &th, const map_cell &cell)
 void unmarshallMapCell(reader &th, map_cell& cell)
 {
     unsigned flags = unmarshallUnsigned(th);
-    unsigned cell_flags = 0;
-    trap_type trap = TRAP_UNASSIGNED;
+    map_flag_t cell_flags = 0;
 
     cell.clear();
 
@@ -5897,6 +6770,9 @@ void unmarshallMapCell(reader &th, map_cell& cell)
         break;
     case MAP_SERIALIZE_FLAGS_32:
         cell_flags = static_cast<uint32_t>(unmarshallInt(th));
+        break;
+    case MAP_SERIALIZE_FLAGS_64:
+        cell_flags = unmarshallUnsigned(th);
         break;
     }
 
@@ -5915,27 +6791,21 @@ void unmarshallMapCell(reader &th, map_cell& cell)
 
     if (feat_is_trap(feature))
     {
-        trap = (trap_type)unmarshallByte(th);
 #if TAG_MAJOR_VERSION == 34
-        if (th.getMinorVersion() == TAG_MINOR_0_11 && trap >= TRAP_TELEPORT)
-            trap = (trap_type)(trap - 1);
-        if (trap == TRAP_ALARM)
-            feature = DNGN_TRAP_ALARM;
-        else if (trap == TRAP_ZOT)
-            feature = DNGN_TRAP_ZOT;
-        else if (trap == TRAP_GOLUBRIA)
-            feature = DNGN_PASSAGE_OF_GOLUBRIA;
+        if (th.getMinorVersion() < TAG_MINOR_NO_TRAP_DEF)
+            unmarshallByte(th);
 #endif
     }
 
-    cell.set_feature(feature, feat_colour, trap);
+    cell.set_feature(feature);
+    cell.set_feat_colour(feat_colour);
 
     if (flags & MAP_SERIALIZE_CLOUD)
     {
         cloud_info ci;
         ci.type = (cloud_type)unmarshallUnsigned(th);
         unmarshallUnsigned(th, ci.colour);
-        unmarshallUnsigned(th, ci.duration);
+        unmarshallUnsigned(th, ci.variety);
         ci.tile = unmarshallShort(th);
 #if TAG_MAJOR_VERSION == 34
         if (th.getMinorVersion() >= TAG_MINOR_CLOUD_OWNER)
@@ -5948,7 +6818,7 @@ void unmarshallMapCell(reader &th, map_cell& cell)
     {
         item_def item;
         unmarshallItem(th, item);
-        cell.set_item(item, false);
+        cell.set_item(item);
     }
 
     if (flags & MAP_SERIALIZE_MONSTER)
@@ -5964,16 +6834,6 @@ void unmarshallMapCell(reader &th, map_cell& cell)
 
 static void _tag_construct_level_items(writer &th)
 {
-    // how many traps?
-    marshallShort(th, env.trap.size());
-    for (const auto& entry : env.trap)
-    {
-        const trap_def& trap = entry.second;
-        marshallByte(th, trap.type);
-        marshallCoord(th, trap.pos);
-        marshallShort(th, trap.ammo_qty);
-    }
-
     // how many items?
     const int ni = _last_used_index(env.item, MAX_ITEMS);
     marshallShort(th, ni);
@@ -6004,6 +6864,12 @@ static mon_enchant unmarshall_mon_enchant(reader &th)
 #if TAG_MAJOR_VERSION == 34
     if (th.getMinorVersion() >= TAG_MINOR_MON_AURA_REFACTORING)
         me.ench_is_aura = static_cast<ench_aura_type>(unmarshallByte(th));
+
+    if (th.getMinorVersion() < TAG_MINOR_NO_FAKE_ABJ
+        && me.ench == ENCH_FAKE_ABJURATION || me.ench == ENCH_SHORT_LIVED)
+    {
+        me.ench = ENCH_SUMMON_TIMER;
+    }
 #endif
     return me;
 }
@@ -6067,6 +6933,7 @@ void marshallMonster(writer &th, const monster& m)
 
     marshallShort(th, min(m.hit_points, MAX_MONSTER_HP));
     marshallShort(th, min(m.max_hit_points, MAX_MONSTER_HP));
+    marshallInt(th, m.exp);
     marshallInt(th, m.number);
     marshallMonType(th, m.base_monster);
     marshallShort(th, m.colour);
@@ -6078,13 +6945,15 @@ void marshallMonster(writer &th, const monster& m)
     if (parts & MP_SPELLS)
         _marshallSpells(th, m.spells);
     marshallByte(th, m.god);
-    marshallByte(th, m.attitude);
+    marshallByte(th, m.base_attitude);
     marshallShort(th, m.foe);
     marshallInt(th, m.foe_memory);
     marshallShort(th, m.damage_friendly);
     marshallShort(th, m.damage_total);
-    marshallByte(th, m.went_unseen_this_turn);
-    marshallCoord(th, m.unseen_pos);
+    marshallByte(th, m.revealed_this_turn);
+    marshallCoord(th, m.revealed_at_pos);
+    marshallCoord(th, m.remembered_pos);
+    marshall_level_id(th, m.origin_level);
 
     if (parts & MP_GHOST_DEMON)
     {
@@ -6104,6 +6973,8 @@ static void _marshall_mi_attack(writer &th, const mon_attack_def &attk)
     marshallInt(th, attk.type);
     marshallInt(th, attk.flavour);
     marshallInt(th, attk.damage);
+    marshallByte(th, attk.reach);
+    marshallBoolean(th, attk.cleaves);
 }
 
 static mon_attack_def _unmarshall_mi_attack(reader &th)
@@ -6112,6 +6983,17 @@ static mon_attack_def _unmarshall_mi_attack(reader &th)
     attk.type = static_cast<attack_type>(unmarshallInt(th));
     attk.flavour = static_cast<attack_flavour>(unmarshallInt(th));
     attk.damage = unmarshallInt(th);
+#if TAG_MAJOR_VERSION == 34
+    if (th.getMinorVersion() >= TAG_MINOR_MON_ATTACK_DEF_RANGE)
+    {
+#endif
+    attk.reach = unmarshallByte(th);
+    attk.cleaves = unmarshallBoolean(th);
+#if TAG_MAJOR_VERSION == 34
+    }
+    // This is only for xv of monsters not currently in sight, so showing
+    // incorrect information on save upgrade is harmless.
+#endif
 
     return attk;
 }
@@ -6128,8 +7010,6 @@ void _marshallMonsterInfo(writer &th, const monster_info& mi)
     marshallUnsigned(th, mi.threat);
     marshallUnsigned(th, mi.dam);
     marshallUnsigned(th, mi.fire_blocker);
-    marshallString(th, mi.description);
-    marshallString(th, mi.quote);
     marshallUnsigned(th, mi.holi.flags);
     marshallUnsigned(th, mi.mintel);
     marshallUnsigned(th, mi.hd);
@@ -6137,6 +7017,8 @@ void _marshallMonsterInfo(writer &th, const monster_info& mi)
     marshallUnsigned(th, mi.ev);
     marshallUnsigned(th, mi.base_ev);
     marshallUnsigned(th, mi.sh);
+    marshallUnsigned(th, mi.wl);
+    marshallUnsigned(th, mi.slay);
     marshallInt(th, mi.mresists);
     marshallUnsigned(th, mi.mitemuse);
     marshallByte(th, mi.mbase_speed);
@@ -6145,6 +7027,7 @@ void _marshallMonsterInfo(writer &th, const monster_info& mi)
     marshallByte(th, mi.menergy.attack);
     marshallByte(th, mi.menergy.missile);
     marshallByte(th, mi.menergy.spell);
+    _marshallSpells(th, mi.spells);
     for (int i = 0; i < MAX_NUM_ATTACKS; ++i)
         _marshall_mi_attack(th, mi.attack[i]);
     for (unsigned int i = 0; i <= MSLOT_LAST_VISIBLE_SLOT; ++i)
@@ -6167,7 +7050,10 @@ void _marshallMonsterInfo(writer &th, const monster_info& mi)
         marshallShort(th, mi.i_ghost.xl_rank);
         marshallShort(th, mi.i_ghost.damage);
         marshallShort(th, mi.i_ghost.ac);
+        marshallString(th, mi.i_ghost.title);
     }
+
+    marshallInt(th, mi.mid);
 
     mi.props.write(th);
 }
@@ -6210,8 +7096,14 @@ void _unmarshallMonsterInfo(reader &th, monster_info& mi)
     unmarshallUnsigned(th, mi.threat);
     unmarshallUnsigned(th, mi.dam);
     unmarshallUnsigned(th, mi.fire_blocker);
-    mi.description = unmarshallString(th);
-    mi.quote = unmarshallString(th);
+
+#if TAG_MAJOR_VERSION == 34
+    if (th.getMinorVersion() < TAG_MINOR_MONINFO_CLEANUP)
+    {
+        unmarshallString(th);
+        unmarshallString(th);
+    }
+#endif
 
     uint64_t holi_flags = unmarshallUnsigned(th);
 #if TAG_MAJOR_VERSION == 34
@@ -6270,13 +7162,24 @@ void _unmarshallMonsterInfo(reader &th, monster_info& mi)
 #endif
         mi.sh = 0;
 
-    mi.mr = mons_class_willpower(mi.type, mi.base_type);
-    mi.can_see_invis = mons_class_sees_invis(mi.type, mi.base_type);
+#if TAG_MAJOR_VERSION == 34
+    if (th.getMinorVersion() < TAG_MINOR_MONINFO_CLEANUP)
+        mi.wl = mons_class_willpower(mi.type, mi.base_type);
+    else
+#endif
+    unmarshallUnsigned(th, mi.wl);
+
+#if TAG_MAJOR_VERSION == 34
+    if (th.getMinorVersion() < TAG_MINOR_MONINFO_CLEANUP)
+        mi.slay = 0;
+    else
+#endif
+    unmarshallUnsigned(th, mi.slay);
 
     mi.mresists = unmarshallInt(th);
 #if TAG_MAJOR_VERSION == 34
     if (mi.mresists & MR_OLD_RES_ACID)
-        set_resist(mi.mresists, MR_RES_ACID, 3);
+        set_resist(mi.mresists, MR_RES_CORR, 3);
 #endif
     unmarshallUnsigned(th, mi.mitemuse);
     mi.mbase_speed = unmarshallByte(th);
@@ -6348,8 +7251,8 @@ void _unmarshallMonsterInfo(reader &th, monster_info& mi)
         case LIGHTGREEN:   // corrupter
             mi.type = MONS_DEMONSPAWN_CORRUPTER;
             break;
-        case LIGHTMAGENTA: // black sun
-            mi.type = MONS_DEMONSPAWN_BLACK_SUN;
+        case LIGHTMAGENTA: // soul scholar
+            mi.type = MONS_DEMONSPAWN_SOUL_SCHOLAR;
             break;
         case CYAN:         // worldbinder
             mi.type = MONS_WORLDBINDER;
@@ -6382,6 +7285,19 @@ void _unmarshallMonsterInfo(reader &th, monster_info& mi)
     mi.menergy.attack = unmarshallByte(th);
     mi.menergy.missile = unmarshallByte(th);
     mi.menergy.spell = unmarshallByte(th);
+#if TAG_MAJOR_VERSION == 34
+    if (th.getMinorVersion() >= TAG_MINOR_MONINFO_SPELLS)
+    {
+#endif
+        unmarshallSpells(th, mi.spells
+#if TAG_MAJOR_VERSION == 34
+        , mi.hd
+#endif
+        );
+#if TAG_MAJOR_VERSION == 34
+    }
+#endif
+
 #if TAG_MAJOR_VERSION == 34
     if (th.getMinorVersion() < TAG_MINOR_NO_SPECIAL_ENERGY)
     {
@@ -6431,11 +7347,17 @@ void _unmarshallMonsterInfo(reader &th, monster_info& mi)
         mi.i_ghost.xl_rank = unmarshallShort(th);
         mi.i_ghost.damage = unmarshallShort(th);
         mi.i_ghost.ac = unmarshallShort(th);
+#if TAG_MAJOR_VERSION == 34
+        if (th.getMinorVersion() < TAG_MINOR_GHOST_TITLE)
+            mi.i_ghost.title = "";
+        else
+#endif
+            unmarshallString(th);
     }
 #if TAG_MAJOR_VERSION == 34
     if ((mons_is_ghost_demon(mi.type)
          || (mi.type == MONS_LICH || mi.type == MONS_ANCIENT_LICH
-             || mi.type == MONS_SPELLFORGED_SERVITOR)
+             || mi.type == MONS_SPELLSPARK_SERVITOR)
             && th.getMinorVersion() < TAG_MINOR_EXORCISE)
         && th.getMinorVersion() >= TAG_MINOR_GHOST_SINV
         && th.getMinorVersion() < TAG_MINOR_GHOST_NOSINV)
@@ -6443,6 +7365,13 @@ void _unmarshallMonsterInfo(reader &th, monster_info& mi)
         unmarshallBoolean(th); // was can_sinv
     }
 #endif
+
+#if TAG_MAJOR_VERSION == 34
+    if (th.getMinorVersion() < TAG_MINOR_FORGET_MONSTERS)
+        mi.mid = MID_NOBODY;
+    else
+#endif
+        mi.mid = unmarshallInt(th);
 
     mi.props.clear();
     mi.props.read(th);
@@ -6457,7 +7386,7 @@ void _unmarshallMonsterInfo(reader &th, monster_info& mi)
     if (mi.type == MONS_ZOMBIE_SMALL || mi.type == MONS_ZOMBIE_LARGE)
         mi.type = MONS_ZOMBIE;
     if (mi.type == MONS_SKELETON_SMALL || mi.type == MONS_SKELETON_LARGE)
-        mi.type = MONS_SKELETON;
+        mi.type = MONS_DRAUGR;
     if (mi.type == MONS_SIMULACRUM_SMALL || mi.type == MONS_SIMULACRUM_LARGE)
         mi.type = MONS_SIMULACRUM;
     if (th.getMinorVersion() < TAG_MINOR_WAR_DOG_REMOVAL)
@@ -6553,8 +7482,91 @@ void _tag_construct_level_tiles(writer &th)
             marshallShort(th, tile_env.flv[count_x][count_y].special);
         }
 
+    const flavour_knowledge& remembered = tile_env.remembered_flavour;
+    for (int count_x = 0; count_x < GXM; count_x++)
+        for (int count_y = 0; count_y < GYM; count_y++)
+        {
+            coord_def pos(count_x, count_y);
+            unsigned short tile_idx = remembered.feat_flavour_idx(pos);
+            marshallShort(th, tile_idx);
+        }
+
     marshallInt(th, TILE_WALL_MAX);
 }
+
+#if TAG_MAJOR_VERSION == 34
+static void _fixup_blood_knowledge(MapKnowledge& map_knowledge)
+{
+    for (rectangle_iterator ri(0); ri; ++ri)
+    {
+        constexpr uint32_t blood_flags = MAP_BLOOD_WEST | MAP_BLOOD_NORTH
+                                         | MAP_OLD_BLOOD;
+        map_knowledge(*ri).flags &= ~blood_flags;
+        if (map_knowledge(*ri).flags & MAP_BLOODY)
+        {
+            if (testbits(env.pgrid(*ri), FPROP_BLOOD_WEST))
+                map_knowledge(*ri).flags |= MAP_BLOOD_WEST;
+            if (testbits(env.pgrid(*ri), FPROP_BLOOD_NORTH))
+                map_knowledge(*ri).flags |= MAP_BLOOD_NORTH;
+            if (testbits(env.pgrid(*ri), FPROP_OLD_BLOOD))
+                map_knowledge(*ri).flags |= MAP_OLD_BLOOD;
+        }
+    }
+}
+
+static void _fixup_cloud_varieties(MapKnowledge& map_knowledge)
+{
+    for (rectangle_iterator ri(0); ri; ++ri)
+    {
+        cloud_info* ci = map_knowledge(*ri).cloudinfo();
+        if (ci && ci->type == CLOUD_VORTEX)
+            ci->variety = get_vortex_phase(*ri);
+    }
+}
+
+static void _fixup_tree_positions(MapKnowledge& map_knowledge)
+{
+    for (rectangle_iterator ri(0); ri; ++ri)
+    {
+        monster_info* mi = map_knowledge(*ri).monsterinfo();
+        if (mi
+            && (mi->type == MONS_SNAPLASHER_VINE
+                || mi->type == MONS_SNAPLASHER_VINE_SEGMENT)
+            && !mi->props.exists(INWARDS_KEY))
+        {
+            coord_def tree = tree_anchor_pos(mi->pos);
+            if (!tree.origin())
+                mi->props[TREE_POSITION_KEY].get_coord() = tree;
+        }
+    }
+}
+
+static void _fixup_door_connect_knowledge(MapKnowledge& map_knowledge)
+{
+    for (rectangle_iterator ri(0); ri; ++ri)
+    {
+        if (feat_is_door(map_knowledge(*ri).feat()))
+            continue;
+
+        unsigned short door_connect = 0;
+        if (feat_is_door(map_knowledge(*ri).feat()))
+            door_connect = tile_door_connect(*ri);
+        map_knowledge(*ri).set_door_connect(door_connect);
+    }
+}
+
+static void _fixup_mimics()
+{
+    constexpr unsigned int old_mimic_map_mask = 0x100;
+    for (rectangle_iterator ri(0); ri; ++ri)
+    {
+        if (!(env.level_map_mask(*ri) & old_mimic_map_mask))
+            continue;
+        env.level_map_mask(*ri) &= ~old_mimic_map_mask;
+        env.pgrid(*ri) |= FPROP_MIMIC;
+    }
+}
+#endif
 
 static void _tag_read_level(reader &th)
 {
@@ -6614,6 +7626,17 @@ static void _tag_read_level(reader &th)
         }
 
 #if TAG_MAJOR_VERSION == 34
+    if (th.getMinorVersion() < TAG_MINOR_FIX_BLOOD_KNOWLEDGE)
+        _fixup_blood_knowledge(env.map_knowledge);
+    if (th.getMinorVersion() <= TAG_MINOR_FIX_POLAR_VORTEX_INFO_LEAK)
+        _fixup_cloud_varieties(env.map_knowledge);
+    if (th.getMinorVersion() < TAG_MINOR_TREE_POSITIONS)
+        _fixup_tree_positions(env.map_knowledge);
+    if (th.getMinorVersion() < TAG_MINOR_FIX_DOOR_INFO_LEAK)
+        _fixup_door_connect_knowledge(env.map_knowledge);
+#endif
+
+#if TAG_MAJOR_VERSION == 34
     if (th.getMinorVersion() < TAG_MINOR_FORGOTTEN_MAP)
         env.map_forgotten.reset();
     else
@@ -6624,6 +7647,15 @@ static void _tag_read_level(reader &th)
         for (int x = 0; x < GXM; x++)
             for (int y = 0; y < GYM; y++)
                 unmarshallMapCell(th, (*f)[x][y]);
+
+#if TAG_MAJOR_VERSION == 34
+        if (th.getMinorVersion() < TAG_MINOR_FIX_BLOOD_KNOWLEDGE)
+            _fixup_blood_knowledge(*f);
+        if (th.getMinorVersion() <= TAG_MINOR_FIX_POLAR_VORTEX_INFO_LEAK)
+            _fixup_cloud_varieties(*f);
+        if (th.getMinorVersion() < TAG_MINOR_FIX_DOOR_INFO_LEAK)
+            _fixup_door_connect_knowledge(*f);
+#endif
         env.map_forgotten.reset(f);
     }
     else
@@ -6679,6 +7711,7 @@ static void _tag_read_level(reader &th)
     // how many shops?
     const int num_shops = unmarshallShort(th);
     shop_struct shop;
+    env.shop.clear();
     for (int i = 0; i < num_shops; i++)
     {
         unmarshall_shop(th, shop);
@@ -6822,6 +7855,27 @@ static void _tag_read_level(reader &th)
             unmarshallInt(th);
         }
     }
+
+    if (th.getMinorVersion() >= TAG_MINOR_INVIS_REFORM)
+    {
+#endif
+    env.invis_knowledge.clear();
+    env.invis_knowledge.unmarshall(th);
+#if TAG_MAJOR_VERSION == 34
+    }
+    if (th.getMinorVersion() >= TAG_MINOR_INVIS_REFORM)
+    {
+#endif
+    env.lurkers.clear();
+    _unmarshall_vector(th, env.lurkers, _unmarshall_lurker_data);
+    init_lurker_map();
+#if TAG_MAJOR_VERSION == 34
+    }
+#endif
+
+#if TAG_MAJOR_VERSION == 34
+    if (th.getMinorVersion() < TAG_MINOR_MIMIC_PROP)
+        _fixup_mimics();
 #endif
 }
 
@@ -6856,52 +7910,49 @@ static bool _need_poly_refresh(const monster &mon)
     }
     return false;
 }
-#endif
 
-static void _tag_read_level_items(reader &th)
+int constexpr OLD_TRAP_UNASSIGNED = 100;
+int constexpr OLD_TRAP_GOLUBRIA = 11;
+static void _tag_read_old_traps(reader &th)
 {
-    unwind_bool dont_scan(crawl_state.crash_debug_scans_safe, false);
-    env.trap.clear();
     // how many traps?
     const int trap_count = unmarshallShort(th);
-    trap_def trap;
     for (int i = 0; i < trap_count; ++i)
     {
-        trap.type = static_cast<trap_type>(unmarshallUByte(th));
-#if TAG_MAJOR_VERSION == 34
-        if (trap.type == TRAP_UNASSIGNED)
+        const int trap_type = unmarshallUByte(th);
+
+        if (trap_type == OLD_TRAP_UNASSIGNED)
             continue;
-#else
-        ASSERT(trap.type != TRAP_UNASSIGNED);
-#endif
-        trap.pos      = unmarshallCoord(th);
-        trap.ammo_qty = unmarshallShort(th);
-#if TAG_MAJOR_VERSION == 34
-        if (th.getMinorVersion() == TAG_MINOR_0_11 && trap.type >= TRAP_TELEPORT)
-            trap.type = (trap_type)(trap.type - 1);
-        if (th.getMinorVersion() < TAG_MINOR_REVEAL_TRAPS)
-            env.grid(trap.pos) = trap.feature();
+
+        const coord_def pos = unmarshallCoord(th);
+        const int ammo = unmarshallShort(th);
+
         if (th.getMinorVersion() >= TAG_MINOR_TRAPS_DETERM
             && th.getMinorVersion() != TAG_MINOR_0_11
             && th.getMinorVersion() < TAG_MINOR_REVEALED_TRAPS)
         {
             unmarshallUByte(th);
         }
-#endif
-        env.trap[trap.pos] = trap;
+
+        if (trap_type == OLD_TRAP_GOLUBRIA)
+        {
+            map_terrain_change_marker *marker =
+                new map_terrain_change_marker(pos, DNGN_FLOOR,
+                                              DNGN_PASSAGE_OF_GOLUBRIA,
+                                              0, 0, ammo * BASELINE_DELAY);
+            env.markers.add(marker);
+        }
     }
+}
+#endif
+
+static void _tag_read_level_items(reader &th)
+{
+    unwind_bool dont_scan(crawl_state.crash_debug_scans_safe, false);
 
 #if TAG_MAJOR_VERSION == 34
-    // Fix up floor that trap_def::destroy left as a trap (from
-    // 0.18-a0-605-g5e852a4 to 0.18-a0-614-gc92b81f).
-    for (int i = 0; i < GXM; i++)
-        for (int j = 0; j < GYM; j++)
-        {
-            coord_def pos(i, j);
-            if (feat_is_trap(env.grid(pos)) && !map_find(env.trap, pos))
-                env.grid(pos) = DNGN_FLOOR;
-        }
-
+    if (th.getMinorVersion() < TAG_MINOR_NO_TRAP_DEF)
+        _tag_read_old_traps(th);
 #endif
 
     // how many items?
@@ -7025,10 +8076,26 @@ void unmarshallMonster(reader &th, monster& m)
         m.enchantments[me.ench] = me;
         m.ench_cache.set(me.ench, true);
     }
+
+#if TAG_MAJOR_VERSION == 34
+    if (th.getMinorVersion() < TAG_MINOR_FRENZY_FIXUP
+        && m.has_ench(ENCH_FRENZIED))
+    {
+        m.del_ench(ENCH_HASTE);
+        m.del_ench(ENCH_MIGHT);
+    }
+#endif
+
     m.ench_countdown = unmarshallByte(th);
 
     m.hit_points     = unmarshallShort(th);
     m.max_hit_points = unmarshallShort(th);
+#if TAG_MAJOR_VERSION == 34
+    if (th.getMinorVersion() < TAG_MINOR_SPECIFY_EXP)
+        m.exp = 0;
+    else
+#endif
+    m.exp            = unmarshallInt(th);
     m.number         = unmarshallInt(th);
     m.base_monster   = unmarshallMonType(th);
     m.colour         = unmarshallShort(th);
@@ -7066,7 +8133,8 @@ void unmarshallMonster(reader &th, monster& m)
             m.del_ench(ENCH_SPELL_CHARGED);
         }
 
-        if (mons_is_zombified(m) && m.type != MONS_BOUND_SOUL
+        if (m.is_derived()
+            && !(m.type == MONS_BOUND_SOUL || m.type == MONS_MANNEQUIN)
             && slot.spell != SPELL_CREATE_TENTACLES)
         {
             // zombies shouldn't have (most) spells
@@ -7106,6 +8174,16 @@ void unmarshallMonster(reader &th, monster& m)
             slot.spell = SPELL_SPIT_ACID;
             m.spells.push_back(slot);
         }
+        else if (slot.spell == SPELL_FREEZING_CLOUD)
+        {
+            slot.spell = SPELL_FREEZING_GUST;
+            m.spells.push_back(slot);
+        }
+        else if (slot.spell == SPELL_SWIFTNESS)
+        {
+            slot.spell = SPELL_FLEETFOOT;
+            m.spells.push_back(slot);
+        }
 #if TAG_MAJOR_VERSION == 34
         else if (slot.spell != SPELL_DELAYED_FIREBALL
                  && slot.spell != SPELL_GRAVITAS
@@ -7125,12 +8203,12 @@ void unmarshallMonster(reader &th, monster& m)
     }
 
     m.god      = static_cast<god_type>(unmarshallByte(th));
-    m.attitude = static_cast<mon_attitude_type>(unmarshallByte(th));
+    m.base_attitude = static_cast<mon_attitude_type>(unmarshallByte(th));
 #if TAG_MAJOR_VERSION == 34
     if (th.getMinorVersion() < TAG_MINOR_CUT_STRICT_NEUTRAL
-        && m.attitude == ATT_OLD_STRICT_NEUTRAL)
+        && m.base_attitude == ATT_OLD_STRICT_NEUTRAL)
     {
-        m.attitude = ATT_GOOD_NEUTRAL;
+        m.base_attitude = ATT_GOOD_NEUTRAL;
     }
 #endif
     m.foe      = unmarshallShort(th);
@@ -7151,14 +8229,30 @@ void unmarshallMonster(reader &th, monster& m)
 #if TAG_MAJOR_VERSION == 34
     if (th.getMinorVersion() < TAG_MINOR_UNSEEN_MONSTER)
     {
-        m.went_unseen_this_turn = false;
-        m.unseen_pos = coord_def(0, 0);
+        m.revealed_this_turn = false;
+        m.revealed_at_pos = coord_def(0, 0);
     }
     else
     {
 #endif
-    m.went_unseen_this_turn = unmarshallByte(th);
-    m.unseen_pos = unmarshallCoord(th);
+        m.revealed_this_turn = unmarshallByte(th);
+        m.revealed_at_pos = unmarshallCoord(th);
+#if TAG_MAJOR_VERSION == 34
+    }
+
+    if (th.getMinorVersion() < TAG_MINOR_FORGET_MONSTERS)
+        m.remembered_pos = coord_def(0, 0);
+    else
+#endif
+        m.remembered_pos = unmarshallCoord(th);
+
+#if TAG_MAJOR_VERSION == 34
+    if (th.getMinorVersion() < TAG_MINOR_TRACK_ORIGIN_LEVEL)
+        m.origin_level = level_id::current();
+    else
+    {
+#endif
+        m.origin_level = unmarshall_level_id(th);
 #if TAG_MAJOR_VERSION == 34
     }
 #endif
@@ -7269,7 +8363,7 @@ void unmarshallMonster(reader &th, monster& m)
             m.type = MONS_DEMONSPAWN_CORRUPTER;
             break;
         case LIGHTMAGENTA: // black sun
-            m.type = MONS_DEMONSPAWN_BLACK_SUN;
+            m.type = MONS_DEMONSPAWN_SOUL_SCHOLAR;
             break;
         case CYAN:         // worldbinder
             m.type = MONS_WORLDBINDER;
@@ -7307,7 +8401,7 @@ void unmarshallMonster(reader &th, monster& m)
     else if (th.getMinorVersion() < TAG_MINOR_EXORCISE
         && th.getMinorVersion() >= TAG_MINOR_RANDLICHES
         && (m.type == MONS_LICH || m.type == MONS_ANCIENT_LICH
-            || m.type == MONS_SPELLFORGED_SERVITOR))
+            || m.type == MONS_SPELLSPARK_SERVITOR))
     {
         m.spells = _unmarshallGhost(th).spells;
     }
@@ -7384,7 +8478,7 @@ void unmarshallMonster(reader &th, monster& m)
     if (m.type == MONS_ZOMBIE_SMALL || m.type == MONS_ZOMBIE_LARGE)
         m.type = MONS_ZOMBIE;
     if (m.type == MONS_SKELETON_SMALL || m.type == MONS_SKELETON_LARGE)
-        m.type = MONS_SKELETON;
+        m.type = MONS_DRAUGR;
     if (m.type == MONS_SIMULACRUM_SMALL || m.type == MONS_SIMULACRUM_LARGE)
         m.type = MONS_SIMULACRUM;
 
@@ -7407,7 +8501,7 @@ void unmarshallMonster(reader &th, monster& m)
     // with the original attitude stored in a prop.
     if (m.props.exists("old_attitude"))
     {
-        m.attitude = static_cast<mon_attitude_type>(
+        m.base_attitude = static_cast<mon_attitude_type>(
                                         m.props["old_attitude"].get_short());
         m.props.erase("old_attitude");
     }
@@ -7427,6 +8521,12 @@ void unmarshallMonster(reader &th, monster& m)
             m.full_name(DESC_PLAIN).c_str(), m.damage_friendly, m.damage_total);
         m.damage_total = m.damage_friendly = 0;
     }
+
+    if (m.type == MONS_SLYMDRA && m.num_heads <= 0)
+        m.num_heads = 1;
+
+    if (m.has_hydra_multi_attack() && !m.props.exists(ORIGINAL_HEADS_KEY))
+        m.props[ORIGINAL_HEADS_KEY] = m.num_heads;
 #endif
 
     if (m.type != MONS_PROGRAM_BUG && mons_species(m.type) == MONS_PROGRAM_BUG)
@@ -7437,8 +8537,6 @@ void unmarshallMonster(reader &th, monster& m)
 
     // If an upgrade synthesizes ghost_demon, please mark it in "parts" above.
     ASSERT(parts & MP_GHOST_DEMON || !mons_is_ghost_demon(m.type));
-
-    m.check_speed();
 }
 
 static void _tag_read_level_monsters(reader &th)
@@ -7462,6 +8560,7 @@ static void _tag_read_level_monsters(reader &th)
     count = unmarshallShort(th);
     ASSERT_RANGE(count, 0, MAX_MONSTERS + 1);
 
+    env.max_mon_index = max(0, count - 1);
     for (int i = 0; i < count; i++)
     {
         monster& m = env.mons[i];
@@ -7498,23 +8597,7 @@ static void _tag_read_level_monsters(reader &th)
         }
 #endif
 
-        // companion_is_elsewhere checks the mid cache
         env.mid_cache[m.mid] = i;
-        if (m.is_divine_companion() && companion_is_elsewhere(m.mid))
-        {
-            dprf("Killed elsewhere companion %s(%d) on %s",
-                    m.name(DESC_PLAIN, true).c_str(), m.mid,
-                    level_id::current().describe(false, true).c_str());
-            monster_die(m, KILL_RESET, -1, true, false);
-            // avoid "mid cache bogosity" if there's an unhandled clone bug
-            if (dup_m && dup_m->alive())
-            {
-                mprf(MSGCH_ERROR, "elsewhere companion has duplicate mid %d: %s",
-                    dup_m->mid, dup_m->full_name(DESC_PLAIN).c_str());
-                env.mid_cache[dup_m->mid] = dup_m->mindex();
-            }
-            continue;
-        }
 
 #if defined(DEBUG) || defined(DEBUG_MONS_SCAN)
         if (invalid_monster_type(m.type))
@@ -7540,6 +8623,34 @@ static void _tag_read_level_monsters(reader &th)
 #endif
         env.mgrid(m.pos()) = i;
     }
+
+    // Kill any divine companions that have since moved elsewhere (e.g. via
+    // recall while the player was off-level). This must happen only after
+    // every monster has been unmarshalled and entered into the mid cache,
+    // so that we clear constriction properly for constricted monsters.
+    for (monster_iterator mi; mi; ++mi)
+    {
+        if (!mi->is_divine_companion() || !companion_is_elsewhere(mi->mid))
+            continue;
+
+        const mid_t mid = mi->mid;
+        forget_monster_memory(**mi, false);
+        dprf("Killed elsewhere companion %s(%d) on %s",
+                mi->name(DESC_PLAIN, true).c_str(), mid,
+                level_id::current().describe(false, true).c_str());
+        monster_die(**mi, KILL_RESET, -1, true);
+        // avoid "mid cache bogosity" if there's an unhandled clone bug
+        for (monster_iterator mi2; mi2; ++mi2)
+        {
+            if (mi2->mid == mid)
+            {
+                mprf(MSGCH_ERROR, "elsewhere companion has duplicate mid %d: %s",
+                    mi2->mid, mi2->full_name(DESC_PLAIN).c_str());
+                env.mid_cache[mid] = mi2->mindex();
+            }
+        }
+    }
+
 #if TAG_MAJOR_VERSION == 34
     // This relies on TAG_YOU (including lost monsters) being unmarshalled
     // on game load before the initial level.
@@ -7547,6 +8658,15 @@ static void _tag_read_level_monsters(reader &th)
         && th.getMinorVersion() >= TAG_MINOR_OPTIONAL_PARTS)
     {
         _fix_missing_constrictions();
+    }
+    // Saves written while elsewhere companions were still killed mid-load
+    // (before the fix above) can contain monsters constricted by a monster
+    // that no longer exists.
+    if (th.getMinorVersion() < TAG_MINOR_DANGLING_CONSTRICTION)
+    {
+        for (monster_iterator mi; mi; ++mi)
+            if (mi->is_constricted() && !actor_by_mid(mi->constricted_by))
+                mi->clear_constricted();
     }
     if (th.getMinorVersion() < TAG_MINOR_TENTACLE_MID)
     {
@@ -7572,6 +8692,38 @@ static void _tag_read_level_monsters(reader &th)
                 mi->tentacle_connect = env.mons[mi->tentacle_connect].mid;
         }
     }
+    if (th.getMinorVersion() < TAG_MINOR_TREE_POSITIONS)
+    {
+        for (monster_iterator mi; mi; ++mi)
+        {
+            if (mi->type != MONS_SNAPLASHER_VINE
+                && mi->type != MONS_SNAPLASHER_VINE_SEGMENT)
+            {
+                continue;
+            }
+
+            if (mi->props.exists(INWARDS_KEY)
+                && mi->props[INWARDS_KEY].get_int() != MID_NOBODY)
+            {
+                continue;
+            }
+
+            coord_def tree = tree_anchor_pos(mi->pos());
+
+            if (tree.origin())
+                continue;
+
+            monster *m = *mi;
+            // Walk the vine fixing the tree positions.
+            while (m)
+            {
+                m->props[TREE_POSITION_KEY].get_coord() = tree;
+                if (!m->props.exists(OUTWARDS_KEY))
+                    break;
+                m = monster_by_mid(m->props[OUTWARDS_KEY].get_int());
+            }
+        }
+    }
 #endif
 }
 
@@ -7579,25 +8731,50 @@ static void _debug_count_tiles()
 {
 #ifdef DEBUG_DIAGNOSTICS
 # ifdef USE_TILE
-    map<int,bool> found;
-    int t, cnt = 0;
-    for (int i = 0; i < GXM; i++)
-        for (int j = 0; j < GYM; j++)
-        {
-            t = tile_env.bk_bg[i][j];
-            if (!found.count(t))
-                cnt++, found[t] = true;
-            t = tile_env.bk_fg[i][j];
-            if (!found.count(t))
-                cnt++, found[t] = true;
-            t = tile_env.bk_cloud[i][j];
-            if (!found.count(t))
-                cnt++, found[t] = true;
-        }
+    set<tileidx_t> found;
+    tileidx_t t = 0;
+    for (rectangle_iterator ri(0); ri; ++ri)
+    {
+        coord_def pos = *ri;
+        t = tile_env.bk_bg(pos).tile();
+        found.insert(t);
+        t = ((tile_with_flags_t)tile_env.bk_fg(pos)).tile();
+        found.insert(t);
+        t = tile_env.bk_cloud(pos);
+        found.insert(t);
+    }
+    const int cnt = (int)found.size();
     dprf("Unique tiles found: %d", cnt);
 # endif
 #endif
 }
+
+#if TAG_MAJOR_VERSION == 34
+static void _fixup_flavour_knowledge()
+{
+    flavour_knowledge& knowledge = tile_env.remembered_flavour;
+    const MapKnowledge& map = env.map_knowledge;
+
+    for (rectangle_iterator ri(0); ri; ++ri)
+    {
+        const dungeon_feature_type feat = map(*ri).feat();
+        // We used to ignore tile overrides on these features
+        if (feat != DNGN_FLOOR
+            && feat != DNGN_UNSEEN
+            && feat != DNGN_PASSAGE_OF_GOLUBRIA
+            && feat != DNGN_MALIGN_GATEWAY
+            && feat != DNGN_BINDING_SIGIL
+            && feat != DNGN_UNKNOWN_PORTAL
+            && feat != DNGN_TREE)
+        {
+            unsigned short tile_idx = tile_env.flv(*ri).feat_idx;
+            knowledge.set_feat_flavour(*ri, 0, tile_idx);
+        }
+        else
+            knowledge.set_feat_flavour(*ri, 0, 0);
+    }
+}
+#endif
 
 void _tag_read_level_tiles(reader &th)
 {
@@ -7641,12 +8818,30 @@ void _tag_read_level_tiles(reader &th)
             tile_env.flv[x][y].special = unmarshallShort(th);
         }
 
+#if TAG_MAJOR_VERSION == 34
+    if (th.getMinorVersion() < TAG_MINOR_FLAVOUR_KNOWLEDGE)
+        _fixup_flavour_knowledge();
+    else
+#endif
+    {
+        flavour_knowledge& remembered = tile_env.remembered_flavour;
+        for (int x = 0; x < gx; x++)
+            for (int y = 0; y < gy; y++)
+            {
+                coord_def pos(x, y);
+                unsigned short feat_idx = unmarshallShort(th);
+                remembered.set_feat_flavour(pos, 0, feat_idx);
+            }
+    }
+
     _debug_count_tiles();
 
     _regenerate_tile_flavour();
 
     // Draw remembered map
-    _draw_tiles();
+#ifdef USE_TILE
+    tile_draw_entire_map();
+#endif
 }
 
 static tileidx_t _get_tile_from_vector(const unsigned int idx)
@@ -7737,21 +8932,25 @@ static void _regenerate_tile_flavour()
             else
                 flv.feat = new_feat;
         }
+
+        unsigned short remembered_feat_idx =
+            tile_env.remembered_flavour.feat_flavour_idx(*ri);
+        if (remembered_feat_idx)
+        {
+            tileidx_t new_feat = _get_tile_from_vector(remembered_feat_idx);
+            if (!new_feat)
+                remembered_feat_idx = 0;
+            tile_env.remembered_flavour.set_feat_flavour(*ri, new_feat,
+                                                         remembered_feat_idx);
+        }
     }
 
     tile_new_level(true, false);
+
+    for (rectangle_iterator ri(0); ri; ++ri)
+        tile_init_remembered_flavour(*ri);
 }
 
-static void _draw_tiles()
-{
-#ifdef USE_TILE
-    for (rectangle_iterator ri(coord_def(0, 0), coord_def(GXM-1, GYM-1));
-         ri; ++ri)
-    {
-        tile_draw_map_cell(*ri);
-    }
-#endif
-}
 // ------------------------------- ghost tags ---------------------------- //
 
 static void _marshallSpells(writer &th, const monster_spells &spells)
@@ -7874,6 +9073,7 @@ static void _marshallGhost(writer &th, const ghost_demon &ghost)
     marshallShort(th, ghost.max_hp);
     marshallShort(th, ghost.ev);
     marshallShort(th, ghost.ac);
+    marshallShort(th, ghost.willpower);
     marshallShort(th, ghost.damage);
     marshallShort(th, ghost.speed);
     marshallShort(th, ghost.move_energy);
@@ -7885,6 +9085,7 @@ static void _marshallGhost(writer &th, const ghost_demon &ghost)
     marshallByte(th, ghost.colour);
     marshallBoolean(th, ghost.flies);
     marshallShort(th, ghost.umbra_rad);
+    marshallString(th, ghost.title);
 
     _marshallSpells(th, ghost.spells);
 }
@@ -7903,7 +9104,15 @@ static ghost_demon _unmarshallGhost(reader &th)
     ghost.xl               = unmarshallShort(th);
     ghost.max_hp           = unmarshallShort(th);
     ghost.ev               = unmarshallShort(th);
+    if (ghost.ev > MAX_GHOST_EVASION)
+        ghost.ev = MAX_GHOST_EVASION;
     ghost.ac               = unmarshallShort(th);
+#if TAG_MAJOR_VERSION == 34
+    if (th.getMinorVersion() < TAG_MINOR_GHOST_WILLPOWER)
+        ghost.willpower  = -1;
+    else
+#endif
+    ghost.willpower        = unmarshallShort(th);
     ghost.damage           = unmarshallShort(th);
     ghost.speed            = unmarshallShort(th);
 #if TAG_MAJOR_VERSION == 34
@@ -7913,11 +9122,25 @@ static ghost_demon _unmarshallGhost(reader &th)
 #endif
     ghost.move_energy      = unmarshallShort(th);
     // fix up ghost_demons that forgot to have move_energy initialized
-    if (ghost.move_energy < FASTEST_PLAYER_MOVE_SPEED
-        || ghost.move_energy > 15) // Ponderous naga
+    if (ghost.move_energy < FASTEST_PLAYER_MOVE_SPEED)
+        ghost.move_energy = FASTEST_PLAYER_MOVE_SPEED;
+    else if (ghost.move_energy > 30)
+        ghost.move_energy = 30;
+#if TAG_MAJOR_VERSION == 34
+    // If loading a ghost from back when all species had normal move speed,
+    // apply default move speed of their species.
+    if (ghost.move_energy == 10
+        && th.getMinorVersion() < TAG_MINOR_GHOST_MOVE_SPEED_FIX)
     {
-        ghost.move_energy = 10;
+        if (ghost.species == SP_SPRIGGAN)
+            ghost.move_energy = 6;
+        else if (ghost.species == SP_BARACHI)
+            ghost.move_energy = 12;
+        else if (ghost.species == SP_NAGA)
+            ghost.move_energy = 14;
     }
+#endif
+
     ghost.see_invis        = unmarshallByte(th);
     ghost.brand            = static_cast<brand_type>(unmarshallShort(th));
     ghost.att_type = static_cast<attack_type>(unmarshallShort(th));
@@ -7925,7 +9148,7 @@ static ghost_demon _unmarshallGhost(reader &th)
     ghost.resists          = unmarshallInt(th);
 #if TAG_MAJOR_VERSION == 34
     if (ghost.resists & MR_OLD_RES_ACID)
-        set_resist(ghost.resists, MR_RES_ACID, 3);
+        set_resist(ghost.resists, MR_RES_CORR, 3);
     if (th.getMinorVersion() < TAG_MINOR_NO_GHOST_SPELLCASTER)
         unmarshallByte(th);
     if (th.getMinorVersion() < TAG_MINOR_MON_COLOUR_LOOKUP)
@@ -7945,6 +9168,13 @@ static ghost_demon _unmarshallGhost(reader &th)
     else
 #endif
     ghost.umbra_rad    = unmarshallShort(th);
+#if TAG_MAJOR_VERSION == 34
+    if (th.getMinorVersion() < TAG_MINOR_GHOST_TITLE)
+        ghost.title = "";
+    else
+#endif
+    ghost.title        = unmarshallString(th);
+
 
     unmarshallSpells(th, ghost.spells
 #if TAG_MAJOR_VERSION == 34
@@ -7959,7 +9189,14 @@ static ghost_demon _unmarshallGhost(reader &th)
     {
         if (th.getMinorVersion() < TAG_MINOR_GHOST_MAGIC)
             slot.spell = _fixup_positional_monster_spell(slot.spell);
-        if (!spell_removed(slot.spell))
+        if (slot.spell == SPELL_FREEZING_CLOUD)
+        {
+            slot.spell = SPELL_FREEZING_GUST;
+            ghost.spells.push_back(slot);
+        }
+        // Gravitas needs special handling, since it was removed for monsters
+        // but NOT players (and thus isn't a 'removed spell' in general)
+        else if (!spell_removed(slot.spell) && slot.spell != SPELL_GRAVITAS)
             ghost.spells.push_back(slot);
     }
 #endif

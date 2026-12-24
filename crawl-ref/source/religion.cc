@@ -46,6 +46,7 @@
 #include "item-name.h"
 #include "item-prop.h"
 #include "item-status-flag-type.h"
+#include "item-use.h"
 #include "items.h"
 #include "level-state-type.h"
 #include "libutil.h"
@@ -60,6 +61,7 @@
 #include "nearby-danger.h"
 #include "notes.h"
 #include "output.h"
+#include "piety-info.h"
 #include "player-equip.h"
 #include "player-stats.h"
 #include "prompt.h"
@@ -67,6 +69,7 @@
 #include "shopping.h"
 #include "skills.h"
 #include "spl-book.h"
+#include "spl-summoning.h"
 #include "sprint.h"
 #include "state.h"
 #include "stringutil.h"
@@ -74,6 +77,7 @@
 #include "terrain.h"
 #include "transform.h"
 #include "view.h"
+#include "xom.h"
 
 #ifdef DEBUG_RELIGION
 #    define DEBUG_DIAGNOSTICS
@@ -82,7 +86,6 @@
 #    define DEBUG_PIETY
 #endif
 
-#define PIETY_HYSTERESIS_LIMIT 1
 
 #define MIN_IGNIS_PIETY_KEY "min_ignis_piety"
 #define YRED_SEEN_ZOMBIE_KEY "yred_seen_zombie"
@@ -111,9 +114,13 @@ const vector<vector<god_power>> & get_all_god_powers()
         },
 
         // TSO
-        {   { 1, "You and your allies can now gain power from killing the unholy and evil.",
-                 "You and your allies can no longer gain power from killing the unholy and evil.",
-                 "You and your allies can gain power from killing the unholy and evil." },
+        {   {-1, "", "", "Your summoned allies will not expire while fighting evil." },
+            { 1, "You can now gain power from killing the unholy and evil.",
+                 "You can no longer gain power from killing the unholy and evil.",
+                 "You can gain power from killing the unholy and evil." },
+            { 1, "The Shining One may bless your followers whenever you slay foes.",
+                 "The Shining One will no longer blesses your followers when you slay foes.",
+                 "The Shining One sometimes blesses your followers when you slay foes."},
             { 1, ABIL_TSO_DIVINE_SHIELD, "call upon the Shining One for a divine shield" },
             { 3, ABIL_TSO_CLEANSING_FLAME, "channel blasts of cleansing flame", },
             { 5, ABIL_TSO_SUMMON_DIVINE_WARRIOR, "summon a divine warrior" },
@@ -131,7 +138,7 @@ const vector<vector<god_power>> & get_all_god_powers()
             { 4, "Kikubaaqudgha is now protecting you from unholy torment.",
                  "Kikubaaqudgha will no longer protect you from unholy torment.",
                  "Kikubaaqudgha protects you from unholy torment." },
-            { 5, ABIL_KIKU_TORMENT, "invoke torment" },
+            { 5, ABIL_KIKU_SIGN_OF_RUIN, "invoke the sign of ruin" },
             { 7, ABIL_KIKU_BLESS_WEAPON,
                  "Kikubaaqudgha will grant you forbidden knowledge or bloody your weapon with pain... once.",
                  "Kikubaaqudgha is no longer ready to enhance your necromancy." },
@@ -143,6 +150,9 @@ const vector<vector<god_power>> & get_all_god_powers()
         // Yredelemnul
         {   { 0, ABIL_YRED_LIGHT_THE_TORCH, "light the black torch and reap souls in Yredelemnul's name" },
             { 0, ABIL_YRED_RECALL_UNDEAD_HARVEST, "recall your undead harvest" },
+            { 1, "Yredelemnul will now gift you temporary undead servants when you light the torch.",
+                 "Yredelemnul will no longer gift you temporary undead servants when you light the torch.",
+                 "Yredelemnul will gift you temporary undead servants when you light the torch." },
             { 2, ABIL_YRED_HURL_TORCHLIGHT, "hurl gouts of umbral torchlight" },
             { 4, ABIL_YRED_BIND_SOUL, "bind living souls" },
             { 5, ABIL_YRED_FATHOMLESS_SHACKLES, "engulf your surroundings in Yredelemnul's grip" },
@@ -162,7 +172,9 @@ const vector<vector<god_power>> & get_all_god_powers()
         },
 
         // Okawaru
-        {   { 1, ABIL_OKAWARU_HEROISM, "gain great but temporary skills" },
+        {
+            {-1, "", "", "Okawaru requires that you fight alone, and prevents you from gaining allies." },
+            { 1, ABIL_OKAWARU_HEROISM, "gain great but temporary skills" },
             { 4, ABIL_OKAWARU_FINESSE, "speed up your combat" },
             { 5, ABIL_OKAWARU_DUEL, "enter into single combat with a foe"},
             { 5, "Okawaru will now gift you throwing weapons as you gain piety.",
@@ -178,14 +190,17 @@ const vector<vector<god_power>> & get_all_god_powers()
 
         // Makhleb
         {   { 1, "gain health from killing" },
-            { 2, ABIL_MAKHLEB_MINOR_DESTRUCTION,
-                 "harness Makhleb's destructive might" },
-            { 3, ABIL_MAKHLEB_LESSER_SERVANT_OF_MAKHLEB,
-                 "summon a lesser servant of Makhleb" },
-            { 4, ABIL_MAKHLEB_MAJOR_DESTRUCTION,
-                 "hurl Makhleb's greater destruction" },
-            { 5, ABIL_MAKHLEB_GREATER_SERVANT_OF_MAKHLEB,
-                 "summon a greater servant of Makhleb" },
+            { 2, ABIL_MAKHLEB_DESTRUCTION,
+                 "unleash Makhleb's destructive might" },
+            { 3, ABIL_MAKHLEB_INFERNAL_SERVANT,
+                 "summon an infernal servant of Makhleb" },
+            { 4, "", ""},   // XXX: A marker, replaced by dynamic text in _describe_god_powers()
+            { -1, ABIL_MAKHLEB_VESSEL_OF_SLAUGHTER, ""},
+            { 7, ABIL_MAKHLEB_BRAND_SELF_1,
+                 "Makhleb will allow you to brand your body with an infernal mark... once.",
+                 "Makhleb will no longer allow you to brand your body with an infernal mark."},
+            { 7, ABIL_MAKHLEB_BRAND_SELF_2, ""},
+            { 7, ABIL_MAKHLEB_BRAND_SELF_3, ""},
         },
 
         // Sif Muna
@@ -196,6 +211,7 @@ const vector<vector<god_power>> & get_all_god_powers()
                  "forget spells at will" },
             { 4, ABIL_SIF_MUNA_DIVINE_EXEGESIS,
                  "call upon Sif Muna to cast any spell from your library" },
+            { 4, ABIL_SIF_MUNA_REPEAT_EXEGESIS, ""},
             { 5, "Sif Muna will now gift you books as you gain piety.",
                  "Sif Muna will no longer gift you books.",
                  "Sif Muna will gift you books as you gain piety." },
@@ -222,18 +238,26 @@ const vector<vector<god_power>> & get_all_god_powers()
             { 4, ABIL_NEMELEX_DEAL_FOUR, "deal four cards at a time" },
             { 5, ABIL_NEMELEX_STACK_FIVE, "stack five cards from your decks",
                                         "stack cards" },
+            { 0, ABIL_NEMELEX_DRAW_STACK, ""},
+            { 0, ABIL_NEMELEX_DRAW_ESCAPE, ""},
+            { 0, ABIL_NEMELEX_DRAW_DESTRUCTION, ""},
+            { 0, ABIL_NEMELEX_DRAW_SUMMONING, ""},
         },
 
         // Elyvilon
         {
+            {-1, "", "", "Elyvilon prevents you from doing harm to neutral creatures."},
             { 1, ABIL_ELYVILON_PURIFICATION, "purify yourself" },
-            { 2, ABIL_ELYVILON_HEAL_OTHER, "heal and attempt to pacify others" },
+            { 2, ABIL_ELYVILON_PACIFY, "attempt to pacify hostile creatures" },
             { 3, ABIL_ELYVILON_HEAL_SELF, "provide healing for yourself" },
-            { 5, ABIL_ELYVILON_DIVINE_VIGOUR, "call upon Elyvilon for divine vigour" },
+            { 3, ABIL_ELYVILON_DIVINE_ALMS, "comfort your suffering allies" },
+            { 5, ABIL_ELYVILON_AURA_OF_VIGOUR, "call upon Elyvilon for divine vigour" },
         },
 
         // Lugonu
-        {   { 1, ABIL_LUGONU_ABYSS_EXIT,
+        {   {-1, "", "", "Lugonu protects you from the effects of unwielding distortion weapons." },
+            {-1, "", "", "Lugonu may banish nearby foes when other gods try to punish you." },
+            { 1, ABIL_LUGONU_ABYSS_EXIT,
                  "depart the Abyss",
                  "depart the Abyss at will" },
             { 2, ABIL_LUGONU_BANISH, "banish your foes" },
@@ -246,13 +270,18 @@ const vector<vector<god_power>> & get_all_god_powers()
 
         // Beogh
         {   { 2, ABIL_BEOGH_SMITING, "smite your foes" },
-            { 1, ABIL_BEOGH_RECALL_APOSTLES, "recall your orcish followers" },
-            { 5, ABIL_BEOGH_BLOOD_FOR_BLOOD, "rally a vengeful horde" },
-            { 3, ABIL_BEOGH_RECRUIT_APOSTLE, "recruit orcish followers" },
-            { 3, ABIL_BEOGH_DISMISS_APOSTLE_1, ""},
-            { 3, ABIL_BEOGH_DISMISS_APOSTLE_2, ""},
-            { 3, ABIL_BEOGH_DISMISS_APOSTLE_3, ""},
+            { 1, ABIL_BEOGH_RECALL_APOSTLES, "recall your apostles" },
+            { 3, "Beogh will now send orc apostles to challenge you in battle as you gain piety.",
+                 "Beogh will no longer send orc apostles to challenge you in battle.",
+                 "Beogh will send orc apostles to challenge you in battle as you gain piety." },
+            { 0, "", "", "You can recruit apostles that you defeat into your service." },
+            { 3, "", "", "Your apostles are sometimes healed when you deal damage." },
             { 5, "walk on water" },
+            { 5, ABIL_BEOGH_BLOOD_FOR_BLOOD, "rally a vengeful horde" },
+            { 0, ABIL_BEOGH_RECRUIT_APOSTLE, "" },
+            { 0, ABIL_BEOGH_DISMISS_APOSTLE_1, ""},
+            { 0, ABIL_BEOGH_DISMISS_APOSTLE_2, ""},
+            { 0, ABIL_BEOGH_DISMISS_APOSTLE_3, ""},
         },
 
         // Jiyva
@@ -271,6 +300,7 @@ const vector<vector<god_power>> & get_all_god_powers()
 
         // Fedhas
         {
+            { 0, "", "", "You can walk through plants and fire through allied plants." },
             { 2, ABIL_FEDHAS_WALL_OF_BRIARS, "encircle yourself with summoned briar patches"},
             { 3, ABIL_FEDHAS_GROW_BALLISTOMYCETE, "grow a ballistomycete" },
             { 4, ABIL_FEDHAS_OVERGROW, "transform dungeon walls and trees into plant allies"},
@@ -291,7 +321,7 @@ const vector<vector<god_power>> & get_all_god_powers()
         {   { 0, "Ashenzari warns you of distant threats and treasures.\n"
                  "Ashenzari shows you where magical portals lie." },
             { 1, "Ashenzari will now identify your possessions.",
-                 "Ashenzari will no longer identify your possesions.",
+                 "Ashenzari will no longer identify your possessions.",
                  "Ashenzari identifies your possessions." },
             { 2, "Ashenzari will now reveal the unseen.",
                  "Ashenzari will no longer reveal the unseen.",
@@ -307,20 +337,23 @@ const vector<vector<god_power>> & get_all_god_powers()
         },
 
         // Dithmenos
-        {   { 2, ABIL_DITHMENOS_SHADOW_STEP,
-                 "step into the shadows of nearby creatures" },
-            { 3, "You will now sometimes bleed smoke when heavily injured by enemies.",
-                 "You will no longer bleed smoke.",
-                 "You sometimes bleed smoke when heavily injured by enemies." },
-            { 4, "Your shadow now sometimes tangibly mimics your actions.",
+        {   { 1, "Dithmenos quiets all noise in your surroundings.",
+                 "Dithmenos no longer quiets all noise in your surroundings."},
+            { 2, "Your shadow now sometimes tangibly mimics your actions.",
                  "Your shadow no longer tangibly mimics your actions.",
                  "Your shadow sometimes tangibly mimics your actions." },
-            { 5, ABIL_DITHMENOS_SHADOW_FORM,
-                 "transform into a swirling mass of shadows" },
+            { 3, ABIL_DITHMENOS_SHADOWSLIP,
+                 "mislead enemies by swapping places with your shadow" },
+            { 4, ABIL_DITHMENOS_APHOTIC_MARIONETTE,
+                 "unleash an enemy's spells as if they were a marionette"},
+            { 5, ABIL_DITHMENOS_PRIMORDIAL_NIGHTFALL,
+                 "surround yourself with impenetrable night"},
         },
 
         // Gozag
-        {   { 0, ABIL_GOZAG_POTION_PETITION, "petition Gozag for potion effects" },
+        {   { 0, "", "", "Gozag turns your defeated foes' bodies to gold." },
+            { 0, "", "", "Your enemies may become distracted by gold." },
+            { 0, ABIL_GOZAG_PURCHASE_BLESSING, "purchase blessings with gold" },
             { 0, ABIL_GOZAG_CALL_MERCHANT,
                  "fund merchants seeking to open stores in the dungeon" },
             { 0, ABIL_GOZAG_BRIBE_BRANCH,
@@ -376,8 +409,12 @@ const vector<vector<god_power>> & get_all_god_powers()
         },
 
         // Hepliaklqana
-        {   { 1, ABIL_HEPLIAKLQANA_RECALL, "recall your ancestor" },
+        {   { 1, "", "", "Your ancestor manifests to aid you." },
+            { 1, ABIL_HEPLIAKLQANA_RECALL, "recall your ancestor" },
             { 1, ABIL_HEPLIAKLQANA_IDENTITY, "remember your ancestor's identity" },
+            { 2, ABIL_HEPLIAKLQANA_TYPE_KNIGHT, ""},
+            { 2, ABIL_HEPLIAKLQANA_TYPE_ELEMENTALIST, ""},
+            { 2, ABIL_HEPLIAKLQANA_TYPE_HEXER, ""},
             { 3, ABIL_HEPLIAKLQANA_TRANSFERENCE, "swap creatures with your ancestor" },
             { 4, ABIL_HEPLIAKLQANA_IDEALISE, "heal and protect your ancestor" },
             { 5, "You now drain nearby creatures when transferring your ancestor.",
@@ -401,9 +438,13 @@ const vector<vector<god_power>> & get_all_god_powers()
 
         // Ignis
         {
+            // It would be nice to specify explicitly that this is rF+
+            // Unfortunately, including parentheses at the end here breaks
+            // the UI on Webtiles.
+            { 0, "", "", "You are resistant to fire." },
             { 1, ABIL_IGNIS_FIERY_ARMOUR, "armour yourself in flame" },
             { 1, ABIL_IGNIS_FOXFIRE, "call a swarm of foxfires against your foes" },
-            { 7, ABIL_IGNIS_RISING_FLAME, "rocket upward and away" },
+            { 7, ABIL_IGNIS_RISING_FLAME, "rocket upward and away, once" },
         },
     };
     static bool god_powers_init = false;
@@ -485,8 +526,7 @@ bool is_evil_god(god_type god)
            || god == GOD_MAKHLEB
            || god == GOD_YREDELEMNUL
            || god == GOD_BEOGH
-           || god == GOD_LUGONU
-           || god == GOD_DITHMENOS;
+           || god == GOD_LUGONU;
 }
 
 bool is_good_god(god_type god)
@@ -520,7 +560,6 @@ static bool _is_disabled_god(god_type god)
     case GOD_PAKELLAS:
         return true;
 #endif
-
     default:
         return false;
     }
@@ -593,6 +632,17 @@ god_iterator god_iterator::operator++(int)
     return copy;
 }
 
+void maybe_clear_traitor(god_type god)
+{
+    const god_type betrayed_god = static_cast<god_type>(
+                                    you.attribute[ATTR_TRAITOR]);
+    if (betrayed_god == god ||
+        is_good_god(betrayed_god) && is_good_god(god))
+    {
+        you.attribute[ATTR_TRAITOR] = 0;
+        you.redraw_title = true;
+    }
+}
 
 bool active_penance(god_type god)
 {
@@ -647,7 +697,7 @@ void dec_penance(god_type god, int val)
         if (god == GOD_IGNIS)
         {
             simple_god_message(", with one final cry of rage, "
-                               "burns out of existence.", god);
+                               "burns out of existence.", false, god);
             add_daction(DACT_REMOVE_IGNIS_ALTARS);
         }
         else
@@ -656,7 +706,7 @@ void dec_penance(god_type god, int val)
             simple_god_message(
                 make_stringf(" seems mollified%s.",
                              dead_jiyva ? ", and vanishes" : "").c_str(),
-                god);
+                false, god);
 
             if (dead_jiyva)
                 add_daction(DACT_JIYVA_DEAD);
@@ -675,17 +725,17 @@ void dec_penance(god_type god, int val)
             if (!had_halo && have_passive(passive_t::halo))
             {
                 mprf(MSGCH_GOD, "Your divine halo returns!");
-                invalidate_agrid(true);
+                invalidate_agrid();
             }
             if (!had_umbra && have_passive(passive_t::umbra))
             {
                 mprf(MSGCH_GOD, "Your aura of darkness returns!");
-                invalidate_agrid(true);
+                invalidate_agrid();
             }
-            if (have_passive(passive_t::sinv))
+            if (have_passive(passive_t::see_unseen))
             {
                 mprf(MSGCH_GOD, "Your vision regains its divine sight.");
-                autotoggle_autopickup(false);
+                env.invis_knowledge.clear();
             }
             if (have_passive(passive_t::stat_boost))
             {
@@ -739,6 +789,8 @@ void dec_penance(god_type god, int val)
             break;
     }
 
+    maybe_clear_traitor(god);
+
     if (it)
         return;
 
@@ -754,13 +806,13 @@ void dec_penance(int val)
 // TODO: find out what this is duplicating & deduplicate it
 static bool _need_water_walking()
 {
-    return you.ground_level() && !you.has_mutation(MUT_MERTAIL)
+    return !you.airborne() && !you.has_mutation(MUT_MERTAIL)
            && env.grid(you.pos()) == DNGN_DEEP_WATER;
 }
 
 static void _grant_temporary_waterwalk()
 {
-    mprf("Your water-walking will last only until you reach solid ground.");
+    mpr("Your water-walking will last only until you reach solid ground.");
     you.props[TEMP_WATERWALK_KEY] = true;
 }
 
@@ -801,7 +853,7 @@ string ignore_faith_reason()
         // XXX: would it be better to offer a discount..?
         return " already offers you all the fire that remains!";
     case GOD_RU:
-        if (you.piety >= piety_breakpoint(5))
+        if (you.raw_piety >= piety_breakpoint(5))
         {
             return " says: An ascetic of your devotion"
                    " has no use for such trinkets.";
@@ -871,7 +923,7 @@ static void _inc_penance(god_type god, int val)
         {
             if (you.duration[DUR_TROGS_HAND])
                 trog_remove_trogs_hand();
-            dismiss_divine_allies_fineff::schedule(GOD_TROG);
+            schedule_dismiss_divine_allies_fineff(GOD_TROG);
         }
         else if (god == GOD_ZIN)
         {
@@ -883,8 +935,8 @@ static void _inc_penance(god_type god, int val)
         else if (god == GOD_SHINING_ONE)
         {
             if (you.duration[DUR_DIVINE_SHIELD])
-                tso_remove_divine_shield();
-            dismiss_divine_allies_fineff::schedule(GOD_SHINING_ONE);
+               you.duration[DUR_DIVINE_SHIELD] = 0;
+            schedule_dismiss_divine_allies_fineff(GOD_SHINING_ONE);
         }
         else if (god == GOD_ELYVILON)
         {
@@ -908,7 +960,7 @@ static void _inc_penance(god_type god, int val)
         {
             // Can't use have_passive(passive_t::storm_shield) because we
             // just gained penance.
-            if (you.piety >= piety_breakpoint(0))
+            if (you.piety() >= piety_breakpoint(0))
             {
                 mprf(MSGCH_GOD, god, "The storm surrounding you dissipates.");
                 you.redraw_armour_class = true;
@@ -954,7 +1006,7 @@ static void _inc_penance(god_type god, int val)
                 okawaru_remove_finesse();
         }
         else if (god == GOD_BEOGH)
-            dismiss_divine_allies_fineff::schedule(GOD_BEOGH);
+            schedule_dismiss_divine_allies_fineff(GOD_BEOGH);
         else if (god == GOD_YREDELEMNUL)
         {
             you.props.erase(YRED_TORCH_POWER_KEY);
@@ -1002,18 +1054,18 @@ static void _inc_gift_timeout(int val)
 }
 
 // These are sorted in order of power.
-// monsters here come from genera: n, z, V and W
-// - Vampire mages are excluded because they worship scholarly Kiku
-// - M genus is all Kiku's domain
-// - Curse *, putrid mouths, and bloated husks left out as they might
-//   do too much collateral damage
+// monsters here mostly come from the glyphs: n, z, V and W
+// - Vampire mages / bloodprinces / mummies are Kiku's scholarly / curse domain
+// - Curse foo, putrid mouths, bloated husks all cause too much collateral damage
+// - Whatever dead stars made cognitogaunts are out of Yred's grasp
 static const vector<random_pick_entry<monster_type>> _yred_servants =
 {
-  { -2,  5,   80, PEAK, MONS_NECROPHAGE },
-  { -1,  7,   75, PEAK, MONS_PHANTOM },
-  {  2,  9,   70, SEMI, MONS_MARROWCUDA },
+  { -2,  5,   40, PEAK, MONS_NECROPHAGE },
+  { -1,  7,   70, PEAK, MONS_PHANTOM },
+  {  2,  8,   50, PEAK, MONS_BES_KEMWAR },
+  {  3,  9,   70, SEMI, MONS_MARROWCUDA },
   {  4,  11,  145, SEMI, MONS_WIGHT },
-  {  6,  13,  90, SEMI, MONS_SHADOW },
+  {  6,  13,  90, SEMI, MONS_SHADOWGHAST },
   {  8,  15,  110, SEMI, MONS_WRAITH },
   {  9,  15,  90, SEMI, MONS_VAMPIRE },
   { 10,  16,  110, SEMI, MONS_FREEZING_WRAITH },
@@ -1027,7 +1079,7 @@ static const vector<random_pick_entry<monster_type>> _yred_servants =
   { 18,  25,  120, SEMI, MONS_EIDOLON },
   { 20,  25,  120, SEMI, MONS_VAMPIRE_KNIGHT },
   { 20,  25,  150, SEMI, MONS_GHOUL },
-  { 20,  27,   80, SEMI, MONS_REVENANT },
+  { 20,  27,   80, SEMI, MONS_REVENANT_SOULMONGER },
   { 22,  27,   60, FLAT, MONS_DEATH_COB },
   { 23,  27,  180, SEMI, MONS_ANCIENT_CHAMPION },
   { 24,  30,  110, SEMI, MONS_SEARING_WRETCH },
@@ -1052,16 +1104,17 @@ bool yred_random_servant(unsigned int pow, bool force_hostile, int num)
     for (int i = 0; i < num; ++i)
     {
         mgen_data mg(mon_type, !force_hostile ? BEH_FRIENDLY : BEH_HOSTILE,
-                 you.pos(), MHITYOU, MG_AUTOFOE);
+                 you.pos(), MHITYOU, MG_AUTOFOE, GOD_YREDELEMNUL);
 
         if (force_hostile)
         {
-            mg.set_summoned(0, 0, 0, GOD_YREDELEMNUL);
+            mg.set_summoned(nullptr, MON_SUMM_WRATH);
             mg.non_actor_summoner = "the anger of Yredelemnul";
             mg.extra_flags |= (MF_NO_REWARD | MF_HARD_RESET);
+            mg.set_range(2, you.current_vision);
         }
         else
-            mg.set_summoned(&you, 5, MON_SUMM_AID, GOD_YREDELEMNUL);
+            mg.set_summoned(&you, MON_SUMM_AID, summ_dur(5));
 
         if (create_monster(mg))
             created = true;
@@ -1076,11 +1129,14 @@ bool yred_reap_chance()
     int hd = 0;
     for (monster_iterator mi; mi; ++mi)
     {
-        if (!mi->friendly() || mi->is_summoned())
+        if (!mi->friendly())
             continue;
 
-        if (mi->type == MONS_ZOMBIE || mi->type == MONS_SPECTRAL_THING)
+        if ((mi->type == MONS_ZOMBIE || mi->type == MONS_SPECTRAL_THING)
+             && mi->was_created_by(you, MON_SUMM_YRED_REAP))
+        {
             hd += mi->get_experience_level();
+        }
     }
 
     // Always reap if we have no minions. Otherwise, use a sliding scale based
@@ -1089,22 +1145,20 @@ bool yred_reap_chance()
         return true;
 
     // Minimum chance scales from 15% at 0 piety to 40% at 6 stars
-    int ratio = min(piety_breakpoint(6), (int)you.piety) * 100 / piety_breakpoint(6);
+    int ratio = min(piety_breakpoint(5), (int)you.piety()) * 100 / piety_breakpoint(5);
     int min_chance = 15 + (25 * ratio / 100);
 
-    ratio = min(100, (hd * 100 / you.piety * 4));
+    ratio = min(100, (hd * 100 / max(you.piety() * 4, 1)));
     int chance = (ratio * min_chance / 100) + ((100 - ratio));
-
-    //mprf("Min chance: %d, Ratio: %d, Chance: %d", min_chance, ratio, chance);
 
     return x_chance_in_y(chance, 100);
 }
 
 static bool _want_nemelex_gift()
 {
-    if (you.piety < piety_breakpoint(0))
+    if (you.piety() < piety_breakpoint(0))
         return false;
-    const int piety_over_one_star = you.piety - piety_breakpoint(0);
+    const int piety_over_one_star = you.piety() - piety_breakpoint(0);
 
     // Nemelex will give at least one gift early.
     if (!you.num_total_gifts[GOD_NEMELEX_XOBEH]
@@ -1168,7 +1222,7 @@ static bool _jiyva_mutate()
         const mutation_type cat
             = random_choose_weighted(6, RANDOM_GOOD_MUTATION,
                                      4, RANDOM_SLIME_MUTATION);
-        const mutation_type mut = concretize_mut(cat);
+        const mutation_type mut = concretize_mut(cat, MUTCLASS_NORMAL, true);
         while (to_give > 0 && mutate(mut, "Jiyva's grace", false, false, true))
                --to_give;
     }
@@ -1210,8 +1264,8 @@ static set<spell_type> _vehumet_eligible_gift_spells(set<spell_type> excluded_sp
     if (gifts >= NUM_VEHUMET_GIFTS)
         return eligible_spells;
 
-    const int min_lev[] = {1,1,2,3,3,4,4,5,5,5,5,6,8};
-    const int max_lev[] = {1,2,3,4,5,7,7,7,7,7,7,8,9};
+    const int min_lev[] = {1,2,2,3,3,4,4,5,5,5,5,6,8};
+    const int max_lev[] = {1,3,3,4,5,7,7,7,7,7,7,8,9};
     COMPILE_CHECK(ARRAYSZ(min_lev) == NUM_VEHUMET_GIFTS);
     COMPILE_CHECK(ARRAYSZ(max_lev) == NUM_VEHUMET_GIFTS);
     int min_level = min_lev[gifts];
@@ -1263,8 +1317,18 @@ static set<spell_type> _vehumet_eligible_gift_spells(set<spell_type> excluded_sp
 
 static int _vehumet_weighting(spell_type spell)
 {
-    int bias = 100 + elemental_preference(spell, 10);
-    return bias;
+    skill_set skills;
+    spell_skills(spell, skills);
+    if (!skills.size())
+        return 0;
+
+    int weight = 0;
+    for (skill_type sk : skills)
+        weight += you.skill(sk, 10);
+
+    weight = weight / skills.size();
+
+    return 70 + weight;
 }
 
 static spell_type _vehumet_find_spell_gift(set<spell_type> excluded_spells)
@@ -1309,12 +1373,12 @@ static bool _give_trog_oka_gift(bool forced)
         return false;
 
     const bool want_weapons = you_worship(GOD_TROG)
-                              && (forced || you.piety >= piety_breakpoint(4)
-                                            && random2(you.piety) > 120
+                              && (forced || you.piety() >= piety_breakpoint(4)
+                                            && random2(you.piety()) > 120
                                             && one_chance_in(4));
     const bool want_missiles = you_worship(GOD_OKAWARU)
-                               && (forced || you.piety >= piety_breakpoint(4)
-                                             && random2(you.piety) > 120
+                               && (forced || you.piety() >= piety_breakpoint(4)
+                                             && random2(you.piety()) > 120
                                              && x_chance_in_y(2,5));
     object_class_type gift_type;
 
@@ -1352,7 +1416,7 @@ static bool _give_trog_oka_gift(bool forced)
         _inc_gift_timeout(26 + random2avg(19, 2));
         break;
     case OBJ_WEAPONS:
-        _inc_gift_timeout(30 + random2avg(19, 2));
+        _inc_gift_timeout(40 + random2avg(22, 2));
         break;
     default:
         break;
@@ -1365,8 +1429,8 @@ static bool _give_trog_oka_gift(bool forced)
 
 static bool _gift_jiyva_gift(bool forced)
 {
-    if (forced || you.piety >= piety_breakpoint(2)
-                  && random2(you.piety) > 50
+    if (forced || you.piety() >= piety_breakpoint(2)
+                  && random2(you.piety()) > 50
                   && one_chance_in(4) && !you.gift_timeout
                   && you.can_safely_mutate())
     {
@@ -1389,13 +1453,13 @@ static bool _handle_uskayaw_ability_unlocks()
     // Uskayaw's triggered abilities trigger if you set the timer to -1.
     // We do this so that we trigger at the end of the round instead of
     // at the time we deal damage.
-    if (you.piety == piety_breakpoint(2)
+    if (you.piety() == piety_breakpoint(2)
         && you.props[USKAYAW_AUDIENCE_TIMER].get_int() == 0)
     {
         you.props[USKAYAW_AUDIENCE_TIMER] = -1;
         success = true;
     }
-    else if (you.piety == piety_breakpoint(3)
+    else if (you.piety() == piety_breakpoint(3)
         && you.props[USKAYAW_BOND_TIMER].get_int() == 0)
     {
         you.props[USKAYAW_BOND_TIMER] = -1;
@@ -1406,19 +1470,12 @@ static bool _handle_uskayaw_ability_unlocks()
 
 static bool _give_sif_gift(bool forced)
 {
-    // Smokeless fire and books don't get along.
-    if (you.has_mutation(MUT_INNATE_CASTER))
-        return false;
-
     // Break early if giving a gift now means it would be lost.
     if (feat_eliminates_items(env.grid(you.pos())))
         return false;
 
-    if (!forced && (you.piety < piety_breakpoint(4)
-                    || random2(you.piety) < 121 || one_chance_in(4)))
-    {
+    if (!forced && (you.piety() < piety_breakpoint(4) || !one_chance_in(3)))
         return false;
-    }
 
     // Sif Muna special: Keep quiet if acquirement fails
     // because the player already has seen all spells.
@@ -1433,7 +1490,7 @@ static bool _give_sif_gift(bool forced)
     you.num_current_gifts[you.religion]++;
     you.num_total_gifts[you.religion]++;
     const int n_spells = spells_in_book(env.item[item_index]).size();
-    _inc_gift_timeout(10 + n_spells * 6 + random2avg(19, 2));
+    _inc_gift_timeout(10 + n_spells * 7 + random2avg(13, 2));
     take_note(Note(NOTE_GOD_GIFT, you.religion));
 
     return true;
@@ -1449,15 +1506,11 @@ static bool _sort_spell_level(spell_type spell1, spell_type spell2)
 
 static bool _give_kiku_gift(bool forced)
 {
-    // Djinn can't receive spell gifts.
-    if (you.has_mutation(MUT_INNATE_CASTER))
-        return false;
-
     const bool first_gift = !you.num_total_gifts[you.religion];
 
     // Kikubaaqudgha gives two sets of spells in a quick succession.
-    if (!forced && (you.piety < piety_breakpoint(0)
-                    || !first_gift && you.piety < piety_breakpoint(2)
+    if (!forced && (you.raw_piety < piety_breakpoint(0)
+                    || !first_gift && you.raw_piety < piety_breakpoint(2)
                     || you.num_total_gifts[you.religion] > 1))
     {
         return false;
@@ -1475,17 +1528,19 @@ static bool _give_kiku_gift(bool forced)
         else
             chosen_spells.push_back(SPELL_FUGUE_OF_THE_FALLEN);
 
-        spell_options = {SPELL_NECROTISE,
+        spell_options = {SPELL_SOUL_SPLINTER,
                          SPELL_KISS_OF_DEATH,
                          SPELL_SUBLIMATION_OF_BLOOD,
-                         SPELL_ROT,
-                         SPELL_VAMPIRIC_DRAINING};
+                         SPELL_GRAVE_CLAW,
+                         SPELL_VAMPIRIC_DRAINING,
+                         SPELL_GLOOM};
     }
     else
     {
         spell_options = {SPELL_ANGUISH,
                          SPELL_MARTYRS_KNELL,
                          SPELL_DISPEL_UNDEAD,
+                         SPELL_PUTREFACTION,
                          SPELL_CURSE_OF_AGONY,
                          SPELL_BORGNJORS_VILE_CLUTCH,
                          SPELL_DEATH_CHANNEL,
@@ -1528,11 +1583,10 @@ static bool _handle_veh_gift(bool forced)
     bool success = false;
     const int gifts = you.num_total_gifts[you.religion];
     if (forced || !you.duration[DUR_VEHUMET_GIFT]
-                  && !you.has_mutation(MUT_INNATE_CASTER)
-                  && (you.piety >= piety_breakpoint(0) && gifts == 0
-                      || you.piety >= piety_breakpoint(0) + random2(6) + 18 * gifts && gifts <= 5
-                      || you.piety >= piety_breakpoint(4) && gifts <= 11 && one_chance_in(20)
-                      || you.piety >= piety_breakpoint(5) && gifts <= 12 && one_chance_in(20)))
+                  && (gifts == 0
+                      || you.raw_piety >= piety_breakpoint(0) + random2(6) + 18 * gifts && gifts <= 5
+                      || you.raw_piety >= piety_breakpoint(4) && gifts <= 11 && one_chance_in(20)
+                      || you.raw_piety >= piety_breakpoint(5) && gifts <= 12 && one_chance_in(20)))
     {
         set<spell_type> offers = _vehumet_get_spell_gifts();
         if (!offers.empty())
@@ -1609,44 +1663,21 @@ bool mons_is_god_gift(const monster& mon, god_type god)
 bool is_yred_undead_follower(const monster& mon)
 {
     return mon.alive() && mon.holiness() & MH_UNDEAD
-           && mon.attitude == ATT_FRIENDLY
+           && mon.base_attitude == ATT_FRIENDLY
            && mons_is_god_gift(mon, GOD_YREDELEMNUL);
 }
 
 bool is_apostle_follower(const monster& mon)
 {
-    return mon.alive() && mon.attitude == ATT_FRIENDLY
+    return mon.alive() && mon.base_attitude == ATT_FRIENDLY
            && mon.type == MONS_ORC_APOSTLE;
 }
 
 bool is_fellow_slime(const monster& mon)
 {
     return mon.alive() && mons_is_slime(mon)
-           && mon.attitude == ATT_GOOD_NEUTRAL
+           && mon.base_attitude == ATT_GOOD_NEUTRAL
            && mons_is_god_gift(mon, GOD_JIYVA);
-}
-
-static bool _is_plant_follower(const monster* mon)
-{
-    return mon->alive() && mons_is_plant(*mon)
-           && mon->attitude == ATT_FRIENDLY;
-}
-
-bool is_follower(const monster& mon)
-{
-    if (you_worship(GOD_YREDELEMNUL))
-        return is_yred_undead_follower(mon);
-    else if (you_worship(GOD_BEOGH))
-        return is_apostle_follower(mon);
-    else if (you_worship(GOD_JIYVA))
-        return is_fellow_slime(mon);
-    else if (you_worship(GOD_FEDHAS))
-        return _is_plant_follower(&mon);
-    else
-    {
-        return mon.alive() && mon.attitude == ATT_FRIENDLY
-               && !mons_is_conjured(mon.type);
-    }
 }
 
 /**
@@ -1675,13 +1706,20 @@ static int _hepliaklqana_ally_hd()
 /**
  * How much max HP should the ally granted by Hepliaklqana have?
  *
+ * @param   type    Which type of ancestor is this?
  * @return      5/hd from 1-11 HD, 10/hd from 12-18.
  *              (That is, 5 HP at 1 HD, 120 at 18.)
  */
-int hepliaklqana_ally_hp()
+int hepliaklqana_ally_hp(monster_type type)
 {
     const int HD = _hepliaklqana_ally_hd();
-    return HD * 5 + max(0, (HD - 12) * 5);
+    const int base_hp = HD * 5 + max(0, (HD - 12) * 5);
+    if (type == MONS_ANCESTOR_ELEMENTALIST)
+        return base_hp * 3 / 5;
+    else if (type == MONS_ANCESTOR_KNIGHT && HD >= 16)
+        return base_hp * 5 / 4;
+    else
+        return base_hp;
 }
 
 /**
@@ -1695,7 +1733,8 @@ static string _make_ancestor_name(gender_type gender)
     const string gender_name = gender == GENDER_MALE ? " male " :
                                gender == GENDER_FEMALE ? " female " : " ";
     const string suffix = gender_name + "name";
-    const string name = getRandNameString("ancestor", suffix);
+    string name = getRandMonNameString("ancestor" + suffix);
+    name = do_mon_name_replacements(name);
     return name.empty() ? make_name() : name;
 }
 
@@ -1729,10 +1768,10 @@ mgen_data hepliaklqana_ancestor_gen_data()
     const monster_type type = you.props.exists(HEPLIAKLQANA_ALLY_TYPE_KEY) ?
         (monster_type)you.props[HEPLIAKLQANA_ALLY_TYPE_KEY].get_int() :
         MONS_ANCESTOR;
-    mgen_data mg(type, BEH_FRIENDLY, you.pos(), MHITYOU, MG_AUTOFOE);
-    mg.set_summoned(&you, 0, 0, GOD_HEPLIAKLQANA);
+    mgen_data mg(type, BEH_FRIENDLY, you.pos(), MHITYOU, MG_AUTOFOE,
+                 GOD_HEPLIAKLQANA);
     mg.hd = _hepliaklqana_ally_hd();
-    mg.hp = hepliaklqana_ally_hp();
+    mg.hp = hepliaklqana_ally_hp(type);
     mg.extra_flags |= MF_NO_REWARD;
     mg.mname = hepliaklqana_ally_name();
     mg.props[MON_GENDER_KEY]
@@ -1816,7 +1855,7 @@ void upgrade_hepliaklqana_ancestor(bool quiet_force)
         return; // assume nothing changes except at different HD
 
     const int old_mhp = ancestor->max_hit_points;
-    ancestor->max_hit_points = hepliaklqana_ally_hp();
+    ancestor->max_hit_points = hepliaklqana_ally_hp(ancestor->type);
     ancestor->props[KNOWN_MAX_HP_KEY] = ancestor->max_hit_points;
     ancestor->hit_points =
         div_rand_round(ancestor->hit_points * ancestor->max_hit_points,
@@ -1827,6 +1866,27 @@ void upgrade_hepliaklqana_ancestor(bool quiet_force)
         mprf("%s remembers more of %s old skill.",
              ancestor->name(DESC_YOUR, true).c_str(),
              ancestor->pronoun(PRONOUN_POSSESSIVE, true).c_str());
+
+        if (ancestor->type == MONS_ANCESTOR_ELEMENTALIST && old_hd < 13 && hd >= 13)
+        {
+            mprf("%s remembers how to cast %s spells more powerfully.",
+                    ancestor->name(DESC_YOUR, true).c_str(),
+                    ancestor->pronoun(PRONOUN_POSSESSIVE, true).c_str());
+        }
+
+        if (ancestor->type == MONS_ANCESTOR_KNIGHT && old_hd < 10 && hd >= 10)
+        {
+            mprf("%s remembers how to pin enemies in place with %s attacks.",
+                    ancestor->name(DESC_YOUR, true).c_str(),
+                    ancestor->pronoun(PRONOUN_POSSESSIVE, true).c_str());
+        }
+
+        if (ancestor->type == MONS_ANCESTOR_KNIGHT && old_hd < 16 && hd >= 16)
+        {
+            mprf("%s remembers the full extent of %s fortitude.",
+                ancestor->name(DESC_YOUR, true).c_str(),
+                ancestor->pronoun(PRONOUN_POSSESSIVE, true).c_str());
+        }
     }
 
     set_ancestor_spells(*ancestor, !quiet_force);
@@ -1897,8 +1957,8 @@ static weapon_type _hepliaklqana_weapon_type(monster_type mc, int HD)
         return HD < 16 ? WPN_DAGGER : WPN_QUICK_BLADE;
     case MONS_ANCESTOR_KNIGHT:
         return HD < 10 ? WPN_FLAIL : WPN_BROAD_AXE;
-    case MONS_ANCESTOR_BATTLEMAGE:
-        return HD < 13 ? WPN_QUARTERSTAFF : WPN_LAJATANG;
+    case MONS_ANCESTOR_ELEMENTALIST:
+        return WPN_STAFF;
     default:
         return NUM_WEAPONS; // should never happen
     }
@@ -1922,9 +1982,7 @@ static brand_type _hepliaklqana_weapon_brand(monster_type mc, int HD)
             return HD < 10 ?   SPWPN_NORMAL :
                    HD < 16 ?   SPWPN_FLAMING :
                                SPWPN_SPEED;
-        case MONS_ANCESTOR_BATTLEMAGE:
-            return HD < 13 ?   SPWPN_NORMAL :
-                               SPWPN_FREEZING;
+        case MONS_ANCESTOR_ELEMENTALIST:
         default:
             return SPWPN_NORMAL;
     }
@@ -1951,7 +2009,7 @@ void upgrade_hepliaklqana_weapon(monster_type mtyp, item_def &item)
     item.brand = _hepliaklqana_weapon_brand(mtyp,
                                             _hepliaklqana_ally_hd());
     item.plus = 0;
-    item.flags |= ISFLAG_KNOW_TYPE | ISFLAG_SUMMONED;
+    item.flags |= ISFLAG_IDENTIFIED | ISFLAG_SUMMONED;
 }
 
 /**
@@ -1996,7 +2054,7 @@ void upgrade_hepliaklqana_shield(const monster &ancestor, item_def &item)
     item.sub_type = shield_type;
     item.brand = _hepliaklqana_shield_ego(HD);
     item.plus = 0;
-    item.flags |= ISFLAG_KNOW_TYPE | ISFLAG_SUMMONED;
+    item.flags |= ISFLAG_IDENTIFIED | ISFLAG_SUMMONED;
     item.quantity = 1;
 }
 
@@ -2190,21 +2248,16 @@ void god_speaks(god_type god, const char *mesg)
 {
     ASSERT(!crawl_state.game_is_arena());
 
-    int orig_mon = env.mgrid(you.pos());
-
     monster fake_mon;
     fake_mon.type       = MONS_PROGRAM_BUG;
     fake_mon.mid        = MID_NOBODY;
     fake_mon.hit_points = 1;
     fake_mon.god        = god;
-    fake_mon.set_position(you.pos());
+    fake_mon.set_position({-1, -1});
     fake_mon.foe        = MHITYOU;
     fake_mon.mname      = "FAKE GOD MONSTER";
 
     mprf(MSGCH_GOD, god, "%s", do_mon_str_replacements(mesg, fake_mon).c_str());
-
-    fake_mon.reset();
-    env.mgrid(you.pos()) = orig_mon;
 }
 
 void religion_turn_start()
@@ -2230,6 +2283,7 @@ void dock_piety(int piety_loss, int penance, bool no_lecture)
 {
     static int last_piety_lecture   = -1;
     static int last_penance_lecture = -1;
+    god_type current_god = you.religion;
 
     if (piety_loss <= 0 && penance <= 0)
         return;
@@ -2253,9 +2307,7 @@ void dock_piety(int piety_loss, int penance, bool no_lecture)
         lose_piety(piety_loss);
     }
 
-    if (you.piety < 1)
-        excommunication();
-    else if (penance)       // only if still in religion
+    if (you.religion == current_god && penance)       // only if still in religion
     {
         if (last_penance_lecture != you.num_turns && !no_lecture)
         {
@@ -2272,7 +2324,8 @@ void dock_piety(int piety_loss, int penance, bool no_lecture)
 // Scales a piety number, applying modifiers (faith).
 int piety_scale(int piety)
 {
-    return piety + (you.faith() * div_rand_round(piety, 4));
+    return piety + (you.faith() * div_rand_round(piety, 4))
+            - (you.unrand_equipped(UNRAND_FORGEWARDEN) * div_rand_round(piety, 4));
 }
 
 /** Gain or lose piety to reach a certain value.
@@ -2297,7 +2350,7 @@ void set_piety(int piety)
     int diff;
     do
     {
-        diff = piety - you.piety;
+        diff = piety - you.raw_piety;
         if (diff > 0)
         {
             if (!gain_piety(diff, 1, false))
@@ -2309,160 +2362,119 @@ void set_piety(int piety)
     while (diff != 0);
 }
 
-static void _gain_piety_point()
+// Handle most state changes caused by piety increasing (including due to
+// Ostracism waning).
+static void _handle_piety_gain(int old_piety)
 {
-    // check to see if we owe anything first
-    if (player_under_penance(you.religion))
-    {
-        dec_penance(1);
-        return;
-    }
-    else if (you.gift_timeout > 0)
-    {
-        you.gift_timeout--;
-
-        // Slow down piety gain to account for the fact that gifts
-        // no longer have a piety cost for getting them.
-        if (!one_chance_in(4) && !you_worship(GOD_JIYVA)
-            && !you_worship(GOD_NEMELEX_XOBEH)
-            && !you_worship(GOD_ELYVILON)
-            && !you_worship(GOD_BEOGH))
-        {
-#ifdef DEBUG_PIETY
-            mprf(MSGCH_DIAGNOSTICS, "Piety slowdown due to gift timeout.");
-#endif
-            return;
-        }
-    }
-
-    // Increment our progress to the next companion resurrection, as well as
-    // next apostle challenge. (Note: Does NOT happen slower at higher piety.)
-    if (you_worship(GOD_BEOGH))
-    {
-        beogh_progress_resurrection(1);
-        you.props[BEOGH_CHALLENGE_PROGRESS_KEY].get_int() += 1;
-    }
-
-    // slow down gain at upper levels of piety
-    if (!you_worship(GOD_RU))
-    {
-        if (you.piety >= MAX_PIETY
-            || you.piety >= piety_breakpoint(5) && one_chance_in(3)
-            || you.piety >= piety_breakpoint(3) && one_chance_in(3))
-        {
-            do_god_gift();
-            return;
-        }
-    }
-    else
-    {
-        // Ru piety doesn't modulate or taper and Ru doesn't give gifts.
-        // Ru max piety is 160 (6*)
-        if (you.piety >= piety_breakpoint(5))
-            return;
-    }
-
-    int old_piety = you.piety;
-    // Apply hysteresis.
-    // piety_hysteresis is the amount of _loss_ stored up, so this
-    // may look backwards.
-    if (you.piety_hysteresis)
-        you.piety_hysteresis--;
-    else if (you.piety < MAX_PIETY)
-        you.piety++;
-
     if (piety_rank() > piety_rank(old_piety))
     {
         // Redraw piety display and, in case the best skill is Invocations,
         // redraw the god title.
         you.redraw_title = true;
 
-        const int rank = piety_rank();
-        take_note(Note(NOTE_PIETY_RANK, you.religion, rank));
+        const int new_rank = piety_rank();
+        take_note(Note(NOTE_PIETY_RANK, you.religion, new_rank));
 
-        // For messaging reasons, we want to get our ancestor before
-        // we get the associated recall / rename powers.
-        if (rank == rank_for_passive(passive_t::frail))
+        for (int rank = piety_rank(old_piety) + 1; rank <= new_rank; ++rank)
         {
-            calc_hp(); // adjust for frailty
-            // In exchange for your hp, you get an ancestor!
-            const mgen_data mg = hepliaklqana_ancestor_gen_data();
-            delayed_monster(mg);
-            simple_god_message(make_stringf(" forms a fragment of your life essence"
-                                            " into the memory of your ancestor, %s!",
-                                            mg.mname.c_str()).c_str());
-        }
-
-        for (const auto& power : get_god_powers(you.religion))
-        {
-
-            if (power.rank == rank
-                || power.rank == 7 && can_do_capstone_ability(you.religion))
+            // For messaging reasons, we want to get our ancestor before
+            // we get the associated recall / rename powers.
+            if (rank == rank_for_passive(passive_t::frail))
             {
-                power.display(true, "You can now %s.");
-#ifdef USE_TILE_LOCAL
-                tiles.layout_statcol();
-                redraw_screen();
-                update_screen();
-#endif
-                learned_something_new(HINT_NEW_ABILITY_GOD);
-            }
-        }
-        if (rank == rank_for_passive(passive_t::halo))
-            mprf(MSGCH_GOD, "A divine halo surrounds you!");
-        if (rank == rank_for_passive(passive_t::umbra))
-            mprf(MSGCH_GOD, "You are shrouded in an aura of darkness!");
-        if (rank == rank_for_passive(passive_t::jelly_regen))
-        {
-            simple_god_message(" begins accelerating your health and magic "
-                               "regeneration.");
-        }
-        if (rank == rank_for_passive(passive_t::sinv))
-            autotoggle_autopickup(false);
-        if (rank == rank_for_passive(passive_t::clarity))
-        {
-            // Inconsistent with donning amulets, but matches the
-            // message better and is not abusable.
-            you.duration[DUR_CONF] = 0;
-        }
-        if (rank >= rank_for_passive(passive_t::identify_items))
-            auto_id_inventory();
-
-        // TODO: add one-time ability check in have_passive
-        if (have_passive(passive_t::unlock_slime_vaults)
-            && can_do_capstone_ability(you.religion))
-        {
-            simple_god_message(" will now unseal the treasures of the "
-                               "Slime Pits.");
-            dlua.callfn("dgn_set_persistent_var", "sb",
-                        "fix_slime_vaults", true);
-            // If we're on Slime:$, pretend we just entered the level
-            // in order to bring down the vault walls.
-            if (level_id::current() == level_id(BRANCH_SLIME,
-                                                brdepth[BRANCH_SLIME]))
-            {
-                dungeon_events.fire_event(DET_ENTERED_LEVEL);
+                calc_hp(); // adjust for frailty
+                // In exchange for your hp, you get an ancestor!
+                const mgen_data mg = hepliaklqana_ancestor_gen_data();
+                delayed_monster(mg);
+                simple_god_message(make_stringf(" forms a fragment of your life essence"
+                                                " into the memory of your ancestor, %s!",
+                                                mg.mname.c_str()).c_str());
             }
 
-            you.one_time_ability_used.set(you.religion);
-        }
-        if (you_worship(GOD_HEPLIAKLQANA)
-            && rank == 2 && !you.props.exists(HEPLIAKLQANA_ALLY_TYPE_KEY))
-        {
-           god_speaks(you.religion,
-                      "You may now remember your ancestor's life.");
-        }
-        // Qualify for an immediate apostle challenge upon hitting 3* the first time
-        if (you_worship(GOD_BEOGH)
-            && rank == 2 && you.num_current_gifts[you.religion] == 0)
-        {
-            you.props[BEOGH_CHALLENGE_PROGRESS_KEY] = 25;
-            beogh_increase_orcification();
-        }
-        else if (you_worship(GOD_BEOGH) && rank == 5
-                 && you.props[ORCIFICATION_LEVEL_KEY].get_int() < 2)
-        {
-            beogh_increase_orcification();
+            for (const auto& power : get_god_powers(you.religion))
+            {
+                if (power.rank == rank
+                    || power.rank == 7 && rank == capstone_piety_rank(you.religion)
+                        && !you.one_time_ability_used[you.religion])
+                {
+                    power.display(true, "You can now %s.");
+    #ifdef USE_TILE_LOCAL
+                    tiles.layout_statcol();
+                    redraw_screen();
+                    update_screen();
+    #endif
+                    learned_something_new(HINT_NEW_ABILITY_GOD);
+                }
+            }
+            if (rank == rank_for_passive(passive_t::halo))
+                mprf(MSGCH_GOD, "A divine halo surrounds you!");
+            if (rank == rank_for_passive(passive_t::umbra))
+                mprf(MSGCH_GOD, "You are shrouded in an aura of darkness!");
+            if (rank == rank_for_passive(passive_t::jelly_regen))
+            {
+                simple_god_message(" begins accelerating your health and magic "
+                                "regeneration.");
+            }
+            if (rank == rank_for_passive(passive_t::see_unseen))
+                env.invis_knowledge.clear();
+            if (rank == rank_for_passive(passive_t::clarity))
+            {
+                // Inconsistent with donning amulets, but matches the
+                // message better and is not abusable.
+                you.duration[DUR_CONF] = 0;
+            }
+            if (rank >= rank_for_passive(passive_t::identify_items))
+                ash_id_inventory();
+
+            // TODO: add one-time ability check in have_passive
+            if (have_passive(passive_t::unlock_slime_vaults)
+                && can_do_capstone_ability(you.religion))
+            {
+                simple_god_message(" will now unseal the treasures of the "
+                                "Slime Pits.");
+                dlua.callfn("dgn_set_persistent_var", "sb",
+                            "fix_slime_vaults", true);
+                // If we're on Slime:$, pretend we just entered the level
+                // in order to bring down the vault walls.
+                if (level_id::current() == level_id(BRANCH_SLIME,
+                                                    brdepth[BRANCH_SLIME]))
+                {
+                    dungeon_events.fire_event(DET_ENTERED_LEVEL);
+                }
+
+                you.one_time_ability_used.set(you.religion);
+            }
+            if (you_worship(GOD_HEPLIAKLQANA)
+                && rank == 2 && !you.props.exists(HEPLIAKLQANA_ALLY_TYPE_KEY))
+            {
+            god_speaks(you.religion,
+                        "You may now remember your ancestor's life.");
+            }
+            // Qualify for an immediate apostle challenge upon hitting 3* the first time
+            if (you_worship(GOD_BEOGH)
+                && rank == 2 && you.num_current_gifts[you.religion] == 0)
+            {
+                you.props[BEOGH_CHALLENGE_PROGRESS_KEY] = 25;
+                beogh_increase_orcification();
+            }
+            else if (you_worship(GOD_BEOGH) && rank == 5
+                    && you.props[ORCIFICATION_LEVEL_KEY].get_int() < 2)
+            {
+                beogh_increase_orcification();
+            }
+
+            if (you_worship(GOD_MAKHLEB) && rank == 4
+                && !you.has_mutation(MUT_MAKHLEB_DESTRUCTION_GEH)
+                && !you.has_mutation(MUT_MAKHLEB_DESTRUCTION_COC)
+                && !you.has_mutation(MUT_MAKHLEB_DESTRUCTION_TAR)
+                && !you.has_mutation(MUT_MAKHLEB_DESTRUCTION_DIS))
+            {
+                mutation_type mut = random_choose(MUT_MAKHLEB_DESTRUCTION_GEH,
+                                                MUT_MAKHLEB_DESTRUCTION_COC,
+                                                MUT_MAKHLEB_DESTRUCTION_TAR,
+                                                MUT_MAKHLEB_DESTRUCTION_DIS);
+
+                perma_mutate(mut, 1, "Makhleb's blessing");
+            }
         }
     }
 
@@ -2490,8 +2502,65 @@ static void _gain_piety_point()
     if (have_passive(passive_t::halo) || have_passive(passive_t::umbra))
     {
         // Piety change affects halo / umbra radius.
-        invalidate_agrid(true);
+        invalidate_agrid();
     }
+}
+
+static void _gain_piety_point()
+{
+    // check to see if we owe anything first
+    if (player_under_penance(you.religion))
+    {
+        dec_penance(1);
+        you.piety_info.register_piety_gain(PG_EVENT_PENANCE_PAYMENT);
+        return;
+    }
+    else if (you.gift_timeout > 0)
+    {
+        you.gift_timeout--;
+
+        // Slow down Vehumet piety gain to control their gifting schedule.
+        if (!one_chance_in(4) && you_worship(GOD_VEHUMET))
+            return;
+    }
+
+    // Increment our progress to the next companion resurrection, as well as
+    // next apostle challenge. (Note: Does NOT happen slower at higher piety.)
+    if (you_worship(GOD_BEOGH))
+    {
+        beogh_progress_resurrection(1);
+        you.props[BEOGH_CHALLENGE_PROGRESS_KEY].get_int() += 1;
+    }
+
+    // slow down gain at upper levels of piety
+    if (!you_worship(GOD_RU))
+    {
+        if (you.raw_piety >= MAX_PIETY
+            || you.raw_piety >= piety_breakpoint(5) && x_chance_in_y(2, 5)
+            || you.raw_piety >= piety_breakpoint(3) && x_chance_in_y(2, 5))
+        {
+            PietyGainEvent event = (you.raw_piety >= MAX_PIETY
+                                    ? PG_EVENT_MAX_PIETY
+                                    : PG_EVENT_STEPDOWN);
+            you.piety_info.register_piety_gain(event);
+            do_god_gift();
+            return;
+        }
+    }
+    else
+    {
+        // Ru piety doesn't modulate or taper and Ru doesn't give gifts.
+        // Ru max piety is 160 (6*)
+        if (you.raw_piety >= piety_breakpoint(5))
+            return;
+    }
+
+    int old_piety = you.piety();
+    if (you.raw_piety < MAX_PIETY)
+        you.raw_piety++;
+
+    you.piety_info.register_piety_gain(PG_EVENT_TRUE_GAIN);
+    _handle_piety_gain(old_piety);
 
     do_god_gift();
 }
@@ -2529,51 +2598,24 @@ bool gain_piety(int original_gain, int denominator, bool should_scale_piety)
         _gain_piety_point();
     // Note down the first time you hit 6* piety with a given god,
     // excepting Ignis, since it's not really meaningful there.
-    if (you.piety > you.piety_max[you.religion] && !you_worship(GOD_IGNIS))
+    if (you.raw_piety > you.piety_max[you.religion] && !you_worship(GOD_IGNIS))
     {
-        if (you.piety >= piety_breakpoint(5)
+        if (you.raw_piety >= piety_breakpoint(5)
             && you.piety_max[you.religion] < piety_breakpoint(5))
         {
             mark_milestone("god.maxpiety", "became the Champion of "
                            + god_name(you.religion) + ".");
         }
-        you.piety_max[you.religion] = you.piety;
+        you.piety_max[you.religion] = you.raw_piety;
     }
     return true;
 }
 
-/** Reduce piety and handle side-effects.
- *
- * Appropriate for cases where the player has not sinned, but must lose piety
- * anyway, such as costs for abilities.
- *
- * @param pgn The precise amount of piety lost.
- */
-void lose_piety(int pgn)
+// Handle state changes caused by losing piety (including temporarily, through
+// Ostracism).
+static void _handle_piety_loss(int old_piety)
 {
-    if (pgn <= 0)
-        return;
-
-    const int old_piety = you.piety;
-
-    // Apply hysteresis.
-    const int old_hysteresis = you.piety_hysteresis;
-    you.piety_hysteresis = min<int>(PIETY_HYSTERESIS_LIMIT,
-                                    you.piety_hysteresis + pgn);
-    const int pgn_borrowed = (you.piety_hysteresis - old_hysteresis);
-    pgn -= pgn_borrowed;
-#ifdef DEBUG_PIETY
-    mprf(MSGCH_DIAGNOSTICS,
-         "Piety decreasing by %d (and %d added to hysteresis)",
-         pgn, pgn_borrowed);
-#endif
-
-    if (you.piety - pgn < 0)
-        you.piety = 0;
-    else
-        you.piety -= pgn;
-
-    // Don't bother printing out these messages if you're under
+        // Don't bother printing out these messages if you're under
     // penance, you wouldn't notice since all these abilities
     // are withheld.
     if (!player_under_penance()
@@ -2585,18 +2627,21 @@ void lose_piety(int pgn)
 
         const int old_rank = piety_rank(old_piety);
 
-        for (const auto& power : get_god_powers(you.religion))
+        for (int rank = old_rank; rank > piety_rank(); --rank)
         {
-            if (power.rank == old_rank
-                || power.rank == 7 && old_rank == 6
-                   && !you.one_time_ability_used[you.religion])
+            for (const auto& power : get_god_powers(you.religion))
             {
-                power.display(false, "You can no longer %s.");
+                if (power.rank == rank
+                    || power.rank == 7 && rank == capstone_piety_rank(you.religion)
+                        && !you.one_time_ability_used[you.religion])
+                {
+                    power.display(false, "You can no longer %s.");
 #if TAG_MAJOR_VERSION == 34
-                // Deactivate the toggle
-                if (power.abil == ABIL_SIF_MUNA_DIVINE_ENERGY)
-                    you.attribute[ATTR_DIVINE_ENERGY] = 0;
+                    // Deactivate the toggle
+                    if (power.abil == ABIL_SIF_MUNA_DIVINE_ENERGY)
+                        you.attribute[ATTR_DIVINE_ENERGY] = 0;
 #endif
+                }
             }
         }
 #ifdef USE_TILE_LOCAL
@@ -2614,9 +2659,6 @@ void lose_piety(int pgn)
             calc_hp(); // adjust for frailty
         }
     }
-
-    if (you.piety > 0 && you.piety <= 5)
-        learned_something_new(HINT_GOD_DISPLEASED);
 
     if (will_have_passive(passive_t::water_walk) && _need_water_walking()
         && !have_passive(passive_t::water_walk))
@@ -2644,110 +2686,45 @@ void lose_piety(int pgn)
         || will_have_passive(passive_t::umbra))
     {
         // Piety change affects halo / umbra radius.
-        invalidate_agrid(true);
+        invalidate_agrid();
     }
-
-    you.props[MIN_IGNIS_PIETY_KEY] = you.piety;
 }
 
-// Fedhas worshipers are on the hook for most plants and fungi
-//
-// If fedhas worshipers kill a protected monster they lose piety,
-// if they attack a friendly one they get penance,
-// if a friendly one dies they lose piety.
-static bool _fedhas_protects_species(monster_type mc)
-{
-    return mons_class_is_plant(mc)
-           && mons_class_holiness(mc) & MH_PLANT;
-}
-
-/// Whether fedhas would protect `target` from harm if called on to do so.
-bool fedhas_protects(const monster &target)
-{
-    return _fedhas_protects_species(mons_base_type(target));
-}
-
-/**
- * Does some god protect monster `target` from harm triggered by `agent`?
- * @param agent  The source of the damage. If nullptr, the damage has no source.
- *               (Currently, no god does protect in this case.)
- * @param target A monster that is the target of the damage.
- * @param quiet  If false, do messaging to indicate that target has escaped
- *               damage.
- * @return       Whether target should escape damage.
+/** Reduce piety and handle side-effects.
+ *
+ * Appropriate for cases where the player has not sinned, but must lose piety
+ * anyway, such as costs for abilities.
+ *
+ * @param pgn The precise amount of piety lost.
  */
-bool god_protects(const actor *agent, const monster &target, bool quiet)
+void lose_piety(int pgn)
 {
-    // The alignment check is to allow a penanced player to continue to fight
-    // hostiles that would otherwise be protected, in case what they angered can
-    // fight back
+    if (pgn <= 0)
+        return;
+    you.piety_info.register_piety_loss(pgn);
 
-    const bool aligned = agent
-        && ((agent->is_player()
-                ? target.friendly()
-                : mons_atts_aligned(target.attitude,
-                                    agent->as_monster()->attitude))
-            || target.neutral());
-    // XX does it matter whether this just checks fedhas vs.
-    // the shoot_through_plants passive
-    if (aligned
-        && ((agent->is_player() || agent->as_monster()->friendly())
-                        && have_passive(passive_t::shoot_through_plants)
-            || agent->is_monster() && agent->deity() == GOD_FEDHAS) // purely theoretical?
-        && fedhas_protects(target))
-    {
-        if (!quiet && you.can_see(target))
-        {
-            simple_god_message(
-                        make_stringf(" protects %s plant from harm.",
-                            agent->is_player() ? "your" : "a").c_str(),
-                        GOD_FEDHAS);
-        }
-        return true;
-    }
+    // Note that this is *not* using raw piety, since its purpose is to convey
+    // messages to the player when their piety rank has lowered, and this should
+    // be for their *effective* piety rank. (Otherwise you get situations like
+    // repeatedly reporting that the player has lost abilities that were already
+    // disabled due to Ostracism.)
+    const int old_piety = you.piety();
 
-    if (agent && agent->is_player()
-        && mons_is_hepliaklqana_ancestor(target.type))
-    {
-        // TODO: this message does not work very well for all sorts of attacks
-        // should this be a god message?
-        if (!quiet && you.can_see(target))
-            mprf("%s avoids your attack.", target.name(DESC_THE).c_str());
-        return true;
-    }
+    if (you.raw_piety - pgn < 0)
+        you.raw_piety = 0;
+    else
+        you.raw_piety -= pgn;
 
-    if (aligned
-        && agent->is_player()
-        && have_passive(passive_t::neutral_slimes)
-        && mons_is_slime(target))
-    {
-        if (!quiet && you.can_see(target))
-            simple_god_message(" protects your slime from harm.", GOD_JIYVA);
-        return true;
-    }
-    return false;
-}
+    if (you.raw_piety > 0 && you.raw_piety <= 5)
+        learned_something_new(HINT_GOD_DISPLEASED);
 
-/**
- * Does some god protect monster `target` from harm triggered by the player?
- * @param target A monster that is the target of the damage.
- * @param quiet  If false, do messaging to indicate that target has escaped
- *               damage.
- * @return       Whether target should escape damage.
- */
-bool god_protects(const monster &target, bool quiet)
-{
-    return god_protects(&you, target, quiet);
-}
+    if (you_worship(GOD_IGNIS))
+        you.props[MIN_IGNIS_PIETY_KEY] = you.raw_piety;
 
-bool god_protects(const monster *target, bool quiet)
-{
-    return target && god_protects(&you, *target, quiet);
-}
+    _handle_piety_loss(old_piety);
 
-bool god_protects(const actor *agent, const monster *target, bool quiet)
-{
-    return target && god_protects(agent, *target, quiet);
+    if (you.raw_piety < 1)
+        excommunication();
 }
 
 /// Whether Fedhas would set `target` to a neutral attitude
@@ -2827,29 +2804,63 @@ int initial_wrath_penance_for(god_type god)
 
 static void _ash_uncurse()
 {
-    bool uncursed = false;
-    // iterate backwards so we shatter a ring on the macabre finger
-    // necklace before the amulet
-    for (int eq_typ = NUM_EQUIP - 1; eq_typ >= EQ_FIRST_EQUIP; eq_typ--)
+    // Gather the cursed items up front as unequip_item() erases from
+    // you.equipment.items.
+    vector<item_def*> cursed;
+    for (player_equip_entry& entry : you.equipment.items)
     {
-        const int slot = you.equip[eq_typ];
-        if (slot == -1)
-            continue;
-        if (!you.inv[slot].cursed())
-            continue;
-        if (!uncursed)
+        item_def& item = entry.get_item();
+        // Deduplicate as some items appear multiple times in the list.
+        if (item.cursed()
+            && find(cursed.begin(), cursed.end(), &item) == cursed.end())
         {
-            mprf(MSGCH_GOD, GOD_ASHENZARI, "Your curses shatter.");
-            uncursed = true;
+            cursed.push_back(&item);
         }
-        unequip_item(static_cast<equipment_type>(eq_typ));
+    }
+
+    // Shattering a slot-granting item (eg the macabre finger necklace) can
+    // leave other worn items without a slot; pull those in too.
+    const size_t num_cursed = cursed.size();
+    handle_chain_removal(cursed, false);
+
+    if (num_cursed > 0)
+        mprf(MSGCH_GOD, GOD_ASHENZARI, "Your curses shatter.");
+    for (size_t i = 0; i < cursed.size(); ++i)
+    {
+        // The appended items lost their slot rather than their curse.
+        if (i >= num_cursed)
+            mprf("%s falls away from you.", cursed[i]->name(DESC_YOUR).c_str());
+        unequip_item(*cursed[i]);
+    }
+}
+
+static void _jiyva_remove_slime_mutations()
+{
+    bool slimy = false;
+    string reason = "the all-consuming vengeance of Jiyva";
+    for (int i = 0; i < NUM_MUTATIONS; ++i)
+    {
+        if (is_slime_mutation(static_cast<mutation_type>(i))
+            && you.has_mutation(static_cast<mutation_type>(i)))
+        {
+            if (!slimy)
+            {
+                slimy = true;
+                simple_god_message(" gift of slime is revoked.", true, GOD_JIYVA);
+            }
+            // XXX: replicates _god_wrath_name()
+            while (delete_single_mutation_level(static_cast<mutation_type>(i), reason, true));
+            delete_mutation(static_cast<mutation_type>(i),
+                            reason, true, false, true);
+        }
     }
 }
 
 int excom_xp_docked()
 {
-    return exp_needed(min<int>(you.max_level, 27) + 1)
-         - exp_needed(min<int>(you.max_level, 27));
+    const int max_xl = you.get_max_xl();
+    return exp_needed(min<int>(you.max_level, max_xl) + 1)
+         - exp_needed(min<int>(you.max_level, max_xl));
 }
 
 void excommunication(bool voluntary, god_type new_god)
@@ -2862,7 +2873,7 @@ void excommunication(bool voluntary, god_type new_god)
     const bool had_umbra      = have_passive(passive_t::umbra);
     const bool had_water_walk = have_passive(passive_t::water_walk);
     const bool had_stat_boost = have_passive(passive_t::stat_boost);
-    const int  old_piety      = you.piety;
+    const int  old_piety      = you.raw_piety;
 
     god_acting gdact(old_god, true);
 
@@ -2870,8 +2881,7 @@ void excommunication(bool voluntary, god_type new_god)
 
     you.duration[DUR_PIETY_POOL] = 0; // your loss
     you.duration[DUR_RECITE] = 0;
-    you.piety = 0;
-    you.piety_hysteresis = 0;
+    you.raw_piety = 0;
 
     // so that the player isn't punished for "switching" between good gods via aX
     if (is_good_god(old_god) && voluntary)
@@ -2888,6 +2898,14 @@ void excommunication(bool voluntary, god_type new_god)
     you.num_current_gifts[old_god] = 0;
 
     you.religion = GOD_NO_GOD;
+
+    you.piety_info.register_excommunication();
+
+    if (best_skill(SK_FIRST_SKILL, SK_LAST_SKILL) == SK_INVOCATIONS
+       && you.attribute[ATTR_TRAITOR] == 0)
+    {
+        you.attribute[ATTR_TRAITOR] = static_cast<int>(old_god);
+    }
 
     you.redraw_title = true;
 
@@ -2909,24 +2927,24 @@ void excommunication(bool voluntary, god_type new_god)
     update_whereis();
 
     if (old_god == GOD_IGNIS)
-        simple_god_message(" blazes with a vengeful fury!", old_god);
+        simple_god_message(" blazes with a vengeful fury!", false, old_god);
     else if (god_hates_your_god(old_god, new_god))
     {
         simple_god_message(
             make_stringf(" does not appreciate desertion%s!",
                          _god_hates_your_god_reaction(old_god, new_god).c_str()).c_str(),
-            old_god);
+            false, old_god);
     }
 
     if (had_halo)
     {
         mprf(MSGCH_GOD, old_god, "Your divine halo fades away.");
-        invalidate_agrid(true);
+        invalidate_agrid();
     }
     if (had_umbra)
     {
         mprf(MSGCH_GOD, old_god, "Your aura of darkness fades away.");
-        invalidate_agrid(true);
+        invalidate_agrid();
     }
     // You might have lost water walking at a bad time...
     if (had_water_walk && _need_water_walking())
@@ -2951,7 +2969,10 @@ void excommunication(bool voluntary, god_type new_god)
         yred_end_blasphemy();
         for (monster_iterator mi; mi; ++mi)
             if (is_yred_undead_follower(**mi))
-                monster_die(**mi, KILL_DISMISSED, NON_MONSTER);
+            {
+                // Bound souls should still drop their equipment
+                monster_die(**mi, KILL_RESET_KEEP_ITEMS, NON_MONSTER);
+            }
         remove_all_companions(GOD_YREDELEMNUL);
         add_daction(DACT_OLD_CHARMD_SOULS_POOF);
         break;
@@ -2962,18 +2983,19 @@ void excommunication(bool voluntary, god_type new_god)
         break;
 
     case GOD_MAKHLEB:
-        dismiss_divine_allies_fineff::schedule(GOD_MAKHLEB);
+        schedule_dismiss_divine_allies_fineff(GOD_MAKHLEB);
+        if (you.form == transformation::slaughter)
+            untransform();
         break;
 
     case GOD_TROG:
         if (you.duration[DUR_TROGS_HAND])
             trog_remove_trogs_hand();
-        dismiss_divine_allies_fineff::schedule(GOD_TROG);
-        you.skills_to_show.insert(SK_SPELLCASTING);
+        schedule_dismiss_divine_allies_fineff(GOD_TROG);
         break;
 
     case GOD_BEOGH:
-        simple_god_message("'s voice booms out: Traitor to your kin!", old_god);
+        simple_god_message(" voice booms out: Traitor to your kin!", true, old_god);
         mprf(MSGCH_MONSTER_ENCHANT, "All of your followers decide to abandon you.");
 
         add_daction(DACT_ALLY_BEOGH);
@@ -2983,9 +3005,9 @@ void excommunication(bool voluntary, god_type new_god)
         // (This will let a hostile apostle stay around, but that is intentional)
         you.duration[DUR_BEOGH_DIVINE_CHALLENGE] = 0;
         you.duration[DUR_BLOOD_FOR_BLOOD] = 0;
-        you.duration[DUR_BEOGH_SEEKING_VENGEANCE] = 0;
         you.duration[DUR_BEOGH_CAN_RECRUIT] = 0;
-        add_daction(DACT_BEOGH_VENGEANCE_CLEANUP);
+        if (you.duration[DUR_BEOGH_SEEKING_VENGEANCE])
+            beogh_end_vengeance();
 
         env.level_state |= LSTATE_BEOGH;
         break;
@@ -3007,9 +3029,9 @@ void excommunication(bool voluntary, god_type new_god)
 
     case GOD_SHINING_ONE:
         if (you.duration[DUR_DIVINE_SHIELD])
-            tso_remove_divine_shield();
+            you.duration[DUR_DIVINE_SHIELD] = 0;
 
-        dismiss_divine_allies_fineff::schedule(GOD_SHINING_ONE);
+        schedule_dismiss_divine_allies_fineff(GOD_SHINING_ONE);
         break;
 
     case GOD_ZIN:
@@ -3038,6 +3060,8 @@ void excommunication(bool voluntary, god_type new_god)
             mprf(MSGCH_MONSTER_ENCHANT, "All of your fellow slimes turn on you.");
             add_daction(DACT_ALLY_SLIME);
         }
+
+        _jiyva_remove_slime_mutations();
         break;
 
     case GOD_FEDHAS:
@@ -3055,11 +3079,16 @@ void excommunication(bool voluntary, god_type new_god)
         break;
 
     case GOD_DITHMENOS:
-        if (you.form == transformation::shadow)
-            untransform();
         break;
 
     case GOD_GOZAG:
+    {
+        const int fee = you.gold / 2;
+        if (fee > 0)
+        {
+            mprf(MSGCH_GOD, "Gozag exacts a cancellation fee of %d gold.", fee);
+            you.del_gold(fee);
+        }
         if (you.attribute[ATTR_GOZAG_SHOPS_CURRENT])
         {
             mprf(MSGCH_GOD, old_god, "Your funded stores close, unable to pay "
@@ -3071,9 +3100,10 @@ void excommunication(bool voluntary, god_type new_god)
             branch_bribe[it->id] = 0;
         add_daction(DACT_BRIBE_TIMEOUT);
         add_daction(DACT_REMOVE_GOZAG_SHOPS);
-        shopping_list.remove_dead_shops();
+        shopping_list.remove_gozag_shops();
         you.exp_docked[old_god] = excom_xp_docked();
         you.exp_docked_total[old_god] = you.exp_docked[old_god];
+    }
         break;
 
     case GOD_QAZLAL:
@@ -3115,7 +3145,8 @@ void excommunication(bool voluntary, god_type new_god)
 #endif
 
     case GOD_CHEIBRIADOS:
-        simple_god_message(" continues to slow your movements.", old_god);
+        simple_god_message(" continues to slow your movements.", false,
+                           old_god);
         break;
 
     case GOD_HEPLIAKLQANA:
@@ -3138,11 +3169,12 @@ void excommunication(bool voluntary, god_type new_god)
         if (you.duration[DUR_FINESSE])
             okawaru_remove_finesse();
         if (player_in_branch(BRANCH_ARENA))
-            okawaru_end_duel();
+            okawaru_end_duel(true);
         break;
 
     case GOD_IGNIS:
-        simple_god_message(" burns away your resistance to fire.", old_god);
+        simple_god_message(" burns away your resistance to fire.", false,
+                           old_god);
         if (you.duration[DUR_FIERY_ARMOUR])
         {
             you.duration[DUR_FIERY_ARMOUR] = 0;
@@ -3161,6 +3193,12 @@ void excommunication(bool voluntary, god_type new_god)
             ru_reset_sacrifice_timer();
         break;
 
+    case GOD_XOM:
+        if (you.attribute[ATTR_XOM_BLESSING])
+            mpr(xom_remove_blessing());
+        xom_remove_guardians();
+        break;
+
     default:
         break;
     }
@@ -3177,10 +3215,6 @@ void excommunication(bool voluntary, god_type new_god)
     learned_something_new(HINT_EXCOMMUNICATE,
                           coord_def((int)new_god, old_piety));
 
-    for (ability_type abil : get_god_abilities())
-        you.skills_to_hide.insert(abil_skill(abil));
-
-    update_can_currently_train();
     reset_training();
 
     // Perhaps we abandoned Trog with everything but Spellcasting maxed out.
@@ -3189,7 +3223,7 @@ void excommunication(bool voluntary, god_type new_god)
 
 void nemelex_death_message()
 {
-    const int rank = min(random2(you.piety) / 30, 2);
+    const int rank = min(random2(you.raw_piety) / 30, 2);
 
     static const char *messages[NUM_PIETY_GAIN] =
     {
@@ -3215,7 +3249,8 @@ bool god_hates_attacking_friend(god_type god, const monster& fr)
 
     monster_type species = fr.mons_species();
 
-    if (mons_is_object(species))
+    // Nobody minds you hurting inanimate objects
+    if ((fr.holiness() & MH_NONLIVING) && mons_intel(fr) == I_BRAINLESS)
         return false;
     switch (god)
     {
@@ -3230,13 +3265,42 @@ bool god_hates_attacking_friend(god_type god, const monster& fr)
     }
 }
 
-static bool _transformed_player_can_join_god(god_type which_god)
+bool god_forbids_form(god_type which_god, transformation which_trans)
 {
-    if (which_god == GOD_ZIN && you.form != transformation::none)
-        return false; // zin hates everything
+    if (which_god == GOD_ZIN && which_trans != transformation::none)
+        return true; // zin hates everything
 
-    if (is_good_god(which_god) && you.form == transformation::death)
+    if (is_good_god(which_god)
+        && get_form(which_trans)->undead_state != US_ALIVE)
+    {
+        return true;
+    }
+
+    if (which_god == GOD_OKAWARU && which_trans == transformation::hive)
+        return true;
+
+    if (which_god == GOD_TROG
+        && (which_trans == transformation::vision
+            || which_trans == transformation::jademantle))
+    {
+        return true;
+    }
+
+    return false;
+}
+
+bool transformed_player_can_join_god(god_type which_god)
+{
+    if (god_forbids_form(which_god, you.form))
         return false;
+
+    // Check our talisman rather than our form, as we are not allowed to
+    // join a god when our form is masked by a polymorph.
+    if (you.active_talisman()
+        && god_forbids_form(which_god, form_for_talisman(*you.active_talisman())))
+    {
+        return false;
+    }
 
     return true;
 }
@@ -3265,6 +3329,7 @@ static bool _god_rejects_loveless(god_type god)
     case GOD_HEPLIAKLQANA:
     case GOD_FEDHAS:
     case GOD_YREDELEMNUL:
+    case GOD_XOM:
         return true;
     default:
         return false;
@@ -3272,69 +3337,126 @@ static bool _god_rejects_loveless(god_type god)
 }
 
 /**
- * Return true if the player can worship which_god.
+ * Why can the player not worship which_god?
  *
- * @param which_god  god to query
- * @param temp       If true (default), test if you can worship which_god now.
- *                   If false, test if you may ever be able to worship the god.
- * @return           Whether you can worship which_god.
+ * @param which_god    god to query
+ * @param include_temp If true (default), test if you can worship which_god
+ *                     now.
+ *                     If false, test if you may ever be able to worship the
+ *                     god.
+ * @param check_gear   If true (default), test items and forms.
+ * @return             A complete, ready-to-print message (including the god's
+ *                     name) explaining why worship is refused, or the empty
+ *                     string if the player can worship which_god.
  */
-bool player_can_join_god(god_type which_god, bool temp)
+string cannot_join_god_reason(god_type which_god, bool include_temp, bool check_gear)
 {
-    if (you.has_mutation(MUT_FORLORN))
-        return false;
+    const string god = god_speaker(which_god);
 
-    if (is_good_god(which_god) && you.undead_or_demonic(temp))
-        return false;
-
-    if (you.has_mutation(MUT_INNATE_CASTER)
-        && (which_god == GOD_SIF_MUNA
-            || which_god == GOD_VEHUMET
-            || which_god == GOD_KIKUBAAQUDGHA))
+    // Only check permanent statuses here, as we will have more specific
+    // messages for e.g. temporary forms further down.
+    if (you.has_mutation(MUT_FORLORN)
+        || (is_good_god(which_god) && you.undead_or_demonic(false))
+        || (you.has_mutation(MUT_INNATE_CASTER)
+            && (which_god == GOD_SIF_MUNA
+                || which_god == GOD_VEHUMET
+                || which_god == GOD_KIKUBAAQUDGHA)))
     {
-        return false;
+        return god + " does not accept worship from those such as you!";
     }
 
-    if (which_god == GOD_GOZAG && temp && you.gold < gozag_service_fee())
-        return false;
+    if (which_god == GOD_GOZAG && include_temp && you.gold < gozag_service_fee())
+    {
+        const int fee = gozag_service_fee();
+        string reason = god + " does not accept service from beggars like you! ";
+        if (you.gold == 0)
+        {
+            reason += make_stringf("The service fee for joining is currently %d"
+                                   " gold; you have none.", fee);
+        }
+        else
+        {
+            reason += make_stringf("The service fee for joining is currently %d"
+                                   " gold; you only have %d.", fee, you.gold);
+        }
+        return reason;
+    }
 
-    if (you.get_base_mutation_level(MUT_NO_LOVE, true, temp, temp)
+    if (you.get_base_mutation_level(MUT_NO_LOVE, true, include_temp, include_temp)
         && _god_rejects_loveless(which_god))
     {
-        return false;
+        return god + " does not accept worship from the loveless!";
     }
 
-    return !temp || _transformed_player_can_join_god(which_god);
+    if (include_temp && !transformed_player_can_join_god(which_god) && check_gear)
+    {
+        if (which_god == GOD_OKAWARU)
+        {
+            return god + " says: You must forswear the aid of any and all before"
+                         " you are fit to worship.";
+        }
+        return god + " says: How dare you approach in such a loathsome form!";
+    }
+
+    // You can't join a god while wearing gear they hate.
+    if (include_temp && check_gear)
+    {
+        vector<string> hated;
+        for (item_def* item : you.equipment.get_slot_items(SLOT_ALL_EQUIPMENT, true))
+            if (god_forbids_item(*item, which_god))
+                hated.push_back(item->name(DESC_YOUR, false, false, false));
+        if (!hated.empty())
+        {
+            return god + " will not accept your worship while you use "
+                   + comma_separated_line(hated.begin(), hated.end(), " or ")
+                   + ".";
+        }
+    }
+
+    return "";
+}
+
+/**
+ * Return true if the player can worship which_god.
+ *
+ * @param which_god    god to query
+ * @param include_temp If true (default), test if you can worship which_god
+ *                     now.
+ *                     If false, test if you may ever be able to worship the
+ *                     god.
+ * @return             Whether you can worship which_god.
+ */
+bool player_can_join_god(god_type which_god, bool include_temp)
+{
+    return cannot_join_god_reason(which_god, include_temp).empty();
 }
 
 // Handle messaging and identification for items/equipment on conversion.
 static void _god_welcome_handle_gear()
 {
     // Check for amulets of faith.
-    item_def *amulet = you.slot_item(EQ_AMULET, false);
-    if (amulet && amulet->sub_type == AMU_FAITH
-        && !you.has_mutation(MUT_FAITH)
-        && ignore_faith_reason().empty())
+    if (!you.has_mutation(MUT_FAITH) && ignore_faith_reason().empty()
+        && you.wearing_jewellery(AMU_FAITH))
     {
         mprf(MSGCH_GOD, "Your amulet flashes!");
         flash_view_delay(UA_PLAYER, god_colour(you.religion), 300);
     }
 
     if (have_passive(passive_t::identify_items))
-        auto_id_inventory();
+        ash_id_inventory();
 
     if (have_passive(passive_t::detect_portals))
         ash_detect_portals(true);
 
-    // Give a reminder to remove any disallowed equipment.
-    for (int i = EQ_FIRST_EQUIP; i < NUM_EQUIP; i++)
+    if (you.props.exists(PARAGON_WEAPON_KEY))
     {
-        const item_def* item = you.slot_item(static_cast<equipment_type>(i));
-        if (item && god_hates_item(*item))
+        item_def wpn = you.props[PARAGON_WEAPON_KEY].get_item();
+        if (god_forbids_item(wpn))
         {
-            mprf(MSGCH_GOD, "%s warns you to remove %s.",
-                 uppercase_first(god_name(you.religion)).c_str(),
-                 item->name(DESC_YOUR, false, false, false).c_str());
+            mprf(MSGCH_GOD, "%s removes the imprint of %s from your paragon.",
+                 god_name(you.religion).c_str(),
+                 wpn.name(DESC_THE).c_str());
+            you.props.erase(PARAGON_WEAPON_KEY);
         }
     }
 
@@ -3373,13 +3495,6 @@ void set_god_ability_slots()
 {
     ASSERT(!you_worship(GOD_NO_GOD));
 
-    if (find(begin(you.ability_letter_table), end(you.ability_letter_table),
-             ABIL_RENOUNCE_RELIGION) == end(you.ability_letter_table)
-        && you.ability_letter_table[letter_to_index('X')] == ABIL_NON_ABILITY)
-    {
-        you.ability_letter_table[letter_to_index('X')] = ABIL_RENOUNCE_RELIGION;
-    }
-
     // Clear out other god invocations.
     for (ability_type& slot : you.ability_letter_table)
     {
@@ -3387,8 +3502,6 @@ void set_god_ability_slots()
         {
             if (slot == ABIL_NON_ABILITY)
                 break;
-            if (*it == you.religion)
-                continue;
             for (const god_power& power : get_all_god_powers()[*it])
                 if (slot == power.abil)
                     slot = ABIL_NON_ABILITY;
@@ -3401,8 +3514,13 @@ void set_god_ability_slots()
     for (const god_power& power : get_all_god_powers()[you.religion])
     {
         if (power.abil != ABIL_NON_ABILITY
-            // hep ident goes to G, so don't take b for it (hack alert)
+            // Skip abilities that get assigned letters elsewhere. We only
+            // need to do this for abilities that are not the last powers
+            // in their gods list.
             && power.abil != ABIL_HEPLIAKLQANA_IDENTITY
+            && power.abil != ABIL_HEPLIAKLQANA_TYPE_KNIGHT
+            && power.abil != ABIL_HEPLIAKLQANA_TYPE_ELEMENTALIST
+            && power.abil != ABIL_HEPLIAKLQANA_TYPE_HEXER
             && find(begin(you.ability_letter_table),
                     end(you.ability_letter_table), power.abil)
                == end(you.ability_letter_table)
@@ -3434,6 +3552,11 @@ static void _apply_monk_bonus()
         // two curses in (somewhat) rapid succession
         ashenzari_offer_new_curse();
         you.props[ASHENZARI_CURSE_PROGRESS_KEY] = 19;
+    }
+    else if (you_worship(GOD_XOM))
+    {
+        xom_take_action(XOM_GOOD_JOKE_CONSUMABLE, 0);
+        xom_give_blessing();
     }
     else if (you_worship(GOD_USKAYAW))  // Gaining piety past this point does nothing
         gain_piety(15, 1, false);       // of value with this god and looks weird.
@@ -3467,7 +3590,7 @@ static void _transfer_good_god_piety()
                                                "become a bug"),
                                         god_name(you.religion).c_str()).c_str(),
 
-                           old_god);
+                           false, old_god);
     }
 
     // Give a piety bonus when switching between good gods, or back to the
@@ -3519,7 +3642,7 @@ static void _check_good_god_wrath(god_type old_god)
         const string wrath_message
             = make_stringf(" says: %s!",
                            _good_god_wrath_message(good_god).c_str());
-        simple_god_message(wrath_message.c_str(), good_god);
+        simple_god_message(wrath_message.c_str(), false, good_god);
         set_penance_xp_timeout();
     }
 }
@@ -3546,22 +3669,14 @@ static void _set_initial_god_piety()
 
     switch (you.religion)
     {
-    case GOD_XOM:
-        // Xom uses piety and gift_timeout differently.
-        you.piety = HALF_MAX_PIETY;
-        you.gift_timeout = random2(40) + random2(40);
-        break;
-
     case GOD_ASHENZARI:
-        you.piety = ASHENZARI_BASE_PIETY;
-        you.piety_hysteresis = 0;
+        you.raw_piety = ASHENZARI_BASE_PIETY;
         you.gift_timeout = 0;
         initialize_ashenzari_props();
         break;
 
     case GOD_RU:
-        you.piety = 10; // one moderate sacrifice should get you to *.
-        you.piety_hysteresis = 0;
+        you.raw_piety = 10; // one moderate sacrifice should get you to *.
         you.gift_timeout = 0;
 
         // I'd rather this be in on_join(), but then it overrides the
@@ -3582,21 +3697,21 @@ static void _set_initial_god_piety()
         // Don't allow leaving & rejoining to reset piety
         // XXX: maybe this logic should all be in on_join?
         if (you.props.exists(MIN_IGNIS_PIETY_KEY))
-            you.piety = you.props[MIN_IGNIS_PIETY_KEY].get_int();
+            you.raw_piety = you.props[MIN_IGNIS_PIETY_KEY].get_int();
         else
-            you.piety = 130; // matches zealot with ecu bonus
-        you.piety_hysteresis = 0;
+            you.raw_piety = 130; // matches zealot with ecu bonus
         you.gift_timeout = 0;
         break;
 
     default:
-        you.piety = 15; // to prevent near instant excommunication
+        you.raw_piety = 15; // to prevent near instant excommunication
         if (you.piety_max[you.religion] < 15)
             you.piety_max[you.religion] = 15;
-        you.piety_hysteresis = 0;
         you.gift_timeout = 0;
         break;
     }
+
+    maybe_clear_traitor(you.religion);
 
     // Tutorial needs berserk usable.
     if (crawl_state.game_is_tutorial())
@@ -3642,28 +3757,21 @@ static void _join_gozag()
         ;
 #endif
     }
-
-    // Move gold to top of piles.
-    add_daction(DACT_GOLD_ON_TOP);
 }
 
 static void _join_okawaru()
 {
-    bool needs_message = false;
+    bool did_message = false;
     for (monster_iterator mi; mi; ++mi)
     {
-        if (mi->is_summoned()
-            && mi->summoner == MID_PLAYER
-            && mi->friendly())
+        if (mi->was_created_by(you) && mons_can_hate(mi->type))
         {
-            mon_enchant abj = mi->get_ench(ENCH_ABJ);
-            abj.duration = 0;
-            mi->update_ench(abj);
-            needs_message = true;
+            if (!did_message)
+                mpr("Your summoned allies are dismissed!");
+            monster_die(**mi, KILL_TIMEOUT, NON_MONSTER);
+            did_message = true;
         }
     }
-    if (needs_message)
-        mpr("Your summoned allies are dismissed!");
 }
 
 /// Setup when joining the sacred cult of Ru.
@@ -3681,7 +3789,6 @@ void join_trog_skills()
 {
     if (!you.has_mutation(MUT_DISTRIBUTED_TRAINING))
         set_magic_training(TRAINING_DISABLED);
-    you.skills_to_hide.insert(SK_SPELLCASTING);
 }
 
 // Setup for joining the orderly ascetics of Zin.
@@ -3717,6 +3824,59 @@ static void _join_cheibriados()
     notify_stat_change();
 }
 
+static void _join_makhleb()
+{
+    // Re-active our Mark, if we gained one, then abandoned and rejoined.
+    if (!makhleb_mark_name().empty())
+        mprf("Your %s burns with power once more.", makhleb_mark_name().c_str());
+
+    makhleb_initialize_marks();
+}
+
+string makhleb_mark_name()
+{
+    for (int i = 0; i < NUM_MUTATIONS; i++)
+    {
+        if (you.innate_mutation[i] && is_makhleb_mark((mutation_type)i))
+            return mutation_name((mutation_type)i);
+    }
+
+    return "";
+}
+
+// Initialize what Marks the player will eventually the offered.
+void makhleb_initialize_marks()
+{
+    vector<mutation_type> muts =
+    {
+        MUT_MAKHLEB_MARK_HAEMOCLASM,
+        MUT_MAKHLEB_MARK_LEGION,
+        MUT_MAKHLEB_MARK_CARNAGE,
+        MUT_MAKHLEB_MARK_ANNIHILATION,
+        MUT_MAKHLEB_MARK_TYRANT,
+        MUT_MAKHLEB_MARK_CELEBRANT,
+        MUT_MAKHLEB_MARK_EXECUTION,
+        MUT_MAKHLEB_MARK_ATROCITY,
+        MUT_MAKHLEB_MARK_FANATIC,
+    };
+    shuffle_array(muts);
+
+    CrawlVector& marks = you.props[MAKHLEB_OFFERED_MARKS_KEY].get_vector();
+    for (int i = 0; i < 3; ++i)
+        marks.push_back(muts[i]);
+}
+
+static void _join_xom()
+{
+    // Guarantee the first few explore actions are positive.
+    you.gift_timeout = 4;
+
+    you.attribute[ATTR_XOM_BLESSING_TIMER] = 80;
+
+    if (you.experience_level <= 9)
+        you.props[XOM_EARLY_JOIN_KEY] = true;
+}
+
 /// What special things happen when you join a god?
 static const map<god_type, function<void ()>> on_join = {
     { GOD_BEOGH, update_player_symbol },
@@ -3740,7 +3900,9 @@ static const map<god_type, function<void ()>> on_join = {
     { GOD_RU, _join_ru },
     { GOD_TROG, join_trog_skills },
     { GOD_ZIN, _join_zin },
-    { GOD_JIYVA, []() { you.redraw_armour_class = true; /* slime wall immunity */ }}
+    { GOD_MAKHLEB, _join_makhleb },
+    { GOD_JIYVA, []() { you.redraw_armour_class = true; /* slime wall immunity */ }},
+    { GOD_XOM, _join_xom },
 };
 
 static void _print_good_god_brand_changes(item_def *weapon, bool joining_good)
@@ -3775,7 +3937,7 @@ void join_religion(god_type which_god)
     if (you.previous_good_god == GOD_NO_GOD)
     {
         you.previous_good_god = old_god;
-        you.saved_good_god_piety = you.piety;
+        you.saved_good_god_piety = you.raw_piety;
         // doesn't matter if old_god isn't actually a good god; we check later
         // and then wipe it at the end of the function regardless
     }
@@ -3788,17 +3950,20 @@ void join_religion(god_type which_god)
     you.religion = static_cast<god_type>(which_god);
     set_god_ability_slots();    // remove old god's slots, reserve new god's
 
-    mark_milestone("god.worship", "became a worshipper of "
-                   + god_name(you.religion) + ".");
-    take_note(Note(NOTE_GET_GOD, you.religion));
-
+    // included in default force_more_message
     simple_god_message(make_stringf(" welcomes you%s!",
                                     you.worshipped[which_god] ? " back"
                                                               : "").c_str());
-    // included in default force_more_message
     update_whereis();
 
+    take_note(Note(NOTE_GET_GOD, you.religion));
+
     _set_initial_god_piety();
+
+    // Only mark the milestone now that piety has been set due to invo titles.
+    mark_milestone("god.worship", "became a worshipper of "
+                   + god_name(you.religion) + ".");
+    you.piety_info.register_join();
 
     const function<void ()> *join_effect = map_find(on_join, you.religion);
     if (join_effect != nullptr)
@@ -3831,11 +3996,13 @@ void join_religion(god_type which_god)
             if (power.rank <= 0)
                 power.display(true, "You can now %s.");
 
-    // Allow training all divine ability skills immediately.
-    vector<ability_type> abilities = get_god_abilities();
-    for (ability_type abil : abilities)
-        you.skills_to_show.insert(abil_skill(abil));
-    update_can_currently_train();
+    // Vehumet gifts a level one spell immediately.
+    if (you_worship(GOD_VEHUMET))
+        do_god_gift();
+
+    // Divine ability skills become trainable (and shown by default) now that
+    // we have a god; recompute training in case that changed anything.
+    reset_training();
 
     // now that you have a god, you can't save any piety from your prev god
     you.previous_good_god = GOD_NO_GOD;
@@ -3868,17 +4035,19 @@ void god_pitch(god_type which_god)
     // return, or not allow worshippers from other religions. - bwr
 
     // Gods can be racist...
-    if (!player_can_join_god(which_god))
+    string rejection_message = cannot_join_god_reason(which_god);
+    if (!rejection_message.empty())
     {
         you.turn_is_over = false;
-        print_god_rejection(which_god);
+        mprf(MSGCH_GOD, "%s", rejection_message.c_str());
         return;
     }
 
-    if (which_god == GOD_LUGONU && you.penance[GOD_LUGONU])
+    if (!is_good_god(which_god) && you.penance[which_god])
     {
         you.turn_is_over = false;
-        simple_god_message(" refuses to forgive you so easily!", which_god);
+        simple_god_message(" refuses to forgive you so easily!", false,
+                           which_god);
         return;
     }
 
@@ -3890,43 +4059,6 @@ void god_pitch(god_type which_god)
         redraw_screen();
         update_screen();
     }
-}
-
-void print_god_rejection(god_type which_god)
-{
-
-    if (which_god == GOD_GOZAG)
-    {
-        simple_god_message(" does not accept service from beggars like you!",
-                           which_god);
-        const int fee = gozag_service_fee();
-        if (you.gold == 0)
-        {
-            mprf("The service fee for joining is currently %d gold; you have"
-                 " none.", fee);
-        }
-        else
-        {
-            mprf("The service fee for joining is currently %d gold; you only"
-                 " have %d.", fee, you.gold);
-        }
-        return;
-    }
-    if (you.get_mutation_level(MUT_NO_LOVE) && _god_rejects_loveless(which_god))
-    {
-        simple_god_message(" does not accept worship from the loveless!",
-                           which_god);
-        return;
-    }
-    if (!_transformed_player_can_join_god(which_god))
-    {
-        simple_god_message(" says: How dare you approach in such a loathsome "
-                           "form!", which_god);
-        return;
-    }
-
-    simple_god_message(" does not accept worship from those such as you!",
-                       which_god);
 }
 
 /** Ask the user for a god by name.
@@ -4022,16 +4154,6 @@ bool god_hates_your_god(god_type god, god_type your_god)
 
 bool god_hates_killing(god_type god, const monster& mon)
 {
-    if (invalid_monster(&mon))
-        return false;
-    // Must be at least a creature of sorts. Smacking down an enchanted
-    // weapon or disrupting a lightning doesn't count. Technically, this
-    // might raise a concern about necromancy but zombies traditionally
-    // count as creatures and that's the average person's (even if not ours)
-    // intuition.
-    if (mons_is_object(mon.type))
-        return false;
-
     // kill as many illusions as you want.
     if (mon.is_illusion())
         return false;
@@ -4043,9 +4165,6 @@ bool god_hates_killing(god_type god, const monster& mon)
         retval = (is_good_god(god));
     else if (holiness & MH_NATURAL)
         retval = (god == GOD_ELYVILON);
-
-    if (god == GOD_FEDHAS)
-        retval = fedhas_protects(mon);
 
     return retval;
 }
@@ -4063,67 +4182,17 @@ bool god_likes_spell(spell_type spell, god_type god)
     }
 }
 
-/**
- * Does your god hate spellcasting?
- *
- * @param god           The god to check against
- * @return              Whether the god hates spellcasting
- */
-bool god_hates_spellcasting(god_type god)
-{
-    return god == GOD_TROG;
-}
-
-/**
- * Will your god put you under penance if you actually cast spell?
- *
- * @param spell         The spell to check against
- * @param god           The god to check against
- * @param fake_spell    true if the spell is evoked or from an innate or divine ability
- *                      false if it is a spell being cast normally.
- * @return              true if the god hates the spell
- */
-bool god_hates_spell(spell_type spell, god_type god, bool fake_spell)
-{
-    if (god_hates_spellcasting(god))
-        return !fake_spell;
-
-    if (god_punishes_spell(spell, god))
-        return true;
-
-    // (this is literally only Discord as of July 2022... simplify?)
-    return god == GOD_CHEIBRIADOS && is_hasty_spell(spell);
-}
-
-/**
- * Checks to see if your god hates this spell (or spellcasting generally).
- * Returns a warning string if so.
- *
- * @param spell         The spell to check against
- * @param god           The god to check against
- * @return              Warning string if god has strong opinions on spell
- *                      Empty string if god doesn't care about spell
- */
-string god_spell_warn_string(spell_type spell, god_type god)
-{
-    if (god_hates_spellcasting(god))
-        return "Your god hates spellcasting!";
-    if (god_hates_spell(spell, god))
-        return "Your god hates this spell!";
-    return "";
-}
-
 bool god_protects_from_harm()
 {
     if ((have_passive(passive_t::protect_from_harm)
          || have_passive(passive_t::lifesaving))
-        && (one_chance_in(10) || x_chance_in_y(you.piety, 1000)))
+         && x_chance_in_y(100 + min(piety_breakpoint(5), (int)you.piety()), 1000))
     {
         return true;
     }
 
     if (!you.gift_timeout && have_passive(passive_t::lifesaving)
-        && x_chance_in_y(you.piety, 160))
+        && x_chance_in_y(you.piety(), 160))
     {
         _inc_gift_timeout(20 + random2avg(10, 2));
         return true;
@@ -4160,39 +4229,7 @@ void handle_god_time(int /*time_delta*/)
         int sacrifice_count;
         switch (you.religion)
         {
-        case GOD_TROG:
-        case GOD_OKAWARU:
-        case GOD_MAKHLEB:
-        case GOD_LUGONU:
-        case GOD_DITHMENOS:
-        case GOD_QAZLAL:
-        case GOD_KIKUBAAQUDGHA:
-        case GOD_VEHUMET:
-        case GOD_ZIN:
-#if TAG_MAJOR_VERSION == 34
-        case GOD_PAKELLAS:
-#endif
-        case GOD_JIYVA:
-        case GOD_WU_JIAN:
-        case GOD_SIF_MUNA:
-        case GOD_YREDELEMNUL:
-            if (one_chance_in(17))
-                lose_piety(1);
-            break;
-
-        case GOD_ELYVILON:
-        case GOD_HEPLIAKLQANA:
-        case GOD_FEDHAS:
-        case GOD_CHEIBRIADOS:
-        case GOD_SHINING_ONE:
-        case GOD_NEMELEX_XOBEH:
-            if (one_chance_in(35))
-                lose_piety(1);
-            break;
-
         case GOD_BEOGH:
-            if (one_chance_in(17))
-                lose_piety(1);
             maybe_generate_apostle_challenge();
             break;
 
@@ -4216,23 +4253,13 @@ void handle_god_time(int /*time_delta*/)
             sacrifice_count = you.props[AVAILABLE_SAC_KEY].get_vector().size();
 
             // 6* is max piety for Ru
-            if (sacrifice_count == 0 && you.piety < piety_breakpoint(5)
+            if (sacrifice_count == 0 && you.raw_piety < piety_breakpoint(5)
                 && you.props[RU_SACRIFICE_PROGRESS_KEY].get_int() >= delay)
             {
               ru_offer_new_sacrifices();
             }
 
             break;
-
-        case GOD_IGNIS:
-            // Losing piety over time would be extremely annoying for people
-            // trying to get polytheist with Ignis. Almost impossible.
-        case GOD_USKAYAW:
-            // We handle Uskayaw elsewhere because this func gets called rarely
-        case GOD_GOZAG:
-        case GOD_XOM:
-            // Gods without normal piety do nothing each tick.
-            return;
 
         case GOD_NO_GOD:
         case GOD_RANDOM:
@@ -4241,12 +4268,13 @@ void handle_god_time(int /*time_delta*/)
         case NUM_GODS:
             die("Bad god, no bishop!");
             return;
-
+        default:
+            return;
         }
-
-        if (you.piety < 1)
-            excommunication();
     }
+
+    if (player_in_branch(BRANCH_CRUCIBLE))
+        makhleb_handle_crucible_of_flesh();
 }
 
 int god_colour(god_type god) // mv - added
@@ -4439,32 +4467,41 @@ int get_monster_tension(const monster& mons, god_type god)
     if (!mons.alive())
         return 0;
 
-    if (you.see_cell(mons.pos()))
+    // Monsters locked behind glass and similar.
+    if (mons_is_irrelevant(&mons))
+        return 0;
+
+    const mon_attitude_type att = mons.attitude();
+
+    if (mons.helpless())
+        return 0;
+
+    int exp = exp_value(mons);
+
+    // XXX: It's hard to entirely figure out how strong a projectile or bomb
+    // is offhand, but they should count for _some_ minimal tension.
+    if (exp <= 0)
     {
-        if (!mons_can_hurt_player(&mons))
+        if (mons.is_peripheral() && !mons.is_firewood())
+            exp = 50;
+        else
             return 0;
     }
 
-    const mon_attitude_type att = mons_attitude(mons);
-    if (att == ATT_GOOD_NEUTRAL || att == ATT_NEUTRAL)
-        return 0;
-
-    if (mons.cannot_act() || mons.asleep() || mons_is_fleeing(mons))
-        return 0;
-
-    int exper = exper_value(mons);
-    if (exper <= 0)
-        return 0;
-
-    // Almost dead monsters don't count as much.
-    exper *= mons.hit_points;
-    exper /= mons.max_hit_points;
+    // Almost dead monsters might die the next turn, but
+    // they're also still entirely capable of killing you.
+    if (att == ATT_HOSTILE || att == ATT_NEUTRAL)
+        exp = exp * (10 + (mons.hit_points * 10 / mons.max_hit_points)) / 30;
+    else
+        exp = exp * (10 + (mons.hit_points * 10 / mons.max_hit_points)) / 50;
 
     bool gift = false;
 
     if (god != GOD_NO_GOD)
         gift = mons_is_god_gift(mons, god);
 
+    // FIXME: God gift checking is fine for Xom, weird for almost everything else.
+    // Need to look at the Beogh apostle thresholds before adjusting it there.
     if (att == ATT_HOSTILE)
     {
         // God is punishing you with a hostile gift, so it doesn't
@@ -4474,53 +4511,64 @@ int get_monster_tension(const monster& mons, god_type god)
     }
     else if (att == ATT_FRIENDLY)
     {
-        // Friendly monsters being around to help you reduce
-        // tension.
-        exper = -exper;
+        // Friendly monsters being around to help you reduce tension.
+        exp = -exp;
 
         // If it's a god gift, it reduces tension even more, since
         // the god is already helping you out.
         if (gift)
-            exper *= 2;
+            exp *= 2;
+    }
+    else if (att == ATT_NEUTRAL)
+    {
+        // Might hit you, might hit something else. Unreliable in threat.
+        exp = exp / 2;
+    }
+    else if (att == ATT_GOOD_NEUTRAL)
+    {
+        // Unreliable in its help versus wandering around or leaving entirely.
+        exp = -exp / 2;
     }
 
-    if (att != ATT_FRIENDLY)
+    if (att != ATT_FRIENDLY && att != ATT_GOOD_NEUTRAL)
     {
         if (!you.visible_to(&mons))
-            exper /= 2;
+            exp = exp * 2 / 3;
         if (!mons.visible_to(&you))
-            exper *= 2;
+            exp *= 2;
     }
 
-    if (mons.confused() || mons.caught())
-        exper /= 2;
+    const vector<pair<bool, pair<int, int>>> tension_monster_status_checks {
+        { mons.has_ench(ENCH_HASTE),                        {3, 2} },
+        { mons.berserk_or_frenzied(),                       {3, 2} },
+        { mons.has_ench(ENCH_PARADOX_TOUCHED),              {3, 2} },
+        { mons.has_ench(ENCH_ARMED),                        {5, 4} },
+        { mons.has_ench(ENCH_CHAOS_LACE),                   {5, 4} },
+        { mons.has_ench(ENCH_MIGHT),                        {5, 4} },
+        { mons.has_ench(ENCH_EMPOWERED_SPELLS),             {5, 4} },
+        { mons.has_ench(ENCH_WORD_OF_RECALL),               {5, 4} },
+        { mons.has_ench(ENCH_PHASE_SHIFT)
+            && !you.can_see_invisible(),                    {5, 4} },
+        { mons.asleep(),                                    {4, 5} },
+        { mons.has_ench(ENCH_SLOW),                         {2, 3} },
+        { mons.has_ench(ENCH_VEXED),                        {2, 3} },
+        { mons.is_silenced() && (mons.is_actual_spellcaster()
+            || mons.is_priest()),                           {2, 3} },
+        { mons.confused() || mons.caught(),                 {1, 2} },
+        { mons_is_fleeing(mons),                            {1, 2} },
+        { mons.has_ench(ENCH_DAZED),                        {1, 3} },
+        { mons.has_ench(ENCH_MOSTLY_HARMLESS),              {1, 10} },
+    };
 
-    if (mons.has_ench(ENCH_SLOW))
-    {
-        exper *= 2;
-        exper /= 3;
+    for (auto &checks : tension_monster_status_checks) {
+        if (checks.first)
+        {
+            exp *= checks.second.first;
+            exp /= checks.second.second;
+        }
     }
 
-    if (mons.has_ench(ENCH_HASTE))
-    {
-        exper *= 3;
-        exper /= 2;
-    }
-
-    if (mons.has_ench(ENCH_MIGHT))
-    {
-        exper *= 5;
-        exper /= 4;
-    }
-
-    if (mons.berserk_or_frenzied())
-    {
-        // in addition to haste and might bonuses above
-        exper *= 3;
-        exper /= 2;
-    }
-
-    return exper;
+    return exp;
 }
 
 int get_tension(god_type god)
@@ -4534,27 +4582,35 @@ int get_tension(god_type god)
 
         if (mon && mon->alive() && you.can_see(*mon))
         {
-            int exper = get_monster_tension(*mon, god);
+            const int exp = get_monster_tension(*mon, god);
 
             if (!mon->wont_attack())
                 nearby_monster = true;
 
-            total += exper;
+            total += exp;
         }
     }
 
-    // At least one monster has to be nearby, for tension to count.
-    if (!nearby_monster)
+    // At least one monster has to be (possibly) nearby, for tension to count.
+    if (!nearby_monster && !player_in_branch(BRANCH_ABYSS)
+        && !player_on_orb_run())
+    {
         return 0;
+    }
 
-    const int scale = 1;
+    // Poison is weird here, as curing it or not is hard to anticipate,
+    // whhile being poisoned beyond one's max health still ticks it down faster.
+    // Here we're counting it for a third of its value by default, but
+    // still capping it in some extraordinary poisoning circumstances.
+    const int scale = 2;
+    int hp = you.hp - (min(you.duration[DUR_POISONING] / 3000, you.hp_max));
 
     int tension = total;
 
-    // Tension goes up inversely proportional to the percentage of max
-    // hp you have.
+    // Tension goes up inversely proportional to the percentage of your max HP.
+    // Note: wizmoding up too much HP will break calculations here.
     tension *= (scale + 1) * you.hp_max;
-    tension /= max(you.hp_max + scale * you.hp, 1);
+    tension /= max(you.hp_max + scale * hp, 1);
 
     // Divides by 1 at level 1, 200 at level 27.
     const int exp_lev  = you.get_experience_level();
@@ -4564,51 +4620,90 @@ int get_tension(god_type god)
 
     tension /= div;
 
-    if (player_in_branch(BRANCH_ABYSS))
+    int tension_min = 0;
+
+    if (player_on_orb_run())
+        tension_min = 3;
+    else if (player_in_branch(BRANCH_ABYSS)
+             || player_in_branch(BRANCH_CRUCIBLE)
+             || you.cannot_act())
     {
-        if (tension < 2)
-            tension = 2;
-        else
+        tension_min = 2;
+    }
+
+    tension = max(tension, tension_min);
+
+    // Condition, multiplier, and divisor trios for quite a few
+    // straightforward debuff or location-based tension checks.
+    const vector<pair<bool, pair<int, int>>> tension_player_status_checks {
+        { you.cannot_act(),                              {10, 1} },
+        { player_on_orb_run(),                           {2, 1} },
+        { you.caught(),                                  {2, 1} },
+        { you.form == transformation::fungus
+            || you.form == transformation::pig
+            || you.form == transformation::tree
+            || you.form == transformation::jelly,        {2, 1} },
+        { you.duration[DUR_VAINGLORY] > 0,               {5, 3} },
+        { you.is_silenced(),                             {5, 3} },
+        { you.form == transformation::bat
+            || you.form == transformation::wisp,         {5, 3} },
+        { player_in_branch(BRANCH_ABYSS),                {3, 2} },
+        { you.duration[DUR_ATTRACTIVE] > 0,              {3, 2} },
+        { you.duration[DUR_NO_CAST] > 0,                 {3, 2} },
+        { you.duration[DUR_NO_MOMENTUM] > 0,             {3, 2} },
+        { you.duration[DUR_SENTINEL_MARK] > 0,           {3, 2} },
+        { you.duration[DUR_SIGN_OF_RUIN] > 0,            {3, 2} },
+        { you.duration[DUR_SLOW] > 0,                    {3, 2} },
+        { you.duration[DUR_NO_POTIONS] > 0,              {4, 3} },
+        { you.duration[DUR_NO_SCROLLS] > 0,              {4, 3} },
+        { you.duration[DUR_VITRIFIED] > 0,               {4, 3} },
+        { you.is_constricted(),                          {4, 3} },
+        { you.petrifying(),                              {4, 3} },
+        { player_in_branch(BRANCH_CRUCIBLE),             {5, 4} },
+        { player_in_branch(BRANCH_ARENA),                {5, 4} },
+        { you.duration[DUR_AFRAID] > 0,                  {6, 5} },
+        { you.duration[DUR_BLIND] > 0,                   {6, 5} },
+        { you.duration[DUR_MESMERISED] > 0,              {6, 5} },
+        { env.grid(you.pos()) == DNGN_SHALLOW_WATER && !you.airborne()
+            && !you.can_swim(),                          {6, 5} },
+        { you.magic_points <= you.max_magic_points * 3 / 4
+            && (!you_worship(GOD_TROG) || you.spirit_shield(true)),
+                                                         {6, 5} },
+        { player_in_branch(BRANCH_PANDEMONIUM),          {9, 8} },
+        { you.duration[DUR_HASTE] > 0,                   {2, 3} },
+    };
+
+    for (auto &checks : tension_player_status_checks) {
+        if (checks.first)
         {
-            tension *= 3;
-            tension /= 2;
+            tension *= checks.second.first;
+            tension /= checks.second.second;
         }
     }
 
-    if (you.cannot_act())
-    {
-        tension *= 10;
-        tension  = max(1, tension);
-
-        return tension;
-    }
+    // A few more rather granular effects.
+    // TODO: Track sticky flame here.
+    if (you.duration[DUR_CORROSION])
+        tension = tension * (10 + you.props[CORROSION_KEY].get_int() / 4) / 10;
 
     if (you.confused())
-        tension *= 2;
-
-    if (you.caught())
-        tension *= 2;
-
-    if (you.duration[DUR_SLOW])
     {
-        tension *= 3;
-        tension /= 2;
+        // Later on, one only stays confused if the fight doesn't matter
+        // or if they can't cure it, so scale this slowly with XL and
+        // acknowledge its badness specifically when it's uncurable.
+        if (player_in_branch(BRANCH_COCYTUS) || you.can_drink() == false)
+            tension = tension * 5 / 2;
+        else
+            tension = tension * (9 - (you.experience_level / 10)) / 4;
     }
 
-    if (you.duration[DUR_HASTE])
-    {
-        tension *= 2;
-        tension /= 3;
-    }
-
-    return max(0, tension);
+    return max(tension_min, tension);
 }
 
-int get_fuzzied_monster_difficulty(const monster& mons)
+int okawaru_monster_difficulty(const monster& mons)
 {
     double factor = sqrt(exp_needed(you.experience_level) / 30.0);
-    int exp = exper_value(mons) * 100;
-    exp = random2(exp) + random2(exp);
+    int exp = exp_value(mons) * 100;
     return exp / (1 + factor);
 }
 
@@ -4638,6 +4733,17 @@ void delayed_monster_done(string success, delayed_callback callback)
     _delayed_done_callbacks.push_back(callback);
 }
 
+static bool _needs_to_spawn_hepliaklqana_ancestor()
+{
+    return you_worship(GOD_HEPLIAKLQANA)
+            // You don't get an ancestor under penence
+           && !player_under_penance()
+           // You must have enough piety for an ancestor
+           && have_passive(passive_t::frail)
+           // An ancestor must not already exist
+           && hepliaklqana_ancestor() == MID_NOBODY;
+}
+
 static void _place_delayed_monsters()
 {
     // Last monster that was successfully placed (so far).
@@ -4657,7 +4763,23 @@ static void _place_delayed_monsters()
             prev_god = mg.god;
         }
 
-        monster *mon = create_monster(mg);
+        monster *mon = nullptr;
+        if (mons_is_hepliaklqana_ancestor(mg.cls))
+        {
+            // If the player gained enough piety to gain an ancestor on an
+            // enemy's turn or at the start of their turn (e.g. from an enemy
+            // digging or the player's passwal ending), they will get a turn
+            // to act before their ancestor is summoned. During this turn they
+            // can rename their ancestor or lose the piety needed to have one
+            // or lose their god etc.
+            if (_needs_to_spawn_hepliaklqana_ancestor())
+            {
+                mg = hepliaklqana_ancestor_gen_data();
+                mon = create_monster(mg);
+            }
+        }
+        else
+            mon = create_monster(mg);
 
         if (cback)
             (*cback)(mg, mon, placed);
@@ -4808,4 +4930,79 @@ const god_power* god_power_from_ability(ability_type abil)
         }
     }
     return nullptr;
+}
+
+constexpr int MAX_OSTRACISM = 300;
+
+void ostracise_player(int amount)
+{
+    if (you.religion == GOD_NO_GOD)
+    {
+        mpr("You feel a momentary loss of self-confidence.");
+        return;
+    }
+    else if (you.religion == GOD_GOZAG)
+    {
+        mpr("...but the rich have no need for faith.");
+        return;
+    }
+    else if (you.religion == GOD_XOM)
+    {
+        mpr("...but you know Xom will still be watching.");
+        return;
+    }
+    else if (you.attribute[ATTR_OSTRACISM] == MAX_OSTRACISM)
+    {
+        mpr("...but the divine are already as distant as possible.");
+        return;
+    }
+
+    mpr("You feel the divine grow more distant.");
+
+    // Give a bonus to ostracism first gained, so that we quickly skip past the
+    // 'invisible' piety above 6 stars.
+    if (you.attribute[ATTR_OSTRACISM] < 40)
+        you.attribute[ATTR_OSTRACISM] = 40;
+
+    player_change_ostracism(amount);
+}
+
+void player_change_ostracism(int amount)
+{
+    const int old_ostracism = you.attribute[ATTR_OSTRACISM];
+    const int old_piety = you.piety();
+    you.attribute[ATTR_OSTRACISM] += amount;
+    you.attribute[ATTR_OSTRACISM] = min(max(0, you.attribute[ATTR_OSTRACISM]), MAX_OSTRACISM);
+
+    const int change = you.attribute[ATTR_OSTRACISM] - old_ostracism;
+
+    if (change > 0)
+        _handle_piety_loss(old_piety);
+    else if (change < 0)
+    {
+        _handle_piety_gain(old_piety);
+        if (you.attribute[ATTR_OSTRACISM] == 0)
+            mprf(MSGCH_RECOVERY, "You feel the divine notice you fully once more.");
+    }
+
+    // Redraw piety stars, which may have changed.
+    you.redraw_title = true;
+}
+
+bool god_cares_about_ostracism(god_type god)
+{
+    return god != GOD_NO_GOD && god != GOD_XOM && god != GOD_GOZAG;
+}
+
+int ostracism_pips()
+{
+    if (you.attribute[ATTR_OSTRACISM] == 0)
+        return 0;
+
+    int pips = 0;
+    for (int i = NUM_PIETY_STARS; i >= 1; --i)
+        if (MAX_PIETY - you.attribute[ATTR_OSTRACISM] < piety_breakpoint(i - 1))
+            pips++;
+
+    return pips;
 }

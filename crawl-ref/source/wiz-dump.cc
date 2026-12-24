@@ -81,14 +81,20 @@ static uint8_t _jewellery_type_from_artefact_prop(const string &s
         return AMU_REFLECTION;
     if (s == "Acrobat")
         return AMU_ACROBAT;
+    if (s == "Wildshape")
+        return AMU_WILDSHAPE;
+    if (s == "Chemistry")
+        return AMU_CHEMISTRY;
+    if (s == "Dissipation")
+        return AMU_DISSIPATION;
 
     if (s == "rCorr")
         return RING_RESIST_CORROSION;
+#if TAG_MAJOR_VERSION == 34
     if (s == "Fire")
         return RING_FIRE;
     if (s == "Ice")
         return RING_ICE;
-#if TAG_MAJOR_VERSION == 34
     if (s == "+/*Tele")
         return RING_TELEPORTATION;
 #endif
@@ -131,7 +137,7 @@ static uint8_t _jewellery_type_from_artefact_prop(const string &s
     if (s.substr(0, 2) == "rC")
         return RING_PROTECTION_FROM_COLD;
     if (s.substr(0, 2) == "rN")
-        return RING_LIFE_PROTECTION;
+        return RING_POSITIVE_ENERGY;
 
     return NUM_JEWELLERY;
 }
@@ -305,8 +311,7 @@ static item_def _item_from_string(string s)
     else
         end--;
 
-    set_ident_type(ret, true);
-    set_ident_flags(ret, ISFLAG_IDENT_MASK);
+    identify_item(ret);
 
     string base_name = s.substr(0, end);
     item_kind parsed = item_kind_by_name(base_name);
@@ -612,7 +617,6 @@ bool chardump_parser::_parse_from_file(const string &full_filename)
     if (seen_skills)
     {
         init_skill_order();
-        init_can_currently_train();
         init_train();
         init_training();
     }

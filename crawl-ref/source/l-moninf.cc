@@ -13,7 +13,9 @@
 #include "fight.h"
 #include "l-defs.h"
 #include "libutil.h" // map_find
+#include "map-knowledge.h"
 #include "mon-book.h"
+#include "mon-info.h"
 #include "mon-pick.h"
 #include "mon-place.h"
 #include "ranged-attack.h"
@@ -63,7 +65,7 @@ void lua_push_moninf(lua_State *ls, monster_info *mi)
  * @treturn boolean
  * @function damage_level
  */
-MIRET1(number, damage_level, dam)
+MIRET1(integer, damage_level, dam)
 /*** Is this monster safe by default?
  * Check if this monster is thought of as safe by crawl internally. Does not
  * check @{Hooks.ch_mon_is_safe}, so this can be used there without causing an
@@ -78,6 +80,12 @@ MIRET1(boolean, is_safe, is(MB_SAFE))
  * @function is_firewood
  */
 MIRET1(boolean, is_firewood, is(MB_FIREWOOD))
+/*** Is this monster currently immune to damage from the player (due to Warding
+ *   or another effect)
+ * @treturn boolean
+ * @function is_damage_immune
+ */
+MIRET1(boolean, is_damage_immune, is(MB_PLAYER_DAMAGE_IMMUNE))
 /*** The monster's current attitude.
  * A numerical value representing the monster's attitude. Possible values:
  *
@@ -90,7 +98,7 @@ MIRET1(boolean, is_firewood, is(MB_FIREWOOD))
  * @treturn int
  * @function attitude
  */
-MIRET1(number, attitude, attitude)
+MIRET1(integer, attitude, attitude)
 /*** The monster's threat level.
  * A numeric representation of the the threat level in the monster list.
  *
@@ -102,7 +110,7 @@ MIRET1(number, attitude, attitude)
  * @treturn int
  * @function threat
  */
-MIRET1(number, threat, threat)
+MIRET1(integer, threat, threat)
 /*** Simple monster name.
  * Returns the name of the monster.
  * @treturn string
@@ -110,30 +118,27 @@ MIRET1(number, threat, threat)
  * @function mname
  */
 MIRET1(string, mname, mname.c_str())
+/*** The last turn the monster was seen at this location.
+ * @treturn int
+ * @function type
+ */
+MIRET1(integer, last_seen_at_turn, last_seen_at_turn)
 /*** Monster type enum value as in monster_type.h.
  * @treturn int
  * @function type
  */
-MIRET1(number, type, type)
+MIRET1(integer, type, type)
 /*** Monster base type as in monster_type.h.
  * @treturn int
  * @function base_type
  */
-MIRET1(number, base_type, base_type)
+MIRET1(integer, base_type, base_type)
 /*** Monster number field.
  * Contains hydra heads or slime size. Meaningless for all others.
  * @treturn int
  * @function number
  */
-MIRET1(number, number, number)
-/*** Does this monster have a ranged attack we know about?
- * A monster is considered to have a ranged attack if it has any of the
- * following: a reach attack, a throwable missile, a launcher weapon, an
- * attack wand, or an attack spell with a range greater than 1.
- * @treturn boolean
- * @function has_ranged_attack
- */
-MIRET1(boolean, has_known_ranged_attack, is(MB_RANGED_ATTACK))
+MIRET1(integer, number, number)
 /*** A string describing monster speed.
  * Possible values are: "very slow", "slow", "normal", "fast", "very fast", and
  * "extremely fast".
@@ -141,16 +146,57 @@ MIRET1(boolean, has_known_ranged_attack, is(MB_RANGED_ATTACK))
  * @function speed_description
  */
 MIRET1(string, speed_description, speed_description().c_str())
+
 /*** The monster's x coordinate in player centered coordinates.
  * @treturn int
  * @function x_pos
  */
-MIRET1(number, x_pos, pos.x - you.pos().x)
-/*** The monster's y coordinate in player centered coordinates.
- * @treturn int
- * @function y_pos
+
+/*** The x coordinate of the monster in player centered coordinates. Returns
+ * nil if this monster info does not have a valid map position, which can
+ * happen for remembered invisible monsters.
  */
-MIRET1(number, y_pos, pos.y - you.pos().y)
+static int moninf_get_x_pos(lua_State *ls)
+{
+    MONINF(ls, 1, mi);
+    if (!in_bounds(mi->pos))
+        return 0;
+
+    lua_pushinteger(ls, mi->pos.x - you.pos().x);
+    return 1;
+}
+
+/*** The y coordinate of the monster in player centered coordinates. Returns
+ * nil if this monster info does not have a valid map position, which can
+ * happen for remembered invisible monsters.
+ */
+static int moninf_get_y_pos(lua_State *ls)
+{
+    MONINF(ls, 1, mi);
+    if (!in_bounds(mi->pos))
+        return 0;
+
+    lua_pushinteger(ls, mi->pos.y - you.pos().y);
+    return 1;
+}
+
+/*** The x,y coordinates of the monster in player centered coordinates.
+ * Returns nil if this monster info does not have a valid map position, which
+ * can happen for remembered invisible monsters.
+ * @treturn int|nil
+ * @treturn int|nil
+ * @function pos
+ */
+static int moninf_get_pos(lua_State *ls)
+{
+    MONINF(ls, 1, mi);
+    if (!in_bounds(mi->pos))
+        return 0;
+
+    lua_pushinteger(ls, mi->pos.x - you.pos().x);
+    lua_pushinteger(ls, mi->pos.y - you.pos().y);
+    return 2;
+}
 
 /*** Monster glyph colour.
  * Return is a crawl colour number.
@@ -160,28 +206,15 @@ MIRET1(number, y_pos, pos.y - you.pos().y)
 static int moninf_get_colour(lua_State *ls)
 {
     MONINF(ls, 1, mi);
-    lua_pushnumber(ls, mi->colour());
+    lua_pushinteger(ls, mi->colour());
     return 1;
-}
-
-/*** The x,y coordinates of the monster in player centered coordinates.
- * @treturn int
- * @treturn int
- * @function pos
- */
-static int moninf_get_pos(lua_State *ls)
-{
-    MONINF(ls, 1, mi);
-    lua_pushnumber(ls, mi->pos.x - you.pos().x);
-    lua_pushnumber(ls, mi->pos.y - you.pos().y);
-    return 2;
 }
 
 #define MIRES1(field, resist) \
     static int moninf_get_##field(lua_State *ls) \
     { \
         MONINF(ls, 1, mi); \
-        lua_pushnumber(ls, get_resist(mi->resists(), resist)); \
+        lua_pushinteger(ls, get_resist(mi->resists(), resist)); \
         return 1; \
     }
 
@@ -221,7 +254,7 @@ MIRES1(res_shock, MR_RES_ELEC)
  * @treturn int resistance level
  * @function res_corr
  */
-MIRES1(res_corr, MR_RES_ACID)
+MIRES1(res_corr, MR_RES_CORR)
 /*** Can the monster currently be frenzied?
  * Is it possible to affect the monster with the discord spell or a datura
  * dart?
@@ -249,7 +282,7 @@ static int moninf_get_max_hp(lua_State *ls)
 static int moninf_get_wl(lua_State *ls)
 {
     MONINF(ls, 1, mi);
-    lua_pushnumber(ls, ceil(1.0*mi->willpower()/WL_PIP));
+    lua_pushinteger(ls, ceil(1.0*mi->willpower()/WL_PIP));
     return 1;
 }
 
@@ -290,7 +323,7 @@ static int moninf_get_defeat_wl(lua_State *ls)
     zap_type zap = spell_to_zap(spell);
     int eff_power = zap == NUM_ZAPS ? power : zap_ench_power(zap, power, false);
     int success = hex_success_chance(wl, eff_power, 100);
-    lua_pushnumber(ls, success);
+    lua_pushinteger(ls, success);
     return 1;
 }
 
@@ -302,7 +335,7 @@ static int moninf_get_defeat_wl(lua_State *ls)
 static int moninf_get_ac(lua_State *ls)
 {
     MONINF(ls, 1, mi);
-    lua_pushnumber(ls, ceil(mi->ac/5.0));
+    lua_pushinteger(ls, ceil(mi->ac/5.0));
     return 1;
 }
 /*** The monster's EV value, in "pips" (number of +'s shown on its description).
@@ -316,7 +349,7 @@ static int moninf_get_ev(lua_State *ls)
     int value = mi->ev;
     if (!value && mi->base_ev != INT_MAX)
         value = mi->base_ev;
-    lua_pushnumber(ls, ceil(value/5.0));
+    lua_pushinteger(ls, ceil(value/5.0));
     return 1;
 }
 
@@ -339,15 +372,15 @@ static int moninf_get_target_desc(lua_State *ls)
     return 1;
 }
 
-/*** Returns the string displayed if you target this monster with a weapon (or unarmed attack).
- * @treturn string (such as "about 18% to evade your dagger")
+/*** Returns the string displayed in xv for your current weapon hit chance.
+ * @treturn string (such as "about 82% to hit with your dagger")
  * @function target_weapon
  */
 static int moninf_get_target_weapon(lua_State *ls)
 {
     MONINF(ls, 1, mi);
     ostringstream result;
-    describe_to_hit(*mi, result, you.weapon());
+    describe_to_hit(*mi, result, you.weapon(), true);
     lua_pushstring(ls, result.str().c_str());
     return 1;
 }
@@ -375,9 +408,9 @@ static int moninf_get_target_throw(lua_State *ls)
 {
     MONINF(ls, 1, mi);
     item_def *item = *(item_def **) luaL_checkudata(ls, 2, ITEM_METATABLE);
-    ranged_attack attk(&you, nullptr, nullptr, item, false);
-    string d = make_stringf("%d%% to hit", to_hit_pct(*mi, attk, false));
-    lua_pushstring(ls, d.c_str());
+    ostringstream result;
+    describe_to_hit(*mi, result, item);
+    lua_pushstring(ls, result.str().c_str());
     return 1;
 }
 
@@ -436,6 +469,18 @@ LUAFN(moninf_get_holiness)
         PLUARET(string, holiness_description(mi->holi).c_str());
 }
 
+/*** Get the monster's intelligence.
+ * Returns a string describing the intelligence level of the monster. Possible
+ * descriptions: "Mindless", "Animal", or "Human"
+ * @treturn string
+ * @function intelligence
+ */
+LUAFN(moninf_get_intelligence)
+{
+    MONINF(ls, 1, mi);
+    PLUARET(string, intelligence_description(mi->intel()));
+}
+
 /*** Get the monster's average depth of (random) generation in the current branch
  * Returns -1 if the monster is not generated in this branch. Does not handle
  * fish or zombies.
@@ -445,7 +490,7 @@ LUAFN(moninf_get_holiness)
 LUAFN(moninf_get_avg_local_depth)
 {
     MONINF(ls, 1, mi);
-    PLUARET(number, monster_pop_depth_avg(you.where_are_you, mi->type));
+    PLUARET(integer, monster_pop_depth_avg(you.where_are_you, mi->type));
 }
 
 /*** Get the monster's probability of randomly generating on the current floor
@@ -459,7 +504,7 @@ LUAFN(moninf_get_avg_local_depth)
 LUAFN(moninf_get_avg_local_prob)
 {
     MONINF(ls, 1, mi);
-    PLUARET(number, monster_probability(level_id::current(), mi->type));
+    PLUARET(integer, monster_probability(level_id::current(), mi->type));
 }
 
 
@@ -511,7 +556,7 @@ LUAFN(moninf_get_is)
 }
 
 /*** Get the monster's flags.
- * Returns all flags set for the moster, as a list of flag names.
+ * Returns all flags set for the monster, as a list of flag names.
  * @treturn array
  * @function flags
  */
@@ -541,30 +586,30 @@ LUAFN(moninf_get_spells)
 {
     MONINF(ls, 1, mi);
 
-    lua_newtable(ls);
-
     if (!mi->has_spells())
+    {
+        lua_newtable(ls);
         return 1;
+    }
 
     const vector<mon_spell_slot> &unique_slots = get_unique_spells(*mi);
     vector<string> spell_titles;
 
+    bool abjuration = false;
     for (const auto& slot : unique_slots)
+    {
         spell_titles.emplace_back(spell_title(slot.spell));
 
+        // XXX: Probably get_unique_spells() could just do this for us.
+        if (get_spell_flags(slot.spell) & spflag::mons_abjure)
+            abjuration = true;
+    }
+
+    if (abjuration)
+        spell_titles.emplace_back(spell_title(SPELL_ABJURATION));
+
     clua_stringtable(ls, spell_titles);
-    lua_rawseti(ls, -2, 1);
-
     return 1;
-}
-
-static bool cant_see_you(const monster_info *mi)
-{
-    if (mons_class_flag(mi->type, M_SEE_INVIS))
-        return false;
-    if (you.in_water())
-        return false;
-    return you.invisible() || mi->is(MB_BLIND);
 }
 
 /*** What quality of stab can you get on this monster?
@@ -582,17 +627,10 @@ static bool cant_see_you(const monster_info *mi)
 LUAFN(moninf_get_stabbability)
 {
     MONINF(ls, 1, mi);
-    if (mi->is(MB_DORMANT) || mi->is(MB_SLEEPING) || mi->is(MB_PETRIFIED)
-            || mi->is(MB_PARALYSED))
-    {
+    if (mi->is(MB_STABBABLE))
         lua_pushnumber(ls, 1.0);
-    }
-    else if (mi->is(MB_CAUGHT) || mi->is(MB_WEBBED) || mi->is(MB_PETRIFYING)
-             || mi->is(MB_CONFUSED) || mi->is(MB_FLEEING) || cant_see_you(mi)
-             || mi->is(MB_DISTRACTED))
-    {
+    else if (mi->is(MB_MAYBE_STABBABLE))
         lua_pushnumber(ls, 0.25);
-    }
     else
         lua_pushnumber(ls, 0);
 
@@ -664,22 +702,10 @@ LUAFN(moninf_get_is_constricting_you)
 LUAFN(moninf_get_can_be_constricted)
 {
     MONINF(ls, 1, mi);
-    if (!mi->constrictor_name.empty()
-        || !form_keeps_mutations()
-        || (you.get_mutation_level(MUT_CONSTRICTING_TAIL) < 2
-                || you.is_constricting())
-            && (you.has_mutation(MUT_TENTACLE_ARMS)
-                || !you.has_usable_tentacle()))
-    {
-        lua_pushboolean(ls, false);
-    }
-    else
-    {
-        monster dummy;
-        dummy.type = mi->type;
-        dummy.base_monster = mi->base_type;
-        lua_pushboolean(ls, !dummy.res_constrict());
-    }
+    monster dummy;
+    dummy.type = mi->type;
+    dummy.base_monster = mi->base_type;
+    lua_pushboolean(ls, !dummy.res_constrict());
     return 1;
 }
 
@@ -697,7 +723,41 @@ LUAFN(moninf_get_can_traverse)
     PLAYERCOORDS(p, 2, 3)
     lua_pushboolean(ls,
         map_bounds(p)
-        && monster_habitable_grid(mi->type, env.map_knowledge(p).feat()));
+        && monster_habitable_feat(mi->type, env.map_knowledge(p).feat()));
+    return 1;
+}
+
+/*** Returns the monster's items as an array of items.
+ * @treturn array
+ * @function items
+ */
+LUAFN(moninf_get_items)
+{
+    MONINF(ls, 1, mi);
+    lua_newtable(ls);
+    int index = 0;
+    for (unsigned i = 0; i <= MSLOT_LAST_VISIBLE_SLOT; ++i)
+    {
+        item_def* item = mi->inv[i].get();
+        if (item)
+        {
+            clua_push_item(ls, item);
+            lua_rawseti(ls, -2, ++index);
+        }
+
+    }
+    return 1;
+}
+
+/*** What's the monster's maximum range with a weapon, spell, or wand?
+ * @treturn int
+ * @function range
+ */
+LUAFN(moninf_get_range)
+{
+    MONINF(ls, 1, mi);
+
+    lua_pushinteger(ls, mi->threat_range);
     return 1;
 }
 
@@ -709,7 +769,7 @@ LUAFN(moninf_get_reach_range)
 {
     MONINF(ls, 1, mi);
 
-    lua_pushnumber(ls, mi->reach_range());
+    lua_pushinteger(ls, mi->reach_range());
     return 1;
 }
 
@@ -830,19 +890,48 @@ LUAFN(moninf_get_name)
     return 1;
 }
 
-static const struct luaL_reg moninf_lib[] =
+/*
+ * The x,y coordinates of the monster that summoned this monster, in player
+ * centered coordinates. If the monster was not summoned by another monster
+ * that's currently in LOS, return nil.
+ * @treturn int
+ * @treturn int
+ * @function pos
+ */
+LUAFN(moninf_get_summoner_pos)
+{
+    MONINF(ls, 1, mi);
+
+    const auto *summoner = mi->get_known_summoner();
+    if (summoner)
+    {
+        lua_pushinteger(ls, summoner->pos().x - you.pos().x);
+        lua_pushinteger(ls, summoner->pos().y - you.pos().y);
+        return 2;
+    }
+    else
+    {
+        lua_pushnil(ls);
+        return 1;
+    }
+}
+
+static const struct luaL_Reg moninf_lib[] =
 {
     MIREG(type),
     MIREG(base_type),
     MIREG(number),
     MIREG(colour),
     MIREG(mname),
+    MIREG(last_seen_at_turn),
     MIREG(is),
     MIREG(flags),
     MIREG(is_safe),
     MIREG(is_firewood),
+    MIREG(is_damage_immune),
     MIREG(stabbability),
     MIREG(holiness),
+    MIREG(intelligence),
     MIREG(attitude),
     MIREG(threat),
     MIREG(is_caught),
@@ -851,6 +940,8 @@ static const struct luaL_reg moninf_lib[] =
     MIREG(is_constricting_you),
     MIREG(can_be_constricted),
     MIREG(can_traverse),
+    MIREG(items),
+    MIREG(range),
     MIREG(reach_range),
     MIREG(is_unique),
     MIREG(is_stationary),
@@ -860,7 +951,6 @@ static const struct luaL_reg moninf_lib[] =
     MIREG(desc),
     MIREG(status),
     MIREG(name),
-    MIREG(has_known_ranged_attack),
     MIREG(speed_description),
     MIREG(spells),
     MIREG(res_poison),
@@ -883,6 +973,7 @@ static const struct luaL_reg moninf_lib[] =
     MIREG(x_pos),
     MIREG(y_pos),
     MIREG(pos),
+    MIREG(summoner_pos),
     MIREG(avg_local_depth),
     MIREG(avg_local_prob),
 
@@ -899,8 +990,13 @@ bool in_show_bounds(const coord_def &s)
 }
 
 /*** Get information about a monster at a cell.
- * Returns a monster.info object of a monster at the specified coordinates.
- * Uses player coordinates
+ * Returns a monster.info object for a monster at the specified player
+ * coordinates. Note that this can return map knowledge information for
+ * monsters that are either out of LOS or are remembered invisible monsters.
+ * Hence, in some cases, a monster might not actually exist at the provided
+ * coordinates even though monster info is returned. Invisible monsters with a
+ * known position will always have the "known_invis" flag, and remembered
+ * invisible monsters will always have the "remembered_invis" flag.
  * @tparam int x
  * @tparam int y
  * @treturn monster.info|nil
@@ -908,23 +1004,65 @@ bool in_show_bounds(const coord_def &s)
  */
 LUAFN(mi_get_monster_at)
 {
-    COORDSHOW(s, 1, 2)
-    coord_def p = player2grid(s);
-    if (!you.see_cell(p))
+    PLAYERCOORDS(p, 1, 2);
+    if (!in_known_map_bounds(p))
         return 0;
-    if (env.mgrid(p) == NON_MONSTER)
-        return 0;
-    monster* m = &env.mons[env.mgrid(p)];
-    if (!m->visible_to(&you))
-        return 0;
-    monster_info mi(m);
-    lua_push_moninf(ls, &mi);
+
+    monster* m = monster_at(p);
+    if (m && !you.aware_of(*m))
+        m = nullptr;
+
+    // Only use the map knowledge monster info at this location if 1) it's out
+    // of LOS or 2) there's a remembered invis monster there or 3) there's a
+    // monster we're aware of there that matches the monster information. For
+    // (3), checking for a match is important because this function can be
+    // called from hooks where map knowledge is still out of date.
+    monster_info *mi = env.map_knowledge(p).monsterinfo();
+    if (mi && (!you.see_cell(p)
+                || !m && mi->is(MB_REMEMBERED_INVIS)
+                || m && mi->mid == m->mid))
+    {
+        lua_push_moninf(ls, mi);
+        return 1;
+    }
+
+    if (m)
+    {
+        monster_info mi_fresh(m);
+        lua_push_moninf(ls, &mi_fresh);
+        return 1;
+    }
+
+    return 0;
+}
+
+/*** Get information about remembered invisible monsters in LOS.
+ * These are invisible monsters that have been detected by the player. Their
+ * current position isn't known with certainty, but they may have a last known
+ * position. For monsters without a last known position, their position fields
+ * (x_pos, y_pos, and pos) will be nil.
+ * @treturn table An array of monster.info objects of all remembered invisible
+ *                monster in LOS.
+ * @function get_remembered_monsters
+ */
+LUAFN(mi_get_remembered_monsters)
+{
+    vector<monster_info> unknown = env.invis_knowledge.get_unknown_in_los();
+    lua_newtable(ls);
+    int index = 0;
+    for (auto mi : unknown)
+    {
+        lua_push_moninf(ls, &mi);
+        lua_rawseti(ls, -2, ++index);
+    }
     return 1;
 }
 
-static const struct luaL_reg mon_lib[] =
+
+static const struct luaL_Reg mon_lib[] =
 {
     { "get_monster_at", mi_get_monster_at },
+    { "get_remembered_monsters", mi_get_remembered_monsters },
 
     { nullptr, nullptr }
 };
@@ -933,5 +1071,8 @@ void cluaopen_moninf(lua_State *ls)
 {
     clua_register_metatable(ls, MONINF_METATABLE, moninf_lib,
                             lua_object_gc<monster_info>);
-    luaL_openlib(ls, "monster", mon_lib, 0);
+
+    lua_newtable(ls);
+    luaL_setfuncs(ls, mon_lib, 0);
+    lua_setglobal(ls, "monster");
 }

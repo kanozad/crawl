@@ -73,7 +73,7 @@ enum band_type
     BAND_TARANTELLA,
     BAND_POLYPHEMUS,
     BAND_VAULT_WARDEN,
-    BAND_DEATH_KNIGHT,
+    BAND_DEATH_KNIGHT_STANDARD,
     BAND_JIANGSHI,
     BAND_FAUNS,
     BAND_TENGU,
@@ -94,7 +94,7 @@ enum band_type
     BAND_BLOOD_SAINT,
     BAND_WARMONGER,
     BAND_CORRUPTER,
-    BAND_BLACK_SUN,
+    BAND_SOUL_SCHOLAR,
     BAND_VASHNIA,
     BAND_CEREBOV,
     BAND_GLOORX_VLOQ,
@@ -117,10 +117,9 @@ enum band_type
     BAND_DIRE_ELEPHANTS,
     BAND_SIMULACRA,
     BAND_SPECTRALS,
-    BAND_BONE_DRAGONS,
     BAND_MIXED_SPIDERS,
     BAND_ORANGE_DEMONS,
-    BAND_DOOM_HOUNDS,
+    BAND_OBLIVION_HOUNDS,
     BAND_JELLYFISH,
     BAND_SKYSHARKS,
     BAND_UFETUBI,
@@ -132,14 +131,27 @@ enum band_type
     BAND_WEEPING_SKULLS,
     BAND_THERMIC_DYNAMOS,
     BAND_ORB_SPIDERS,
+    BAND_SIN_BEASTS,
+    BAND_WURMS_AND_MASTER,
+    BAND_SLIMES_AND_MASTER,
+    BAND_ELEPHANTS_AND_MASTER,
+    BAND_SPHINXES,
+    BAND_IRONBOUND_MECHANISTS,
+    BAND_CAGES,
+    BAND_CHONCHON,
+    BAND_FLESHCRAFT,
+    BAND_DEATH_KNIGHT_DRAUGR,
+    BAND_MIXED_WRAITHS,
+    BAND_BES_KEMWAR,
+    BAND_ROCK_FISH,
+    BAND_UNDERTAKERS,
+    BAND_AMOEBA_ORGANS,
+    BAND_DRAINING_EYE_CORPS,
+    BAND_MORPHOGENIC_OOZE,
+    BAND_SEWAGE_SOVEREIGNS,
+    BAND_ABYSSAL_ACOLYTES,
+    BAND_HERALD_FOLLOWERS,
     NUM_BANDS                   // always last
-};
-
-enum dragon_class_type
-{
-    DRAGON_LIZARD,
-    DRAGON_DRACONIAN,
-    DRAGON_DRAGON,
 };
 
 enum proximity_type   // proximity to player to create monster
@@ -164,5 +176,15 @@ enum mgen_flag
                    // 0x080, ///< was MG_DONT_CAP
     MG_FORBID_BANDS = 0x100, ///< override MG_PERMIT_BANDS
     MG_NO_OOD       = 0x200, ///< don't choose out-of-depth random monsters
+    MG_PREFER_LAND  = 0x400, ///< don't place monsters in deep water / lava if
+                             ///  they could be placed on land / shallow water
+                             ///  instead.
+    MG_SEE_SUMMONER = 0x800, ///< will always be generated in sight of its
+                             ///  summoner
+    MG_COPY_PARENT  = 0x1000, ///< if the summoner is summoned or charmed, will
+                              ///  take on those properties themselves
+    MG_AUTOLURK     = 0x2000, ///< if this monster is a lurker, lurk upon creation
+    MG_CHAOSLACE    = 0x4000, ///< apply chaoslace to the created monsters
+                              ///  (including band members)
 };
 DEF_BITFIELD(mgen_flags, mgen_flag);

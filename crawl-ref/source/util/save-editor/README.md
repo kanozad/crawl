@@ -28,8 +28,12 @@ The binary has to be built from this source: it must understand
 
     {"gold": 5000, "str": 25, "god": "Trog", "piety": 150,
      "skills": {"Fighting": 15}, "mutations": {"claws": 2},
-     "inventory_changes": [{"slot": "a", "plus": 9}],
+     "inventory_changes": [{"slot": "a", "plus": 9},
+                           {"category": "consumable", "slot": "a", "quantity": 7}],
      "add_items": ["war axe plus:5 ego:flaming", "potion of curing q:10"]}
+
+Gear and consumables each have their own slot letters; `category` is `gear`
+unless you say otherwise.
 
 `spells` and `runes` are complete lists and replace what the character has.
 `add_items` takes the item descriptions used by vault definitions. If anything

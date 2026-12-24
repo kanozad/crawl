@@ -1,10 +1,11 @@
 name: "draconian monk"
 glyph: {char: "q", colour: lightgreen}
 flags: [fighter, speaks, cold_blood]
+exp: 1304
 species: draconian
 will: 40
 attacks:
- - {type: hit, flavour: flank, damage: 35}
+ - {type: punch, flavour: flank, damage: 35}
  - {type: kick, damage: 20}
  - {type: tail_slap, damage: 15}
 hd: 16

@@ -25,6 +25,7 @@
 #include "env.h" // LSTATE_STILL_WINDS
 #include "errors.h" // sysfail
 #include "evoke.h"
+#include "fight.h"
 #include "god-item.h"
 #include "god-passive.h" // passive_t::want_curses, no_haste
 #include "invent.h"
@@ -35,6 +36,7 @@
 #include "level-state-type.h"
 #include "libutil.h"
 #include "makeitem.h"
+#include "mutation.h"
 #include "notes.h"
 #include "options.h"
 #include "orb-type.h"
@@ -66,7 +68,7 @@ static string _random_consonant_set(size_t seed);
 static void _maybe_identify_pack_item()
 {
     for (auto &item : you.inv)
-        if (item.defined() && !get_ident_type(item))
+        if (item.defined() && !type_is_identified(item))
             maybe_identify_base_type(item);
 }
 
@@ -107,13 +109,13 @@ static string _item_inscription(const item_def &item)
     {
         if (bool(Options.show_god_gift)
             || Options.show_god_gift == maybe_bool::maybe
-                && !fully_identified(item))
+                && !item.is_identified())
         {
             insparts.push_back(orig);
         }
     }
 
-    if (is_artefact(item) && item_ident(item, ISFLAG_KNOW_PROPERTIES))
+    if (is_artefact(item) && item.is_identified())
     {
         const string part = artefact_inscription(item);
         if (!part.empty())
@@ -133,19 +135,14 @@ static string _item_inscription(const item_def &item)
 }
 
 string item_def::name(description_level_type descrip, bool terse, bool ident,
-                      bool with_inscription, bool quantity_in_words,
-                      iflags_t ignore_flags) const
+                      bool with_inscription, bool quantity_in_words) const
 {
-    if (crawl_state.game_is_arena())
-        ignore_flags |= ISFLAG_KNOW_PLUSES | ISFLAG_COSMETIC_MASK;
-
     if (descrip == DESC_NONE)
         return "";
 
     ostringstream buff;
 
-    const string auxname = name_aux(descrip, terse, ident, with_inscription,
-                                    ignore_flags);
+    const string auxname = name_aux(descrip, terse, ident, with_inscription);
 
     const bool startvowel     = is_vowel(auxname[0]);
     const bool qualname       = (descrip == DESC_QUALNAME);
@@ -154,7 +151,7 @@ string item_def::name(description_level_type descrip, bool terse, bool ident,
     {
         if (in_inventory(*this)) // actually in inventory
         {
-            buff << index_to_letter(link);
+            buff << static_cast<char>(slot);
             if (terse)
                 buff << ") ";
             else
@@ -164,11 +161,7 @@ string item_def::name(description_level_type descrip, bool terse, bool ident,
             descrip = DESC_A;
     }
 
-    // XXX EVIL HACK: randbooks are always ID'd..?
-    if (base_type == OBJ_BOOKS && is_random_artefact(*this))
-        ident = true;
-
-    if (base_type == OBJ_BOOKS && book_has_title(*this, ident))
+    if (base_type == OBJ_BOOKS && book_has_title(*this))
     {
         if (descrip != DESC_DBNAME)
             descrip = DESC_PLAIN;
@@ -187,11 +180,11 @@ string item_def::name(description_level_type descrip, bool terse, bool ident,
          && !(((corpse_flags.flags = props[CORPSE_NAME_TYPE_KEY].get_int64())
                & MF_NAME_SPECIES)
               && !(corpse_flags & MF_NAME_DEFINITE))
-         && !(corpse_flags & MF_NAME_SUFFIX)
-         && !starts_with(get_corpse_name(*this), "shaped "))
+         && !(corpse_flags & MF_NAME_ADJECTIVE)
+         && !(corpse_flags & MF_NAME_SUFFIX))
         || item_is_orb(*this)
         || item_is_horn_of_geryon(*this)
-        || (ident || item_ident(*this, ISFLAG_KNOW_PROPERTIES))
+        || (ident || is_identified())
            && is_artefact(*this) && special != UNRAND_OCTOPUS_KING_RING
            && base_type != OBJ_GIZMOS)
     {
@@ -252,92 +245,67 @@ string item_def::name(description_level_type descrip, bool terse, bool ident,
 
     if (descrip == DESC_INVENTORY_EQUIP)
     {
-        equipment_type eq = item_equip_slot(*this);
-        if (eq != EQ_NONE)
+        equipment_slot eq = item_equip_slot(*this);
+        if (eq != SLOT_UNUSED)
         {
-            if (you.melded[eq])
+            if (item_is_melded(*this))
                 buff << " (melded)";
             else
             {
                 switch (eq)
                 {
-                case EQ_WEAPON:
+                case SLOT_WEAPON:
                     if (is_weapon(*this))
                         buff << " (weapon)";
-                    else if (you.has_mutation(MUT_NO_GRASPING))
-                        buff << " (in mouth)";
-                    else
-                        buff << " (in " << you.hand_name(false) << ")";
                     break;
-                case EQ_OFFHAND:
+                case SLOT_WEAPON_OR_OFFHAND:
                     if (is_weapon(*this))
                     {
                         buff << " (offhand)";
                         break;
                     }
-                    // fallthrough to EQ_CLOAK...EQ_BODY_ARMOUR
-                case EQ_CLOAK:
-                case EQ_HELMET:
-                case EQ_GLOVES:
-                case EQ_BOOTS:
-                case EQ_BODY_ARMOUR:
+                    // fallthrough for non-weapons in that slot
+                case SLOT_OFFHAND:
+                case SLOT_CLOAK:
+                case SLOT_HELMET:
+                case SLOT_GLOVES:
+                case SLOT_BOOTS:
+                case SLOT_BARDING:
+                case SLOT_BODY_ARMOUR:
+                case SLOT_RING:
+                case SLOT_AMULET:
                     buff << " (worn)";
                     break;
-                case EQ_LEFT_RING:
-                case EQ_RIGHT_RING:
-                case EQ_RING_ONE:
-                case EQ_RING_TWO:
-                    buff << " (";
-                    buff << ((eq == EQ_LEFT_RING || eq == EQ_RING_ONE)
-                             ? "left" : "right");
-                    buff << " ";
-                    buff << you.hand_name(false);
-                    buff << ")";
-                    break;
-                case EQ_AMULET:
-                    if (you.species == SP_OCTOPODE && form_keeps_mutations())
-                        buff << " (around mantle)";
-                    else
-                        buff << " (around neck)";
-                    break;
-                case EQ_RING_THREE:
-                case EQ_RING_FOUR:
-                case EQ_RING_FIVE:
-                case EQ_RING_SIX:
-                case EQ_RING_SEVEN:
-                case EQ_RING_EIGHT:
-                    buff << " (on tentacle)";
-                    break;
-                case EQ_RING_AMULET:
-                    buff << " (on amulet)";
-                    break;
-                case EQ_GIZMO:
+                case SLOT_GIZMO:
                     buff << " (installed)";
                     break;
+                case SLOT_HAUNTED_AUX:
+                    buff << " (haunted)";
+                    break;
                 default:
-                    die("Item in an invalid slot");
+                    die("Item in an invalid slot (%d)", eq);
                 }
             }
         }
-        else if (base_type == OBJ_TALISMANS
-                 && you.using_talisman(*this))
-        {
-                buff << " (active)";
-        }
+        else if (base_type == OBJ_TALISMANS && you.active_talisman() == this)
+                buff << " (worn)";
         else if (you.quiver_action.item_is_quivered(*this))
             buff << " (quivered)";
     }
 
-    if (descrip != DESC_BASENAME && descrip != DESC_DBNAME && with_inscription)
+    if (descrip != DESC_BASENAME && descrip != DESC_DBNAME
+        && descrip != DESC_QUALNAME && with_inscription)
+    {
         buff << _item_inscription(*this);
+    }
 
-    // These didn't have "cursed " prepended; add them here so that
+    // These didn't have "bound " prepended; add them here so that
     // it comes after the inscription.
     if (terse && descrip != DESC_DBNAME && descrip != DESC_BASENAME
         && !qualname
         && is_artefact(*this) && cursed())
     {
-        buff << " (curse)";
+        buff << " (bound)";
     }
 
     return buff.str();
@@ -351,8 +319,8 @@ static bool _missile_brand_is_prefix(special_missile_type brand)
     case SPMSL_CURARE:
     case SPMSL_BLINDING:
     case SPMSL_FRENZY:
-    case SPMSL_EXPLODING:
 #if TAG_MAJOR_VERSION == 34
+    case SPMSL_EXPLODING:
     case SPMSL_STEEL:
 #endif
     case SPMSL_SILVER:
@@ -367,17 +335,15 @@ static bool _missile_brand_is_postfix(special_missile_type brand)
     return brand != SPMSL_NORMAL && !_missile_brand_is_prefix(brand);
 }
 
-const char* missile_brand_name(const item_def &item, mbn_type t)
+const char* special_missile_type_name(special_missile_type ego, mbn_type t)
 {
-    const special_missile_type brand
-        = static_cast<special_missile_type>(item.brand);
-    switch (brand)
+    switch (ego)
     {
 #if TAG_MAJOR_VERSION == 34
     case SPMSL_FLAME:
-        return "flame";
+        return t == MBN_TERSE ? "obsolete" : "obsolescence";
     case SPMSL_FROST:
-        return "frost";
+        return t == MBN_TERSE ? "obsolete" : "obsolescence";
 #endif
     case SPMSL_POISONED:
         return t == MBN_NAME ? "poisoned" : "poison";
@@ -385,27 +351,27 @@ const char* missile_brand_name(const item_def &item, mbn_type t)
         return t == MBN_NAME ? "curare-tipped" : "curare";
 #if TAG_MAJOR_VERSION == 34
     case SPMSL_EXPLODING:
-        return t == MBN_TERSE ? "explode" : "exploding";
+        return "obsolete";
     case SPMSL_STEEL:
-        return "steel";
+        return "obsolete";
     case SPMSL_RETURNING:
-        return t == MBN_TERSE ? "return" : "returning";
+        return t == MBN_TERSE ? "obsolete" : "obsolescence";
     case SPMSL_PENETRATION:
-        return t == MBN_TERSE ? "penet" : "penetration";
+        return t == MBN_TERSE ? "obsolete" : "obsolescence";
 #endif
     case SPMSL_SILVER:
         return "silver";
 #if TAG_MAJOR_VERSION == 34
     case SPMSL_PARALYSIS:
-        return "paralysis";
+        return t == MBN_TERSE ? "obsolete" : "obsolescence";
     case SPMSL_SLOW:
-        return t == MBN_TERSE ? "slow" : "slowing";
+        return t == MBN_TERSE ? "obsolete" : "obsolescence";
     case SPMSL_SLEEP:
-        return t == MBN_TERSE ? "sleep" : "sleeping";
+        return t == MBN_TERSE ? "obsolete" : "obsolescence";
     case SPMSL_CONFUSION:
-        return t == MBN_TERSE ? "conf" : "confusion";
+        return t == MBN_TERSE ? "obsolete" : "obsolescence";
     case SPMSL_SICKNESS:
-        return t == MBN_TERSE ? "sick" : "sickness";
+        return t == MBN_TERSE ? "obsolete" : "obsolescence";
 #endif
     case SPMSL_FRENZY:
         return t == MBN_NAME ? "datura-tipped" : "datura";
@@ -413,6 +379,8 @@ const char* missile_brand_name(const item_def &item, mbn_type t)
         return "chaos";
     case SPMSL_DISPERSAL:
         return t == MBN_TERSE ? "disperse" : "dispersal";
+    case SPMSL_DISJUNCTION:
+        return t == MBN_TERSE ? "disjunct" : "disjunction";
     case SPMSL_BLINDING:
         return t == MBN_NAME ? "atropa-tipped" : "atropa";
     case SPMSL_NORMAL:
@@ -420,6 +388,11 @@ const char* missile_brand_name(const item_def &item, mbn_type t)
     default:
         return t == MBN_TERSE ? "buggy" : "bugginess";
     }
+}
+
+const char* missile_brand_name(const item_def &item, mbn_type t)
+{
+    return special_missile_type_name(get_ammo_brand(item), t);
 }
 
 static const char *weapon_brands_terse[] =
@@ -438,9 +411,11 @@ static const char *weapon_brands_terse[] =
 #endif
     "chaos",
 #if TAG_MAJOR_VERSION == 34
-    "evade", "confuse",
+    "obsolete", "confuse",
 #endif
-    "penet", "reap", "spect", "num_special", "acid",
+    "penet", "reap", "spect", "rebuke", "valour",
+    "entangle", "sunder", "concuss", "devious",
+    "num_special", "acid",
 #if TAG_MAJOR_VERSION > 34
     "confuse",
 #endif
@@ -454,21 +429,23 @@ static const char *weapon_brands_verbose[] =
 {
     "", "flaming", "freezing", "holy wrath", "electrocution",
 #if TAG_MAJOR_VERSION == 34
-    "orc slaying", "dragon slaying",
+    "obsolescence", "obsolescence",
 #endif
     "venom", "protection", "draining", "speed", "heavy",
 #if TAG_MAJOR_VERSION == 34
-    "flame", "frost",
+    "obsolescence", "obsolescence",
 #endif
     "vampirism", "pain", "antimagic", "distortion",
 #if TAG_MAJOR_VERSION == 34
-    "reaching", "returning",
+    "obsolescence", "obsolescence",
 #endif
     "chaos",
 #if TAG_MAJOR_VERSION == 34
-    "evasion", "confusion",
+    "obsolescence", "confusion",
 #endif
-    "penetration", "reaping", "spectralizing", "num_special", "acid",
+    "penetration", "reaping", "spectralising", "rebuke", "valour",
+    "entangling", "sundering", "concussion", "devious",
+    "num_special", "acid",
 #if TAG_MAJOR_VERSION > 34
     "confusion",
 #endif
@@ -482,21 +459,23 @@ static const char *weapon_brands_adj[] =
 {
     "", "flaming", "freezing", "holy", "electric",
 #if TAG_MAJOR_VERSION == 34
-    "orc-killing", "dragon-slaying",
+    "obsolete", "obsolete",
 #endif
     "venomous", "protective", "draining", "fast", "heavy",
 #if TAG_MAJOR_VERSION == 34
-    "flaming", "freezing",
+    "obsolete", "obsolete",
 #endif
     "vampiric", "painful", "antimagic", "distorting",
 #if TAG_MAJOR_VERSION == 34
-    "reaching", "returning",
+    "obsolete", "obsolete",
 #endif
     "chaotic",
 #if TAG_MAJOR_VERSION == 34
-    "evasive", "confusing",
+    "obsolete", "confusing",
 #endif
-    "penetrating", "reaping", "spectral", "num_special", "acidic",
+    "penetrating", "reaping", "spectral", "rebuking", "valourous",
+    "entangling", "sundering", "concussing", "devious",
+    "num_special", "acidic",
 #if TAG_MAJOR_VERSION > 34
     "confusing",
 #endif
@@ -511,7 +490,7 @@ COMPILE_CHECK(ARRAYSZ(weapon_brands_verbose) == NUM_SPECIAL_WEAPONS);
 COMPILE_CHECK(ARRAYSZ(weapon_brands_adj) == NUM_SPECIAL_WEAPONS);
 
 static const set<brand_type> brand_prefers_adj =
-            { SPWPN_VAMPIRISM, SPWPN_ANTIMAGIC, SPWPN_HEAVY, SPWPN_SPECTRAL };
+            { SPWPN_VAMPIRISM, SPWPN_ANTIMAGIC, SPWPN_HEAVY, SPWPN_SPECTRAL, SPWPN_DEVIOUS };
 
 /**
  * What's the name of a type of weapon brand?
@@ -560,7 +539,7 @@ const char* special_armour_type_name(special_armour_type ego, bool terse)
         {
         case SPARM_NORMAL:            return "";
 #if TAG_MAJOR_VERSION == 34
-        case SPARM_RUNNING:           return "running";
+        case SPARM_RUNNING:           return "obsolescence";
 #endif
         case SPARM_FIRE_RESISTANCE:   return "fire resistance";
         case SPARM_COLD_RESISTANCE:   return "cold resistance";
@@ -572,7 +551,6 @@ const char* special_armour_type_name(special_armour_type ego, bool terse)
         case SPARM_INTELLIGENCE:      return "intelligence";
         case SPARM_PONDEROUSNESS:     return "ponderousness";
         case SPARM_FLYING:            return "flying";
-
         case SPARM_WILLPOWER:         return "willpower";
         case SPARM_PROTECTION:        return "protection";
         case SPARM_STEALTH:           return "stealth";
@@ -580,15 +558,15 @@ const char* special_armour_type_name(special_armour_type ego, bool terse)
         case SPARM_POSITIVE_ENERGY:   return "positive energy";
         case SPARM_ARCHMAGI:          return "the Archmagi";
 #if TAG_MAJOR_VERSION == 34
-        case SPARM_JUMPING:           return "jumping";
+        case SPARM_JUMPING:           return "obsolescence";
 #endif
-        case SPARM_PRESERVATION:      return "preservation";
+        case SPARM_CORROSION_RESISTANCE: return "corrosion resistance";
         case SPARM_REFLECTION:        return "reflection";
         case SPARM_SPIRIT_SHIELD:     return "spirit shield";
         case SPARM_HURLING:           return "hurling";
         case SPARM_REPULSION:         return "repulsion";
 #if TAG_MAJOR_VERSION == 34
-        case SPARM_CLOUD_IMMUNE:      return "cloud immunity";
+        case SPARM_CLOUD_IMMUNE:      return "obsolescence";
 #endif
         case SPARM_HARM:              return "harm";
         case SPARM_SHADOWS:           return "shadows";
@@ -599,6 +577,21 @@ const char* special_armour_type_name(special_armour_type ego, bool terse)
         case SPARM_MAYHEM:            return "mayhem";
         case SPARM_GUILE:             return "guile";
         case SPARM_ENERGY:            return "energy";
+        case SPARM_SNIPING:           return "sniping";
+        case SPARM_ICE:               return "ice";
+        case SPARM_FIRE:              return "fire";
+        case SPARM_AIR:               return "air";
+        case SPARM_EARTH:             return "earth";
+        case SPARM_ARCHERY:           return "archery";
+        case SPARM_COMMAND:           return "command";
+        case SPARM_DEATH:             return "death";
+        case SPARM_RESONANCE:         return "resonance";
+        case SPARM_PARRYING:          return "parrying";
+        case SPARM_GLASS:             return "glass";
+        case SPARM_PYROMANIA:         return "pyromania";
+        case SPARM_STARDUST:          return "stardust";
+        case SPARM_MESMERISM:         return "mesmerism";
+        case SPARM_ATTUNEMENT:        return "attunement";
         default:                      return "bugginess";
         }
     }
@@ -618,7 +611,7 @@ const char* special_armour_type_name(special_armour_type ego, bool terse)
         case SPARM_STRENGTH:          return "Str+3";
         case SPARM_DEXTERITY:         return "Dex+3";
         case SPARM_INTELLIGENCE:      return "Int+3";
-        case SPARM_PONDEROUSNESS:     return "ponderous";
+        case SPARM_PONDEROUSNESS:     return "Ponderous";
         case SPARM_FLYING:            return "Fly";
         case SPARM_WILLPOWER:         return "Will+";
         case SPARM_PROTECTION:        return "AC+3";
@@ -629,23 +622,38 @@ const char* special_armour_type_name(special_armour_type ego, bool terse)
 #if TAG_MAJOR_VERSION == 34
         case SPARM_JUMPING:           return "obsolete";
 #endif
-        case SPARM_PRESERVATION:      return "rCorr";
-        case SPARM_REFLECTION:        return "reflect";
+        case SPARM_CORROSION_RESISTANCE: return "rCorr";
+        case SPARM_REFLECTION:        return "Reflect";
         case SPARM_SPIRIT_SHIELD:     return "Spirit";
-        case SPARM_HURLING:           return "hurl";
-        case SPARM_REPULSION:         return "repulsion";
+        case SPARM_HURLING:           return "Hurl";
+        case SPARM_REPULSION:         return "Repulsion";
 #if TAG_MAJOR_VERSION == 34
         case SPARM_CLOUD_IMMUNE:      return "obsolete";
 #endif
-        case SPARM_HARM:              return "harm";
-        case SPARM_SHADOWS:           return "shadows";
-        case SPARM_RAMPAGING:         return "rampage";
-        case SPARM_INFUSION:          return "infuse";
-        case SPARM_LIGHT:             return "light";
+        case SPARM_HARM:              return "Harm";
+        case SPARM_SHADOWS:           return "Shadows";
+        case SPARM_RAMPAGING:         return "Rampage";
+        case SPARM_INFUSION:          return "Infuse";
+        case SPARM_LIGHT:             return "Light";
         case SPARM_RAGE:              return "*Rage";
-        case SPARM_MAYHEM:            return "mayhem";
-        case SPARM_GUILE:             return "guile";
-        case SPARM_ENERGY:            return "*channel";
+        case SPARM_MAYHEM:            return "Mayhem";
+        case SPARM_GUILE:             return "Guile";
+        case SPARM_ENERGY:            return "Energy";
+        case SPARM_SNIPING:           return "Snipe";
+        case SPARM_ICE:               return "Ice";
+        case SPARM_FIRE:              return "Fire";
+        case SPARM_AIR:               return "Air";
+        case SPARM_EARTH:             return "Earth";
+        case SPARM_ARCHERY:           return "Archery";
+        case SPARM_COMMAND:           return "Command";
+        case SPARM_DEATH:             return "Death";
+        case SPARM_RESONANCE:         return "Resonance";
+        case SPARM_PARRYING:          return "Parrying";
+        case SPARM_GLASS:             return "Glass";
+        case SPARM_PYROMANIA:         return "Pyromania";
+        case SPARM_STARDUST:          return "Stardust";
+        case SPARM_MESMERISM:         return "Mesmerism";
+        case SPARM_ATTUNEMENT:        return "Attunement";
         default:                      return "buggy";
         }
     }
@@ -713,13 +721,17 @@ const char* potion_type_name(int potiontype)
     case POT_CANCELLATION:      return "cancellation";
     case POT_AMBROSIA:          return "ambrosia";
     case POT_INVISIBILITY:      return "invisibility";
-    case POT_DEGENERATION:      return "degeneration";
+    case POT_MOONSHINE:         return "moonshine";
     case POT_EXPERIENCE:        return "experience";
     case POT_MAGIC:             return "magic";
     case POT_BERSERK_RAGE:      return "berserk rage";
     case POT_MUTATION:          return "mutation";
     case POT_RESISTANCE:        return "resistance";
     case POT_LIGNIFY:           return "lignification";
+
+    case POT_MIST:              return "mist";
+    case POT_BERSERK_SAGE:      return "berserk sage";
+    case POT_EXPEDIENCE:        return "expedience";
 
     // FIXME: Remove this once known-items no longer uses this as a sentinel.
     default:
@@ -728,7 +740,7 @@ const char* potion_type_name(int potiontype)
     }
 }
 
-static const char* scroll_type_name(int scrolltype)
+const char* scroll_type_name(int scrolltype)
 {
     switch (static_cast<scroll_type>(scrolltype))
     {
@@ -751,6 +763,9 @@ static const char* scroll_type_name(int scrolltype)
     case SCR_VULNERABILITY:      return "vulnerability";
     case SCR_SILENCE:            return "silence";
     case SCR_AMNESIA:            return "amnesia";
+
+    case SCR_FROG:               return "frog";
+    case SCR_PLINKING:           return "plinking";
 #if TAG_MAJOR_VERSION == 34
     case SCR_HOLY_WORD:          return "holy word";
     case SCR_CURSE_WEAPON:       return "curse weapon";
@@ -785,77 +800,100 @@ const char* jewellery_effect_name(int jeweltype, bool terse)
         case RING_PROTECTION_FROM_FIRE:  return "protection from fire";
         case RING_POISON_RESISTANCE:     return "poison resistance";
         case RING_PROTECTION_FROM_COLD:  return "protection from cold";
-        case RING_STRENGTH:              return "strength";
         case RING_SLAYING:               return "slaying";
         case RING_SEE_INVISIBLE:         return "see invisible";
         case RING_RESIST_CORROSION:      return "resist corrosion";
         case RING_EVASION:               return "evasion";
-#if TAG_MAJOR_VERSION == 34
-        case RING_SUSTAIN_ATTRIBUTES:    return "sustain attributes";
-#endif
         case RING_STEALTH:               return "stealth";
+#if TAG_MAJOR_VERSION == 34
+        case RING_SUSTAIN_ATTRIBUTES:    return "obsoleteness";
+#endif
+        case RING_STRENGTH:              return "strength";
         case RING_DEXTERITY:             return "dexterity";
         case RING_INTELLIGENCE:          return "intelligence";
         case RING_WIZARDRY:              return "wizardry";
         case RING_MAGICAL_POWER:         return "magical power";
         case RING_FLIGHT:                return "flight";
-        case RING_LIFE_PROTECTION:       return "positive energy";
-        case RING_WILLPOWER: return "willpower";
-        case RING_FIRE:                  return "fire";
-        case RING_ICE:                   return "ice";
+        case RING_POSITIVE_ENERGY:       return "positive energy";
+        case RING_WILLPOWER:             return "willpower";
 #if TAG_MAJOR_VERSION == 34
-        case RING_TELEPORTATION:         return "teleportation";
-        case RING_TELEPORT_CONTROL:      return "teleport control";
+        case RING_FIRE:                  return "obsoleteness";
+        case RING_ICE:                   return "obsoleteness";
+        case RING_TELEPORTATION:         return "obsoleteness";
+        case RING_TELEPORT_CONTROL:      return "obsoleteness";
 #endif
-        case AMU_MANA_REGENERATION: return "magic regeneration";
-        case AMU_ACROBAT:           return "the acrobat";
+        case AMU_MANA_REGENERATION:      return "magic regeneration";
+        case AMU_ACROBAT:                return "the acrobat";
 #if TAG_MAJOR_VERSION == 34
-        case AMU_RAGE:              return "rage";
-        case AMU_THE_GOURMAND:      return "gourmand";
-        case AMU_HARM:              return "harm";
-        case AMU_CONSERVATION:      return "conservation";
-        case AMU_CONTROLLED_FLIGHT: return "controlled flight";
-        case AMU_INACCURACY:        return "inaccuracy";
+        case AMU_RAGE:                   return "obsoleteness";
+        case AMU_THE_GOURMAND:           return "obsoleteness";
+        case AMU_HARM:                   return "obsoleteness";
+        case AMU_CONSERVATION:           return "obsoleteness";
+        case AMU_CONTROLLED_FLIGHT:      return "obsoleteness";
+        case AMU_INACCURACY:             return "obsoleteness";
 #endif
-        case AMU_NOTHING:           return "nothing";
-        case AMU_GUARDIAN_SPIRIT:   return "guardian spirit";
-        case AMU_FAITH:             return "faith";
-        case AMU_REFLECTION:        return "reflection";
-        case AMU_REGENERATION:      return "regeneration";
+        case AMU_GUARDIAN_SPIRIT:        return "guardian spirit";
+        case AMU_FAITH:                  return "faith";
+        case AMU_REFLECTION:             return "reflection";
+        case AMU_REGENERATION:           return "regeneration";
+        case AMU_WILDSHAPE:              return "wildshape";
+        case AMU_CHEMISTRY:              return "chemistry";
+        case AMU_DISSIPATION:            return "dissipation";
+        case AMU_NOTHING:                return "nothing";
         default: return "buggy jewellery";
         }
     }
     else
     {
-        if (jewellery_base_ability_string(jeweltype)[0] != '\0')
-            return jewellery_base_ability_string(jeweltype);
         switch (static_cast<jewellery_type>(jeweltype))
         {
 #if TAG_MAJOR_VERSION == 34
-        case RING_REGENERATION:          return "obsoleteness";
-        case RING_ATTENTION:             return "obsoleteness";
+        case RING_REGENERATION:          return "obsolete";
+        case RING_ATTENTION:             return "obsolete";
 #endif
         case RING_PROTECTION:            return "AC";
         case RING_PROTECTION_FROM_FIRE:  return "rF+";
         case RING_POISON_RESISTANCE:     return "rPois";
         case RING_PROTECTION_FROM_COLD:  return "rC+";
-        case RING_STRENGTH:              return "Str";
         case RING_SLAYING:               return "Slay";
         case RING_SEE_INVISIBLE:         return "sInv";
         case RING_RESIST_CORROSION:      return "rCorr";
         case RING_EVASION:               return "EV";
         case RING_STEALTH:               return "Stlth+";
+#if TAG_MAJOR_VERSION == 34
+        case RING_SUSTAIN_ATTRIBUTES:    return "obsolete";
+#endif
+        case RING_STRENGTH:              return "Str";
         case RING_DEXTERITY:             return "Dex";
         case RING_INTELLIGENCE:          return "Int";
+        case RING_WIZARDRY:              return "Wiz";
         case RING_MAGICAL_POWER:         return "MP+9";
         case RING_FLIGHT:                return "Fly";
-        case RING_LIFE_PROTECTION:       return "rN+";
+        case RING_POSITIVE_ENERGY:       return "rN+";
         case RING_WILLPOWER:             return "Will+";
-        case AMU_REGENERATION:           return "Regen";
 #if TAG_MAJOR_VERSION == 34
-        case AMU_RAGE:                   return "+Rage";
+        case RING_FIRE:                  return "obsolete";
+        case RING_ICE:                   return "obsolete";
+        case RING_TELEPORTATION:         return "obsolete";
+        case RING_TELEPORT_CONTROL:      return "obsolete";
 #endif
+        case AMU_MANA_REGENERATION:      return "RegenMP";
         case AMU_ACROBAT:                return "Acrobat";
+#if TAG_MAJOR_VERSION == 34
+        case AMU_RAGE:                   return "obsolete";
+        case AMU_THE_GOURMAND:           return "obsolete";
+        case AMU_HARM:                   return "obsolete";
+        case AMU_CONSERVATION:           return "obsolete";
+        case AMU_CONTROLLED_FLIGHT:      return "obsolete";
+        case AMU_INACCURACY:             return "obsolete";
+#endif
+        case AMU_GUARDIAN_SPIRIT:        return "Spirit";
+        case AMU_FAITH:                  return "Faith";
+        case AMU_REFLECTION:             return "Reflect";
+        case AMU_REGENERATION:           return "Regen";
+        case AMU_WILDSHAPE:              return "Wildshape";
+        case AMU_CHEMISTRY:              return "Chemistry";
+        case AMU_DISSIPATION:            return "Dissipate";
         case AMU_NOTHING:                return "";
         default: return "buggy";
         }
@@ -1020,6 +1058,7 @@ static string misc_type_name(int type)
     case MISC_TIN_OF_TREMORSTONES:       return "tin of tremorstones";
     case MISC_CONDENSER_VANE:            return "condenser vane";
     case MISC_GRAVITAMBOURINE:           return "Gell's gravitambourine";
+    case MISC_SHOP_VOUCHER:              return "shop voucher";
 
     default:
         return "buggy miscellaneous item";
@@ -1030,13 +1069,23 @@ const char* gizmo_effect_name(int type)
 {
     switch (static_cast<special_gizmo_type>(type))
     {
-        case SPGIZMO_MANAREV:       return "RevMP";
+        case SPGIZMO_SPELLMOTOR:    return "SpellMotor";
         case SPGIZMO_GADGETEER:     return "Gadgeteer";
-        case SPGIZMO_PARRYREV:      return "RevParry";
+        case SPGIZMO_REVGUARD:      return "RevGuard";
         case SPGIZMO_AUTODAZZLE:    return "AutoDazzle";
 
         default:
         case SPGIZMO_NORMAL:        return "";
+    }
+}
+
+static const char* _bauble_type_name(int type)
+{
+    switch (static_cast<bauble_type>(type))
+    {
+        default:
+        case BAUBLE_FLUX:       return "flux";
+        case BAUBLE_CENTIPEDE:  return "centipede";
     }
 }
 
@@ -1061,7 +1110,6 @@ static const char* _book_type_name(int booktype)
     case BOOK_TRANSFIGURATIONS:       return "Transfigurations";
 #endif
     case BOOK_BATTLE:                 return "Battle";
-    case BOOK_VAPOURS:                return "Vapours";
     case BOOK_NECROMANCY:             return "Necromancy";
     case BOOK_CALLINGS:               return "Callings";
 #if TAG_MAJOR_VERSION == 34
@@ -1092,7 +1140,7 @@ static const char* _book_type_name(int booktype)
     case BOOK_DRAGON:                 return "the Dragon";
     case BOOK_BURGLARY:               return "Burglary";
     case BOOK_DREAMS:                 return "Dreams";
-    case BOOK_TRANSMUTATION:         return "Transmutation";
+    case BOOK_TRANSMUTATION:          return "Transmutation";
     case BOOK_BEASTS:                 return "Beasts";
     case BOOK_SPECTACLE:              return "Spectacle";
     case BOOK_WINTER:                 return "Winter";
@@ -1124,7 +1172,12 @@ static const char* _book_type_name(int booktype)
     case BOOK_MOVEMENT:               return "Movement";
     case BOOK_WICKED_CREATION:        return "Wicked Creation";
     case BOOK_MALADIES:               return "Maladies";
-    case BOOK_RANDART_LEVEL:          return "Fixed Level";
+    case BOOK_FORTRESS:               return "the Fortress";
+    case BOOK_CRYOFORMATION:          return "Cryoformation";
+    case BOOK_GRAVE:                  return "the Grave";
+    case BOOK_METALWORKING:           return "Metalworking";
+    case BOOK_DUALITY:                return "Duality";
+    case BOOK_CONTRAPTIONS:           return "Contraptions";
     case BOOK_RANDART_THEME:          return "Fixed Theme";
     default:                          return "Bugginess";
     }
@@ -1178,6 +1231,7 @@ const char *base_type_string(object_class_type type)
     case OBJ_GEMS: return "gem";
     case OBJ_TALISMANS: return "talisman";
     case OBJ_GIZMOS: return "gizmo";
+    case OBJ_BAUBLES: return "bauble";
     default: return "";
     }
 }
@@ -1209,6 +1263,14 @@ string sub_type_string(const item_def &item, bool known)
             string bookname = "manual of ";
             bookname += skill_name(static_cast<skill_type>(item.plus));
             return bookname;
+            }
+        case BOOK_PARCHMENT:
+            {
+            if (item.plus == 0 || !known)
+                return "parchment";
+            string parchmentname = "parchment of ";
+            parchmentname += spell_title(static_cast<spell_type>(item.plus));
+            return parchmentname;
             }
         case BOOK_NECRONOMICON:
             return "Necronomicon";
@@ -1249,6 +1311,12 @@ string sub_type_string(const item_def &item, bool known)
             return "Compendium of Siegecraft";
         case BOOK_CONDUCTIVITY:
             return "Codex of Conductivity";
+        case BOOK_CONSTRUCTION:
+            return "Handbook of Applied Construction";
+        case BOOK_TRAPS:
+            return "Treatise on Traps";
+        case BOOK_SWAMP_SOJOURNS:
+            return "My Sojourns in Swampland";
 #if TAG_MAJOR_VERSION == 34
         case BOOK_AKASHIC_RECORD:
             return "Akashic Record";
@@ -1312,9 +1380,6 @@ string ego_type_string(const item_def &item, bool terse)
         else
             return "";
     case OBJ_MISSILES:
-        // HACKHACKHACK
-        if (item.props.exists(DAMNATION_BOLT_KEY))
-            return "damnation";
         return missile_brand_name(item, terse ? MBN_TERSE : MBN_BRAND);
     case OBJ_JEWELLERY:
         return jewellery_effect_name(item.sub_type, terse);
@@ -1331,52 +1396,9 @@ string ego_type_string(const item_def &item, bool terse)
 static bool _use_basename(const item_def &item, description_level_type desc,
                           bool ident)
 {
-    const bool know_type = ident || item_type_known(item);
+    const bool know_type = ident || item.is_identified();
     return desc == DESC_BASENAME
            || desc == DESC_DBNAME && !know_type;
-}
-
-/**
- * When naming the given item, should identifiable properties be mentioned?
- */
-static bool _know_any_ident(const item_def &item, description_level_type desc,
-                            bool ident)
-{
-    return desc != DESC_QUALNAME && desc != DESC_DBNAME
-           && !_use_basename(item, desc, ident);
-}
-
-/**
- * When naming the given item, should the specified identifiable property be
- * mentioned?
- */
-static bool _know_ident(const item_def &item, description_level_type desc,
-                        bool ident, iflags_t ignore_flags,
-                        item_status_flag_type vprop)
-{
-    return _know_any_ident(item, desc, ident)
-            && !testbits(ignore_flags, vprop)
-            && (ident || item_ident(item, vprop));
-}
-
-/**
- * When naming the given item, should the pluses be mentioned?
- */
-static bool _know_pluses(const item_def &item, description_level_type desc,
-                          bool ident, iflags_t ignore_flags)
-{
-    return _know_ident(item, desc, ident, ignore_flags, ISFLAG_KNOW_PLUSES);
-}
-
-/**
- * When naming the given item, should the brand be mentioned?
- */
-static bool _know_ego(const item_def &item, description_level_type desc,
-                         bool ident, iflags_t ignore_flags)
-{
-    return _know_any_ident(item, desc, ident)
-           && !testbits(ignore_flags, ISFLAG_KNOW_TYPE)
-           && (ident || item_type_known(item));
 }
 
 /**
@@ -1391,14 +1413,11 @@ static string _plus_prefix(const item_def &weap)
 
 /**
  * Cosmetic text for weapons (e.g. glowing, runed). Includes trailing space,
- * if appropriate. (Empty if there is no cosmetic property, or if it's
- * marked to be ignored.)
+ * if appropriate. (Empty if there is no cosmetic property.)
  */
-static string _cosmetic_text(const item_def &weap, iflags_t ignore_flags)
+static string _cosmetic_text(const item_def &weap)
 {
     const iflags_t desc = get_equip_desc(weap);
-    if (testbits(ignore_flags, desc))
-        return "";
 
     switch (desc)
     {
@@ -1454,28 +1473,26 @@ string weapon_brand_desc(const char *body, const item_def &weap,
  * @param ident         Whether the weapon should be named as if it were
  *                      identified.
  * @param inscr         Whether an inscription will be added later.
- * @param ignore_flags  Identification flags on the weapon to ignore.
- *
  * @return              A name for the weapon.
  *                      TODO: example
  */
 static string _name_weapon(const item_def &weap, description_level_type desc,
-                           bool terse, bool ident, bool inscr,
-                           iflags_t ignore_flags)
+                           bool terse, bool ident, bool inscr)
 {
     const bool dbname   = (desc == DESC_DBNAME);
     const bool basename = _use_basename(weap, desc, ident);
     const bool qualname = (desc == DESC_QUALNAME);
 
-    const bool know_pluses = _know_pluses(weap, desc, ident, ignore_flags);
-    const bool know_ego =    _know_ego(weap, desc, ident, ignore_flags);
+    const bool identified = ident || weap.is_identified();
 
-    const string curse_prefix = !dbname && !terse && weap.cursed() ? "cursed " : "";
-    const string plus_text = know_pluses ? _plus_prefix(weap) : "";
+    const string curse_prefix = !dbname && !terse && weap.cursed() ? "bound " : "";
+    const string plus_text = identified && !dbname && !qualname ? _plus_prefix(weap) : "";
+    const string chaotic = testbits(weap.flags, ISFLAG_CHAOTIC) ? "chaotic " : "";
+    const string replica = testbits(weap.flags, ISFLAG_REPLICA) ? "replica " : "";
 
     if (is_artefact(weap) && !dbname)
     {
-        const string long_name = curse_prefix + plus_text
+        const string long_name = curse_prefix + chaotic + plus_text + replica
                                  + get_artefact_name(weap, ident);
 
         // crop long artefact names when not controlled by webtiles -
@@ -1512,20 +1529,20 @@ static string _name_weapon(const item_def &weap, description_level_type desc,
         }
 
         const string short_name
-            = curse_prefix + plus_text + get_artefact_base_name(weap, true);
+            = curse_prefix + chaotic + plus_text + replica
+              + get_artefact_base_name(weap, true);
         return short_name;
     }
 
     const bool show_cosmetic = !basename && !qualname && !dbname
-                               && !know_pluses && !know_ego
-                               && !terse
-                               && !(ignore_flags & ISFLAG_COSMETIC_MASK);
+                               && !identified
+                               && !terse;
 
     const string cosmetic_text
-        = show_cosmetic ? _cosmetic_text(weap, ignore_flags) : "";
+        = show_cosmetic ? _cosmetic_text(weap) : "";
     const string base_name = item_base_name(weap);
     const string name_with_ego
-        = know_ego ? weapon_brand_desc(base_name.c_str(), weap, terse)
+        = identified && !dbname ? weapon_brand_desc(base_name.c_str(), weap, terse)
         : base_name;
     const string curse_suffix
         = weap.cursed() && terse && !dbname && !qualname ? " (curse)" :  "";
@@ -1536,28 +1553,22 @@ static string _name_weapon(const item_def &weap, description_level_type desc,
 // Note that "terse" is only currently used for the "in hand" listing on
 // the game screen.
 string item_def::name_aux(description_level_type desc, bool terse, bool ident,
-                          bool with_inscription, iflags_t ignore_flags) const
+                          bool with_inscription) const
 {
     // Shortcuts
     const int item_typ   = sub_type;
-
-    const bool know_type = ident || item_type_known(*this);
 
     const bool dbname   = (desc == DESC_DBNAME);
     const bool basename = _use_basename(*this, desc, ident);
     const bool qualname = (desc == DESC_QUALNAME);
 
-    const bool know_pluses = _know_pluses(*this, desc, ident, ignore_flags);
-    const bool know_brand =  _know_ego(*this, desc, ident, ignore_flags);
-
-    const bool know_ego = know_brand;
+    const bool identified = ident || is_identified();
 
     // Display runed/glowing/embroidered etc?
     // Only display this if brand is unknown.
-    const bool show_cosmetic = !know_pluses && !know_brand
+    const bool show_cosmetic = !identified
                                && !basename && !qualname && !dbname
-                               && !terse
-                               && !(ignore_flags & ISFLAG_COSMETIC_MASK);
+                               && !terse;
 
     const bool need_plural = !basename && !dbname;
 
@@ -1566,8 +1577,7 @@ string item_def::name_aux(description_level_type desc, bool terse, bool ident,
     switch (base_type)
     {
     case OBJ_WEAPONS:
-        buff << _name_weapon(*this, desc, terse, ident, with_inscription,
-                             ignore_flags);
+        buff << _name_weapon(*this, desc, terse, ident, with_inscription);
         break;
 
     case OBJ_MISSILES:
@@ -1576,24 +1586,17 @@ string item_def::name_aux(description_level_type desc, bool terse, bool ident,
 
         if (!terse && !dbname && !basename)
         {
-            if (props.exists(DAMNATION_BOLT_KEY)) // hack alert
-                buff << "damnation ";
-            else if (_missile_brand_is_prefix(msl_brand)) // see below for postfix brands
+            if (_missile_brand_is_prefix(msl_brand)) // see below for postfix brands
                 buff << missile_brand_name(*this, MBN_NAME) << ' ';
         }
 
-        buff << ammo_name(static_cast<missile_type>(item_typ));
+        buff << missile_name(static_cast<missile_type>(item_typ));
 
         if (msl_brand != SPMSL_NORMAL
             && !basename && !dbname)
         {
             if (terse)
-            {
-                if (props.exists(DAMNATION_BOLT_KEY)) // still a hack
-                    buff << " (damnation)";
-                else
-                    buff << " (" <<  missile_brand_name(*this, MBN_TERSE) << ")";
-            }
+                buff << " (" <<  missile_brand_name(*this, MBN_TERSE) << ")";
             else if (_missile_brand_is_postfix(msl_brand)) // see above for prefix brands
                 buff << " of " << missile_brand_name(*this, MBN_NAME);
         }
@@ -1602,19 +1605,13 @@ string item_def::name_aux(description_level_type desc, bool terse, bool ident,
     }
     case OBJ_ARMOUR:
         if (!terse && cursed())
-            buff << "cursed ";
+            buff << "bound ";
 
-        // If we know enough to know it has *something* ('shiny' etc),
-        // but we know it has no ego, it must have a plus. (or maybe a curse.)
-        // If we don't know what the plus is, call it 'enchanted'.
-        if (!terse && know_ego && get_armour_ego_type(*this) == SPARM_NORMAL &&
-            !know_pluses && !is_artefact(*this) && get_equip_desc(*this))
-        {
-            buff << "enchanted ";
-        }
+        if (testbits(flags, ISFLAG_CHAOTIC))
+            buff << "chaotic ";
 
         // Don't list unenchantable armor as +0.
-        if (know_pluses && armour_is_enchantable(*this))
+        if (identified && !dbname && !qualname && armour_is_enchantable(*this))
             buff << make_stringf("%+d ", plus);
 
         if ((item_typ == ARM_GLOVES || item_typ == ARM_BOOTS)
@@ -1635,13 +1632,9 @@ string item_def::name_aux(description_level_type desc, bool terse, bool ident,
             switch (get_equip_desc(*this))
             {
             case ISFLAG_EMBROIDERED_SHINY:
-                if (testbits(ignore_flags, ISFLAG_EMBROIDERED_SHINY))
-                    break;
                 if (item_typ == ARM_ROBE || item_typ == ARM_CLOAK
                     || item_typ == ARM_GLOVES || item_typ == ARM_BOOTS
-                    || item_typ == ARM_SCARF
-                    || get_armour_slot(*this) == EQ_HELMET
-                       && !is_hard_helmet(*this))
+                    || item_typ == ARM_SCARF || item_typ == ARM_HAT)
                 {
                     buff << "embroidered ";
                 }
@@ -1655,12 +1648,10 @@ string item_def::name_aux(description_level_type desc, bool terse, bool ident,
                 break;
 
             case ISFLAG_RUNED:
-                if (!testbits(ignore_flags, ISFLAG_RUNED))
                     buff << "runed ";
                 break;
 
             case ISFLAG_GLOWING:
-                if (!testbits(ignore_flags, ISFLAG_GLOWING))
                     buff << "glowing ";
                 break;
             }
@@ -1668,7 +1659,7 @@ string item_def::name_aux(description_level_type desc, bool terse, bool ident,
 
         buff << item_base_name(*this);
 
-        if (know_ego && !is_artefact(*this))
+        if (identified && !dbname && !qualname && !is_artefact(*this))
         {
             const special_armour_type sparm = get_armour_ego_type(*this);
 
@@ -1695,7 +1686,7 @@ string item_def::name_aux(description_level_type desc, bool terse, bool ident,
             break;
         }
 
-        if (know_type)
+        if (identified)
             buff << "wand of " << _wand_type_name(item_typ);
         else
         {
@@ -1707,7 +1698,7 @@ string item_def::name_aux(description_level_type desc, bool terse, bool ident,
         if (dbname)
             break;
 
-        if (know_type && charges > 0)
+        if (identified && charges > 0)
             buff << " (" << charges << ")";
 
         break;
@@ -1719,7 +1710,7 @@ string item_def::name_aux(description_level_type desc, bool terse, bool ident,
             break;
         }
 
-        if (know_type)
+        if (identified)
             buff << "potion of " << potion_type_name(item_typ);
         else
         {
@@ -1770,7 +1761,7 @@ string item_def::name_aux(description_level_type desc, bool terse, bool ident,
         else
             buff << " ";
 
-        if (know_type)
+        if (identified)
             buff << "of " << scroll_type_name(item_typ);
         else
             buff << "labelled " << make_name(subtype_rnd, MNAME_SCROLL);
@@ -1791,21 +1782,15 @@ string item_def::name_aux(description_level_type desc, bool terse, bool ident,
         const bool is_randart = is_artefact(*this);
 
         if (!terse && cursed())
-            buff << "cursed ";
+            buff << "bound ";
 
         if (is_randart && !dbname)
         {
             buff << get_artefact_name(*this, ident);
-            if (!ident
-                && !item_ident(*this, ISFLAG_KNOW_PROPERTIES)
-                && item_type_known(*this))
-            {
-                buff << " of " << jewellery_effect_name(item_typ);
-            }
             break;
         }
 
-        if (know_type)
+        if (identified)
         {
             if (!dbname && jewellery_has_pluses(*this))
                 buff << make_stringf("%+d ", plus);
@@ -1835,6 +1820,11 @@ string item_def::name_aux(description_level_type desc, bool terse, bool ident,
     {
         if (!dbname && item_typ == MISC_ZIGGURAT && you.zigs_completed > 0)
             buff << "+" << you.zigs_completed << " ";
+        else if (!dbname && is_xp_evoker(*this) && in_inventory(*this)
+                 && item_typ != MISC_HORN_OF_GERYON)
+        {
+            buff << "+" << evoker_plus(item_typ) << " ";
+        }
 
         buff << misc_type_name(item_typ);
 
@@ -1851,6 +1841,8 @@ string item_def::name_aux(description_level_type desc, bool terse, bool ident,
     }
 
     case OBJ_TALISMANS:
+        if (!dbname && !basename && testbits(flags, ISFLAG_CHAOTIC))
+            buff << "chaotic ";
         if (is_random_artefact(*this) && !dbname && !basename)
             buff << get_artefact_name(*this, ident);
         else
@@ -1877,18 +1869,18 @@ string item_def::name_aux(description_level_type desc, bool terse, bool ident,
 
     case OBJ_STAVES:
         if (!terse && cursed())
-            buff << "cursed ";
+            buff << "bound ";
 
         if (is_artefact(*this) && !dbname)
         {
-            if (know_type)
-                buff << "staff";
+            if (identified)
+                buff << staff_type_name(static_cast<stave_type>(sub_type)) << " staff";
             // TODO: crop long artefact names when not controlled by webtiles
             buff << get_artefact_name(*this, ident);
-            if (!know_type)
+            if (!identified)
                 buff << "staff";
         }
-        else if (!know_type)
+        else if (!identified)
         {
             if (!basename)
             {
@@ -1936,8 +1928,6 @@ string item_def::name_aux(description_level_type desc, bool terse, bool ident,
         const string _name = get_corpse_name(*this, &name_flags);
         const monster_flags_t name_type = name_flags & MF_NAME_MASK;
 
-        const bool shaped = starts_with(_name, "shaped ");
-
         if (!_name.empty() && name_type == MF_NAME_ADJECTIVE)
             buff << _name << " ";
 
@@ -1948,10 +1938,10 @@ string item_def::name_aux(description_level_type desc, bool terse, bool ident,
             const monster_type mc = mon_type;
             if (!(mons_is_unique(mc) && mons_species(mc) == mc))
                 buff << mons_type_name(mc, DESC_PLAIN) << ' ';
-
-            if (!_name.empty() && shaped)
-                buff << _name << ' ';
         }
+
+        if (!_name.empty() && name_type == MF_NAME_SUFFIX)
+            buff << _name << " ";
 
         if (item_typ == CORPSE_BODY)
             buff << "corpse";
@@ -1960,7 +1950,7 @@ string item_def::name_aux(description_level_type desc, bool terse, bool ident,
         else
             buff << "corpse bug";
 
-        if (!_name.empty() && !shaped && name_type != MF_NAME_ADJECTIVE
+        if (!_name.empty() && name_type != MF_NAME_ADJECTIVE
             && !(name_flags & MF_NAME_SPECIES) && name_type != MF_NAME_SUFFIX
             && !dbname)
         {
@@ -1977,6 +1967,14 @@ string item_def::name_aux(description_level_type desc, bool terse, bool ident,
             buff << "Unnamed gizmo";
     }
     break;
+
+    case OBJ_BAUBLES:
+        buff << _bauble_type_name(sub_type) << " bauble";
+        break;
+
+    case OBJ_DETECTED:
+        buff << "detected item";
+        break;
 
     default:
         buff << "!";
@@ -2022,23 +2020,23 @@ bool item_type_has_ids(object_class_type base_type)
         || base_type == OBJ_STAVES;
 }
 
-bool item_brand_known(const item_def& item)
-{
-    return item_ident(item, ISFLAG_KNOW_TYPE)
-           || is_artefact(item)
-           && artefact_known_property(item, ARTP_BRAND);
-}
-
 bool item_type_known(const item_def& item)
 {
-    if (item_ident(item, ISFLAG_KNOW_TYPE))
-        return true;
-
     switch (item.base_type)
     {
-    case OBJ_MISCELLANY:
     case OBJ_MISSILES:
     case OBJ_BOOKS:
+    case OBJ_ORBS:
+    case OBJ_MISCELLANY:
+    case OBJ_CORPSES:
+    case OBJ_GOLD:
+    case OBJ_RUNES:
+    case OBJ_GEMS:
+    case OBJ_BAUBLES:
+#if TAG_MAJOR_VERSION == 34
+    case OBJ_FOOD:
+    case OBJ_RODS:
+#endif
         return true;
     default:
         break;
@@ -2052,17 +2050,6 @@ bool item_type_known(const item_def& item)
     if (!item_type_has_ids(item.base_type))
         return false;
     return you.type_ids[item.base_type][item.sub_type];
-}
-
-bool item_type_unknown(const item_def& item)
-{
-    if (item_type_known(item))
-        return false;
-
-    if (is_artefact(item))
-        return true;
-
-    return item_type_has_ids(item.base_type);
 }
 
 bool item_type_known(const object_class_type base_type, const int sub_type)
@@ -2089,7 +2076,7 @@ void check_if_everything_is_identified()
         for (const auto s : all_item_subtypes(t))
         {
             if (!item_type_known(t, s)
-                && !item_known_excluded_from_set(t, s)
+                && !item_known_not_to_generate(t, s)
                 && unidentified++)
             {
                 you.props.erase(IDENTIFIED_ALL_KEY);
@@ -2100,47 +2087,16 @@ void check_if_everything_is_identified()
     you.props[IDENTIFIED_ALL_KEY] = true;
 }
 
-bool set_ident_type(item_def &item, bool identify, bool check_last)
-{
-    if (is_artefact(item) || crawl_state.game_is_arena())
-        return false;
-
-    if (!set_ident_type(item.base_type, item.sub_type, identify, check_last))
-        return false;
-
-    if (in_inventory(item))
-    {
-        shopping_list.cull_identical_items(item);
-        if (identify)
-            item_skills(item, you.skills_to_show);
-    }
-
-    if (identify && notes_are_active()
-        && is_interesting_item(item)
-        && !(item.flags & (ISFLAG_NOTED_ID | ISFLAG_NOTED_GET)))
-    {
-        // Make a note of it.
-        take_note(Note(NOTE_ID_ITEM, 0, 0, item.name(DESC_A),
-                       origin_desc(item)));
-
-        // Sometimes (e.g. shops) you can ID an item before you get it;
-        // don't note twice in those cases.
-        item.flags |= (ISFLAG_NOTED_ID | ISFLAG_NOTED_GET);
-    }
-
-    return true;
-}
-
-bool set_ident_type(object_class_type basetype, int subtype, bool identify,
-                    bool check_last)
+bool identify_item_type(object_class_type basetype, int subtype)
 {
     if (!item_type_has_ids(basetype))
         return false;
 
-    if (you.type_ids[basetype][subtype] == identify)
+    // If this subtype was already identified, do nothing.
+    if (you.type_ids[basetype][subtype])
         return false;
 
-    you.type_ids[basetype][subtype] = identify;
+    you.type_ids[basetype][subtype] = true;
     maybe_mark_set_known(basetype, subtype);
     request_autoinscribe();
 
@@ -2150,24 +2106,23 @@ bool set_ident_type(object_class_type basetype, int subtype, bool identify,
 
     // We identified something, maybe we identified other things by process of
     // elimination.
-    if (identify && !(you.pending_revival || crawl_state.updating_scores))
+    if (!you.pending_revival && !crawl_state.updating_scores)
         _maybe_identify_pack_item();
 
-    if (check_last)
-        check_if_everything_is_identified();
+    check_if_everything_is_identified();
 
     return true;
 }
 
-bool get_ident_type(const item_def &item)
+bool type_is_identified(const item_def &item)
 {
     if (is_artefact(item))
         return false;
 
-    return get_ident_type(item.base_type, item.sub_type);
+    return type_is_identified(item.base_type, item.sub_type);
 }
 
-bool get_ident_type(object_class_type basetype, int subtype)
+bool type_is_identified(object_class_type basetype, int subtype)
 {
     if (!item_type_has_ids(basetype))
         return false;
@@ -2525,7 +2480,8 @@ static string _unforbid(string name)
         "puvax", "snt", "avt", "avttre",
         "xvxr", "ovgpu", "juber", "tvzc",
         "ergneq", "phag", "pbba", "fdhnj",
-        "jbt", "qlxr", "ubzb", "genaal"
+        "jbt", "qlxr", "ubzb", "genaal",
+        "anmv"
     };
     auto parts = split_string(" ", name);
     for (size_t i = 0; i < parts.size(); i++)
@@ -2741,6 +2697,11 @@ string make_name(uint32_t seed, makename_type name_type)
 }
 #undef ITEMNAME_SIZE
 
+string make_name_randgen()
+{
+    return make_name();
+}
+
 /**
  * Is the given character a lower-case ascii consonant?
  *
@@ -2884,7 +2845,7 @@ void make_name_tests()
 
 bool is_interesting_item(const item_def& item)
 {
-    if (fully_identified(item) && is_artefact(item))
+    if (item.is_identified() && is_artefact(item))
         return true;
 
     const string iname = item_prefix(item, false) + " " + item.name(DESC_PLAIN);
@@ -2906,7 +2867,7 @@ bool is_interesting_item(const item_def& item)
  */
 bool is_emergency_item(const item_def &item)
 {
-    if (!item_type_known(item))
+    if (!item.is_identified())
         return false;
 
     switch (item.base_type)
@@ -2969,7 +2930,7 @@ bool is_emergency_item(const item_def &item)
  */
 bool is_good_item(const item_def &item)
 {
-    if (!item_type_known(item))
+    if (!item.is_identified())
         return false;
 
     if (is_emergency_item(item))
@@ -2985,20 +2946,10 @@ bool is_good_item(const item_def &item)
         if (!you.can_drink(false)) // still want to pick them up in lichform?
             return false;
 
-        // Recolor healing potions to indicate their additional goodness
-        //
-        // XX: By default, this doesn't actually change the color of anything
-        //     but !ambrosia, since yellow for 'emergency' takes priority over
-        //     cyan for 'good'. Should this get a *new* color?
-        if (you.has_mutation(MUT_DRUNKEN_BRAWLING)
-            && oni_likes_potion(static_cast<potion_type>(item.sub_type)))
-        {
-            return true;
-        }
-
         switch (item.sub_type)
         {
         case POT_EXPERIENCE:
+        case POT_EXPEDIENCE:
             return true;
         default:
             return false;
@@ -3017,7 +2968,7 @@ bool is_good_item(const item_def &item)
  */
 bool is_bad_item(const item_def &item)
 {
-    if (!item_type_known(item))
+    if (!item.is_identified())
         return false;
 
     switch (item.base_type)
@@ -3029,12 +2980,21 @@ bool is_bad_item(const item_def &item)
 
         switch (item.sub_type)
         {
-        case POT_DEGENERATION:
-            return true;
+        case POT_MOONSHINE:
+            return !you.has_mutation(MUT_DRUNKEN_BRAWLING);
         default:
             return false;
         CASE_REMOVED_POTIONS(item.sub_type);
         }
+
+    case OBJ_ARMOUR:
+        if (is_unrandom_artefact(item, UNRAND_CHARLATANS_ORB)
+            && you.has_mutation(MUT_NO_ARTIFICE))
+        {
+            return true;
+        }
+        return false;
+
     default:
         return false;
     }
@@ -3044,9 +3004,9 @@ bool is_bad_item(const item_def &item)
  * Is an item dangerous but potentially worthwhile?
  *
  * @param item The item being queried.
- * @param temp Should temporary conditions such as transformations and
- *             vampire state be taken into account?  Religion (but
- *             not its absence) is considered to be permanent here.
+ * @param temp Should temporary conditions such as transformations be taken into
+ *             account?  Religion (but not its absence) is considered to be
+ *             permanent here.
  * @return True if using the item is known to be risky but occasionally
  *         worthwhile.
  */
@@ -3056,7 +3016,7 @@ bool is_dangerous_item(const item_def &item, bool temp)
     if (crawl_state.game_is_arena())
         return false;
 
-    if (!item_type_known(item))
+    if (!item.is_identified())
         return false;
 
     // useless items can hardly be dangerous.
@@ -3071,6 +3031,7 @@ bool is_dangerous_item(const item_def &item, bool temp)
         case SCR_IMMOLATION:
         case SCR_VULNERABILITY:
         case SCR_NOISE:
+        case SCR_SILENCE:
             return true;
         case SCR_TORMENT:
             return !you.res_torment();
@@ -3090,6 +3051,8 @@ bool is_dangerous_item(const item_def &item, bool temp)
             // intentional fallthrough
         case POT_LIGNIFY:
         case POT_ATTRACTION:
+        // Is usually useless, but Oni can drink them to attack things.
+        case POT_MOONSHINE:
             return true;
         default:
             return false;
@@ -3132,16 +3095,14 @@ static string _general_cannot_read_reason()
     if (you.confused())
         return "You are too confused!";
 
-    // no reading while threatened (Ru/random mutation)
-    if (you.duration[DUR_NO_SCROLLS] || you.duration[DUR_BRAINLESS])
+    if (you.duration[DUR_NO_SCROLLS])
         return "You cannot read scrolls in your current state!";
 
-    if (silenced(you.pos()))
-        return "Magic scrolls do not work when you're silenced!";
+    if (you.is_silenced())
+        return make_stringf("You cannot read scrolls while %s!", player_silenced_reason());
 
-    // water elementals
-    if (you.duration[DUR_WATER_HOLD] && !you.res_water_drowning())
-        return "You cannot read scrolls while unable to breathe!";
+    if (you.has_mutation(MUT_RENOUNCE_SCROLLS) && you.props.exists(RENOUNCE_SCROLLS_TIMER_KEY))
+        return "You refuse to depend on such disposable conveniences.";
 
     return "";
 }
@@ -3151,8 +3112,11 @@ static string _general_cannot_read_reason()
  * reason why. Otherwise (if they are able to read it), returns "", the empty
  * string. If item is nullptr, do only general reading checks.
  */
-string cannot_read_item_reason(const item_def *item, bool temp, bool ident)
+string cannot_read_item_reason(const item_def *item, bool temp, bool ident,
+                               bool *god_forbids)
 {
+    if (god_forbids)
+        *god_forbids = false;
     // convoluted ordering is because the general checks below need to go before
     // the item id check, but non-temp messages go before general checks
     if (item && item->base_type == OBJ_SCROLLS
@@ -3165,10 +3129,6 @@ string cannot_read_item_reason(const item_def *item, bool temp, bool ident)
         case SCR_AMNESIA:
             if (you.has_mutation(MUT_INNATE_CASTER))
                 return "You don't have control over your spell memory.";
-            // XX possibly amnesia should be allowed to work under Trog, despite
-            // being marked useless..
-            if (you_worship(GOD_TROG))
-                return "Trog doesn't allow you to memorise spells!";
             break;
         case SCR_ENCHANT_WEAPON:
         case SCR_BRAND_WEAPON:
@@ -3189,6 +3149,7 @@ string cannot_read_item_reason(const item_def *item, bool temp, bool ident)
 
         case SCR_SUMMONING:
         case SCR_BUTTERFLIES:
+        case SCR_FROG:
             if (you.allies_forbidden())
                 return "You cannot coerce anything to answer your summons.";
             break;
@@ -3212,6 +3173,15 @@ string cannot_read_item_reason(const item_def *item, bool temp, bool ident)
 
     if (!item)
         return "";
+
+    // Your god won't let you read scrolls they forbid.
+    if (god_forbids_item(*item, temp))
+    {
+        if (god_forbids)
+            *god_forbids = true;
+        return make_stringf("%s forbids the use of this item.",
+                            uppercase_first(god_name(you.religion)).c_str());
+    }
 
     // item-specific checks
 
@@ -3266,14 +3236,16 @@ string cannot_read_item_reason(const item_def *item, bool temp, bool ident)
 }
 
 string cannot_drink_item_reason(const item_def *item, bool temp,
-                                bool use_check, bool ident)
+                                bool use_check, bool ident, bool *god_forbids)
 {
+    if (god_forbids)
+        *god_forbids = false;
     // general permanent reasons
     if (!you.can_drink(false))
         return "You can't drink.";
 
     const bool valid = item && item->base_type == OBJ_POTIONS
-                            && (item_type_known(*item) || ident);
+                            && (item->is_identified() || ident);
     const potion_type ptyp = valid
         ? static_cast<potion_type>(item->sub_type)
         : NUM_POTIONS;
@@ -3285,6 +3257,15 @@ string cannot_drink_item_reason(const item_def *item, bool temp,
         get_potion_effect(ptyp)->can_quaff(&r, false);
         if (!r.empty())
             return r;
+
+        // Your god won't let you drink potions they forbid.
+        if (god_forbids_item(*item, temp))
+        {
+            if (god_forbids)
+                *god_forbids = true;
+            return make_stringf("%s forbids the use of this item.",
+                                uppercase_first(god_name(you.religion)).c_str());
+        }
     }
 
     // general temp reasons
@@ -3295,6 +3276,9 @@ string cannot_drink_item_reason(const item_def *item, bool temp,
 
         if (you.berserk())
             return "You are too berserk!";
+
+        if (you.has_mutation(MUT_RENOUNCE_POTIONS) && you.props.exists(RENOUNCE_POTIONS_TIMER_KEY))
+            return "You refuse to indulge in frivolous drinking.";
 
         if (player_in_branch(BRANCH_COCYTUS))
             return "It's too cold; everything's frozen solid!";
@@ -3309,6 +3293,10 @@ string cannot_drink_item_reason(const item_def *item, bool temp,
 
     // potion of invis can be used even if temp useless, a warning is printed
     if (use_check && ptyp == POT_INVISIBILITY)
+        return "";
+
+    // Oni can drink any potion at any time, provided an enemy is nearby.
+    if (you.has_mutation(MUT_DRUNKEN_BRAWLING) && !get_player_attack_targets(true).empty())
         return "";
 
     get_potion_effect(ptyp)->can_quaff(&r, true);
@@ -3327,9 +3315,9 @@ string cannot_drink_item_reason(const item_def *item, bool temp,
  *     benefit.
  *
  * @param item The item being queried.
- * @param temp Should temporary conditions such as transformations and
- *             vampire state be taken into account? Religion (but
- *             not its absence) is considered to be permanent here.
+ * @param temp Should temporary conditions such as transformations be taken into
+ *             account? Religion (but not its absence) is considered to be
+ *             permanent here.
  * @param ident Should uselessness be checked as if the item were already
  *              identified?
  * @return True if the item is known to be useless.
@@ -3365,21 +3353,25 @@ bool is_useless_item(const item_def &item, bool temp, bool ident)
     switch (item.base_type)
     {
     case OBJ_WEAPONS:
-        return you.has_mutation(MUT_NO_GRASPING)
-            || !you.could_wield(item, true, !temp);
+    case OBJ_STAVES:
+        return !can_equip_item(item, temp);
 
     case OBJ_MISSILES:
         // All missiles are useless for felids.
         if (you.has_mutation(MUT_NO_GRASPING))
             return true;
 
-        return !is_throwable(&you, item);
-
-    case OBJ_ARMOUR:
-        if (!can_wear_armour(item, false, true))
+        // Your god won't let you throw ammo they hate (e.g. chaos, frenzy).
+        if (god_forbids_item(item, temp))
             return true;
 
-        if (is_shield(item) && you.get_mutation_level(MUT_MISSING_HAND))
+        if (temp && !form_can_wield())
+            return true;
+
+        return !is_throwable(&you, item, !temp);
+
+    case OBJ_ARMOUR:
+        if (!can_equip_item(item, temp))
             return true;
 
         if (is_unrandom_artefact(item, UNRAND_WUCAD_MU))
@@ -3388,13 +3380,15 @@ bool is_useless_item(const item_def &item, bool temp, bool ident)
         if (is_artefact(item))
             return false;
 
-        if (item.sub_type == ARM_SCARF && (ident || item_type_known(item)))
+        if (item.sub_type == ARM_SCARF && (ident || item.is_identified()))
         {
             special_armour_type ego = get_armour_ego_type(item);
             switch (ego)
             {
+#if TAG_MAJOR_VERSION == 34
             case SPARM_SPIRIT_SHIELD:
                 return you.spirit_shield(false);
+#endif
             case SPARM_REPULSION:
                 return temp && have_passive(passive_t::upgraded_storm_shield)
                        || you.get_mutation_level(MUT_DISTORTION_FIELD) == 3;
@@ -3405,7 +3399,7 @@ bool is_useless_item(const item_def &item, bool temp, bool ident)
                 return false;
             }
         }
-        if (item.sub_type == ARM_ORB && (ident || item_type_known(item)))
+        if (item.sub_type == ARM_ORB && (ident || item.is_identified()))
         {
             special_armour_type ego = get_armour_ego_type(item);
             switch (ego)
@@ -3414,6 +3408,8 @@ bool is_useless_item(const item_def &item, bool temp, bool ident)
                 return !you.can_go_berserk(false, false, true, nullptr, temp);
             case SPARM_ENERGY:
                 return you.has_mutation(MUT_HP_CASTING) || you_worship(GOD_TROG);
+            case SPARM_STARDUST:
+                return you.has_mutation(MUT_HP_CASTING);
             default:
                 return false;
             }
@@ -3428,7 +3424,7 @@ bool is_useless_item(const item_def &item, bool temp, bool ident)
             return true;
 
         // otherwise, unid'd items can always be read
-        if (!ident && !item_type_known(item))
+        if (!ident && !item.is_identified())
             return false;
 
         // An (id'd) bad item is always useless.
@@ -3439,8 +3435,23 @@ bool is_useless_item(const item_def &item, bool temp, bool ident)
         return reasons.size();
     }
 
-    case OBJ_TALISMANS:
     case OBJ_MISCELLANY:
+        if (is_xp_evoker(item) && !in_inventory(item)
+            && evoker_plus(item.sub_type) >= MAX_EVOKER_ENCHANT)
+        {
+            // A maxed evoker is useless if we have one in our inventory.
+            for (const item_def &inv_item : you.inv)
+            {
+                if (inv_item.base_type == OBJ_MISCELLANY
+                    && inv_item.sub_type == item.sub_type)
+                {
+                    return true;
+                }
+            }
+        }
+
+        // Deliberate fallthrough.
+    case OBJ_BAUBLES:
     case OBJ_WANDS:
         return cannot_evoke_item_reason(&item, temp, ident || item_type_known(item)).size();
 
@@ -3451,7 +3462,7 @@ bool is_useless_item(const item_def &item, bool temp, bool ident)
             return true;
 
         // always allow drinking unid'd potions if the player can drink at all
-        if (!ident && !item_type_known(item))
+        if (!ident && !item.is_identified())
             return false;
 
         // A bad item is always useless.
@@ -3462,13 +3473,10 @@ bool is_useless_item(const item_def &item, bool temp, bool ident)
         return cannot_drink_item_reason(&item, temp, false, ident).size();
     }
     case OBJ_JEWELLERY:
-        if (temp && bool(!you_can_wear(get_item_slot(item))))
+        if (!can_equip_item(item, temp))
             return true;
 
-        if (you.has_mutation(MUT_NO_JEWELLERY))
-            return true;
-
-        if (!ident && !item_type_known(item))
+        if (!ident && !item.is_identified())
             return false;
 
         // Potentially useful. TODO: check the properties.
@@ -3481,7 +3489,7 @@ bool is_useless_item(const item_def &item, bool temp, bool ident)
         switch (item.sub_type)
         {
         case RING_RESIST_CORROSION:
-            return you.res_corr(false, false);
+            return player_res_corrosion(false, false, false);
 
         case AMU_ACROBAT:
             return you.has_mutation(MUT_ACROBATIC);
@@ -3494,7 +3502,7 @@ bool is_useless_item(const item_def &item, bool temp, bool ident)
         case AMU_GUARDIAN_SPIRIT:
             return you.spirit_shield(false) || you.has_mutation(MUT_HP_CASTING);
 
-        case RING_LIFE_PROTECTION:
+        case RING_POSITIVE_ENERGY:
             return player_prot_life(false, temp, false) == 3;
 
         case AMU_REGENERATION:
@@ -3502,10 +3510,7 @@ bool is_useless_item(const item_def &item, bool temp, bool ident)
 #if TAG_MAJOR_VERSION == 34
                    you.get_mutation_level(MUT_NO_REGENERATION) > 0 ||
 #endif
-                     (temp
-                       && (you.get_mutation_level(MUT_INHIBITED_REGENERATION) > 0
-                           || you.has_mutation(MUT_VAMPIRISM))
-                       && regeneration_is_inhibited());
+                    (temp && regeneration_is_inhibited());
 
         case AMU_MANA_REGENERATION:
             return !you.max_magic_points;
@@ -3528,6 +3533,14 @@ bool is_useless_item(const item_def &item, bool temp, bool ident)
         case RING_STEALTH:
             return you.get_mutation_level(MUT_NO_STEALTH);
 
+        case AMU_WILDSHAPE:
+            return you.has_mutation(MUT_NO_FORMS)
+                    || species_apt(SK_SHAPESHIFTING) == UNUSABLE_SKILL;
+
+        case AMU_CHEMISTRY:
+            return you.has_mutation(MUT_NO_ALCHEMY_MAGIC)
+                   && !you.can_drink(temp);
+
         default:
             return false;
         }
@@ -3536,20 +3549,6 @@ bool is_useless_item(const item_def &item, bool temp, bool ident)
     case OBJ_RODS:
             return true;
 #endif
-
-    case OBJ_STAVES:
-        if (you.has_mutation(MUT_NO_GRASPING))
-            return true;
-        if (!you.could_wield(item, true, !temp))
-        {
-            // Weapon is too large (or small) to be wielded and cannot
-            // be thrown either.
-            return true;
-        }
-        if (!ident && !item_type_known(item))
-            return false;
-
-        return false;
 
     case OBJ_CORPSES:
         return true;
@@ -3574,6 +3573,9 @@ bool is_useless_item(const item_def &item, bool temp, bool ident)
             return true;
         return is_useless_skill((skill_type)item.plus);
 
+    case OBJ_TALISMANS:
+        return !cannot_put_on_talisman_reason(item, temp).empty();
+
     default:
         return false;
     }
@@ -3587,17 +3589,12 @@ string item_prefix(const item_def &item, bool temp)
     if (!item.defined())
         return "";
 
-    if (fully_identified(item))
+    if (item.is_identified())
         prefixes.push_back("identified");
-    else if (item_ident(item, ISFLAG_KNOW_TYPE)
-             || get_ident_type(item))
-    {
-        prefixes.push_back("known");
-    }
     else
         prefixes.push_back("unidentified");
 
-    if (god_hates_item(item))
+    if (god_forbids_item(item))
     {
         prefixes.push_back("evil_item");
         prefixes.push_back("forbidden");
@@ -3618,11 +3615,12 @@ string item_prefix(const item_def &item, bool temp)
         prefixes.push_back("stationary");
 
     if (!is_artefact(item) && (item.base_type == OBJ_WEAPONS
-                               || item.base_type == OBJ_ARMOUR))
+                               || item.base_type == OBJ_ARMOUR)
+        && item.is_identified())
     {
-        if (item_ident(item, ISFLAG_KNOW_PLUSES) && item.plus > 0)
+        if (item.plus > 0)
             prefixes.push_back("enchanted");
-        if (item_ident(item, ISFLAG_KNOW_TYPE) && item.brand)
+        if (item.brand)
             prefixes.push_back("ego");
     }
 
@@ -3710,15 +3708,8 @@ void init_item_name_cache()
 
         for (const auto sub_type : all_item_subtypes(base_type))
         {
-            if (base_type == OBJ_BOOKS)
-            {
-                if (sub_type == BOOK_RANDART_LEVEL
-                    || sub_type == BOOK_RANDART_THEME)
-                {
-                    // These are randart only and have no fixed names.
-                    continue;
-                }
-            }
+            if (base_type == OBJ_BOOKS && sub_type == BOOK_RANDART_THEME)
+                continue;
 
             int npluses = 0;
             // this iterates through all skills for manuals, caching the

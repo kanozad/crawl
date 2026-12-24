@@ -6,6 +6,7 @@
 #pragma once
 
 #include "description-level-type.h"
+#include "item-status-flag-type.h"
 #include "level-id.h"
 #include "monster-type.h"
 #include "object-class-type.h"
@@ -17,6 +18,10 @@
 // however, since free bits are exhausted, it's very likely we'll have to
 // extend this in the future, so this should be easier than undoing the change.
 typedef uint32_t iflags_t;
+
+// Key used in cases where a specific item_def must be identified uniquely.
+// (Currently only for original equipment back after temporary equipment ends.)
+#define ITEM_UNIQUE_ID "item_uid"
 
 struct item_def
 {
@@ -30,14 +35,12 @@ struct item_def
         monster_type mon_type:16;   ///< corpse/chunk monster type
         skill_type skill:16;        ///< the skill provided by a manual
         short charges;              ///< # of charges held by a wand, etc
-        short net_durability;       ///< damage dealt to a net
         short tithe_state;          ///< tithe state of a stack of gold
     };
     union
     {
         // These must all be the same size!
         short plus2;        ///< legacy/generic name for this union
-        short net_placed;   ///< is this throwing net trapping something?
         short skill_points; ///< # of skill points a manual gives
         short stash_freshness; ///< where stash.cc stores corpse freshness
     };
@@ -69,9 +72,11 @@ struct item_def
     /// inventory, equal to NON_ITEM + 1 + mindex. For items in shops,
     /// equal to ITEM_IN_SHOP.
     short  link;
-    /// Inventory letter of the item. For items in player inventory, equal
-    /// to index_to_letter(link). For other items, equal to the slot letter
-    /// the item had when it was last in player inventory.
+    /// Inventory letter of the item. For equipment in the player's inventory,
+    /// this will always be the same as index_to_letter(link), but consumables
+    /// in the player's inventoy may use any letter. For items outside the
+    /// player's inventory, equal to the slot letter the item had when it was
+    /// last in the player's inventory.
     short  slot;
 
     level_id orig_place;
@@ -91,8 +96,7 @@ public:
 
     string name(description_level_type descrip, bool terse = false,
                 bool ident = false, bool with_inscription = true,
-                bool quantity_in_words = false,
-                iflags_t ignore_flags = 0x0) const;
+                bool quantity_in_words = false) const;
     bool has_spells() const;
     bool cursed() const;
     colour_t get_colour() const;
@@ -146,12 +150,19 @@ public:
     /** Is this item of a type that should not be generated enchanted? */
     bool is_mundane() const;
 
+    /** Is this item fully identified? */
+    bool is_identified() const;
+
+    bool summoned() const { return flags & ISFLAG_SUMMONED; };
+
     /// If this is a gem, what colour is it in console?
     colour_t gem_colour() const;
 
+    int give_unique_id();
+
 private:
     string name_aux(description_level_type desc, bool terse, bool ident,
-                    bool with_inscription, iflags_t ignore_flags) const;
+                    bool with_inscription) const;
 
     colour_t randart_colour() const;
 
@@ -171,5 +182,3 @@ private:
     colour_t talisman_colour() const;
     colour_t corpse_colour() const;
 };
-
-item_def get_item_known_info(const item_def& info);

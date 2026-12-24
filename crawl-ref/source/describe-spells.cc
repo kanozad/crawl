@@ -12,6 +12,8 @@
 #include "describe.h"
 #include "english.h"
 #include "externs.h"
+#include "god-abil.h"
+#include "god-conduct.h"
 #include "invent.h"
 #include "libutil.h"
 #include "menu.h"
@@ -35,8 +37,6 @@
  #include "tilepick.h"
 #endif
 
-static string _effect_string(spell_type spell, const monster_info *mon_owner);
-
 /**
  * Returns a spellset containing the player-known spells for the given item.
  *
@@ -49,7 +49,10 @@ spellset item_spellset(const item_def &item)
     if (!item.has_spells())
         return {};
 
-    return { { "\n", spells_in_book(item) } };
+    spellbook_contents contents;
+    contents.label = "\n";
+    contents.spells = spells_in_book(item);
+    return { contents };
 }
 
 /**
@@ -194,11 +197,8 @@ static void _monster_spellbooks(const monster_info &mi,
 static void _monster_wand_spellbook(const monster_info &mi,
                                 spellset &all_books)
 {
-    if (mi.itemuse() < MONUSE_STARTING_EQUIPMENT)
-        return;
-
-    const item_def* wand = mi.inv[MSLOT_WAND].get();
-    if (!wand)
+    const spell_type wand_spell = mi.get_wand_spell();
+    if (wand_spell == SPELL_NO_SPELL)
         return;
 
     spellbook_contents book;
@@ -207,10 +207,8 @@ static void _monster_wand_spellbook(const monster_info &mi,
         uppercase_first(mi.pronoun(PRONOUN_SUBJECTIVE)).c_str(),
         _booktype_header(MON_SPELL_EVOKE, mi.pronoun_plurality()).c_str());
 
-    const wand_type wandtyp = static_cast<wand_type>(wand->sub_type);
-    ASSERT(wandtyp < NUM_WANDS);
-    book.spells.emplace_back(spell_in_wand(wandtyp));
-
+    book.is_wand = true;
+    book.spells.emplace_back(wand_spell);
     all_books.emplace_back(book);
 }
 
@@ -291,24 +289,24 @@ static int _spell_colour(spell_type spell, const item_def* const source_item)
     if (!source_item)
         return spell_highlight_by_utility(spell, COL_UNKNOWN);
 
-    if (you.has_spell(spell))
-        return COL_MEMORIZED;
-
-    // this is kind of ugly.
-    if (!you_can_memorise(spell)
-        || you.experience_level < spell_difficulty(spell)
-        || player_spell_levels() < spell_levels_required(spell))
+    // note: Vehumet's gifts mean having a spell memorised does not imply that
+    // said spell is in your library
+    if (you.spell_library[spell] || you.has_spell(spell)
+        || !you_can_memorise(spell))
     {
         return COL_USELESS;
     }
 
-    if (god_hates_spell(spell, you.religion))
+    if (god_forbids_spell(spell, you.religion))
         return COL_FORBIDDEN;
 
-    if (!you.has_spell(spell))
-        return COL_UNMEMORIZED;
+    if (you.experience_level < spell_difficulty(spell)
+        || player_spell_levels() < spell_levels_required(spell))
+    {
+        return COL_USEFUL_IN_FUTURE;
+    }
 
-    return spell_highlight_by_utility(spell, COL_UNKNOWN);
+    return COL_USEFUL_NOW;
 }
 
 /**
@@ -358,33 +356,41 @@ vector<pair<spell_type,char>> map_chars_to_spells(const spellset &spells)
     return ret;
 }
 
-static string _range_string(const spell_type &spell, const monster_info *mon_owner, int hd)
+static string _range_string(const spell_type &spell, const monster_info *mon_owner)
 {
     auto flags = get_spell_flags(spell);
-    int pow = mons_power_for_hd(spell, hd);
-    int range = spell_range(spell, pow, false);
+    int pow = mon_owner ? mons_spellpower(*mon_owner, spell) : 0;
+    int range = calc_spell_range(spell, pow, mon_owner && mon_owner->is(MB_PLAYER_SERVITOR));
     const bool has_range = mon_owner
                         && range > 0
                         && !testbits(flags, spflag::selfench);
     if (!has_range)
         return "";
+
+    int minrange = 0;
+    if (spell == SPELL_CALL_DOWN_LIGHTNING || spell == SPELL_FLASHING_BALESTRA || spell == SPELL_BECKONING_GALE)
+        minrange = 3;
+
     const bool in_range = has_range
                     && crawl_state.need_save
                     && in_bounds(mon_owner->pos)
-                    && grid_distance(you.pos(), mon_owner->pos) <= range;
+                    && grid_distance(you.pos(), mon_owner->pos) <= range
+                    && grid_distance(you.pos(), mon_owner->pos) >= minrange;
     const char *range_col = in_range ? "lightred" : "lightgray";
-    return make_stringf("(<%s>%d</%s>)", range_col, range, range_col);
+    return make_stringf("(<%s>%d%s</%s>)", range_col, range,
+                                           minrange > 0 ? "*" : "",
+                                           range_col);
 }
 
 // TODO: deduplicate with the same-named function in spl-cast.cc
-static dice_def _spell_damage(spell_type spell, int hd)
+//
+// XXX: Passing both HD and power is a little redundant, but some functions
+//      were designed to just take HD and so long as we don't make wands that
+//      replicate them, this will still work fine.
+static dice_def _spell_damage(spell_type spell, int hd, int pow)
 {
-    const int pow = mons_power_for_hd(spell, hd);
-
     switch (spell)
     {
-        case SPELL_FREEZE:
-            return freeze_damage(pow, false);
         case SPELL_SCORCH:
             return scorch_damage(pow, false);
         case SPELL_WATERSTRIKE:
@@ -394,14 +400,19 @@ static dice_def _spell_damage(spell_type spell, int hd)
         case SPELL_IRRADIATE:
             return irradiate_damage(pow, false);
         case SPELL_GLACIATE:
-            return glaciate_damage(pow, 3);
+            return glaciate_damage(pow, 3, false);
         case SPELL_CONJURE_BALL_LIGHTNING:
             return ball_lightning_damage(mons_ball_lightning_hd(pow, false));
         case SPELL_ERUPTION:
             return eruption_damage();
+        case SPELL_UPHEAVAL:
+            return upheaval_damage();
+        case SPELL_DEATH_RATTLE:
+            return death_rattle_damage();
         case SPELL_LRD:
             return base_fragmentation_damage(pow, false);
         case SPELL_AIRSTRIKE:
+        case SPELL_SLEETSTRIKE:
             return base_airstrike_damage(pow);
         case SPELL_ARCJOLT:
             return arcjolt_damage(pow, false);
@@ -412,9 +423,18 @@ static dice_def _spell_damage(spell_type spell, int hd)
         case SPELL_ELECTROLUNGE:
             return electrolunge_damage(pow);
         case SPELL_FULMINANT_PRISM:
-            return prism_damage(prism_hd(pow, false), true);
+        case SPELL_SHADOW_PRISM:
+            return prism_damage(prism_hd(pow, false), true, false);
         case SPELL_HELLFIRE_MORTAR:
             return hellfire_mortar_damage(pow);
+        case SPELL_DETONATION_CATALYST:
+            return detonation_catalyst_damage(pow, false);
+        case SPELL_BOULDER:
+            return boulder_damage(pow, false);
+        case SPELL_LAUNCH_SPORANGIUM:
+            return mon_explode_dam(MONS_CAUSTIC_SPORANGIUM, 1);
+        case SPELL_SHATTER:
+            return mons_shatter_damage(hd);
 
         // This is the per-turn *sticky flame* damage against the player.
         // The spell has no impact damage and otherwise uses different numbers
@@ -422,6 +442,8 @@ static dice_def _spell_damage(spell_type spell, int hd)
         // player *something*...
         case SPELL_PYRE_ARROW:
             return dice_def(2, 2 + hd * 12 / 14);
+        case SPELL_STICKY_FLAME:
+            return dice_def(2, 2 + hd * 8 / 14);
         default:
             break;
     }
@@ -433,21 +455,13 @@ static dice_def _spell_damage(spell_type spell, int hd)
     return zap_damage(zap, pow, true, false);
 }
 
-static int _spell_hd(spell_type spell, const monster_info &mon_owner)
-{
-    if (spell == SPELL_SEARING_BREATH && mon_owner.type == MONS_XTAHUA)
-        return mon_owner.hd * 3 / 2;
-    if (mons_spell_is_spell(spell))
-        return mon_owner.spell_hd();
-    return mon_owner.hd;
-}
-
 static colour_t _spell_colour(spell_type spell)
 {
     switch (spell)
     {
         case SPELL_FREEZE:
         case SPELL_GLACIATE:
+        case SPELL_SLEETSTRIKE:
             return WHITE;
         case SPELL_WATERSTRIKE:
             return LIGHTBLUE;
@@ -458,6 +472,15 @@ static colour_t _spell_colour(spell_type spell)
             return RED;
         case SPELL_ELECTROLUNGE:
             return LIGHTCYAN;
+        case SPELL_BECKONING_GALE:
+            return LIGHTGRAY;
+        case SPELL_LAUNCH_SPORANGIUM:
+            return YELLOW;
+        case SPELL_MINOR_HEALING:
+        case SPELL_HEAL_OTHER:
+        case SPELL_MAJOR_HEALING:
+        case SPELL_WOODWEAL:
+            return LIGHTGREEN;
         default:
             break;
     }
@@ -471,14 +494,17 @@ static string _describe_living_spells(const monster_info &mon_owner)
 {
     const spell_type spell = living_spell_type_for(mon_owner.type);
     const int n = living_spell_count(spell, false);
-    const string base_desc = _effect_string(spell, &mon_owner);
+    const string base_desc = spell_effect_string(spell, &mon_owner);
+    if (base_desc.empty())
+        return "";
     const string desc = base_desc[0] == '(' ? base_desc : make_stringf("(%s)",
             base_desc.c_str());
     return make_stringf("%dx%s", n, desc.c_str());
 }
 
 
-static string _effect_string(spell_type spell, const monster_info *mon_owner)
+string spell_effect_string(spell_type spell, const monster_info *mon_owner,
+                             bool is_wand)
 {
     if (!mon_owner)
         return "";
@@ -486,27 +512,31 @@ static string _effect_string(spell_type spell, const monster_info *mon_owner)
     if (spell == SPELL_CONJURE_LIVING_SPELLS)
         return _describe_living_spells(*mon_owner);
 
-    const int hd = _spell_hd(spell, *mon_owner);
-    if (!hd)
-        return "";
+    const int hd = mon_owner->spell_hd(spell);
+    const int pow = is_wand ? mons_wand_power(mon_owner->hd, spell)
+                            : mons_spellpower(*mon_owner, spell);
 
     if (testbits(get_spell_flags(spell), spflag::WL_check))
     {
+        const dice_def dam = _spell_damage(spell, hd, pow);
+
         // WL chances only make sense vs a player
-        if (!crawl_state.need_save
+        bool skip_chances = !crawl_state.need_save;
 #ifndef DEBUG_DIAGNOSTICS
-            || mon_owner->attitude == ATT_FRIENDLY
+        skip_chances |= mon_owner->attitude == ATT_FRIENDLY;
 #endif
-            )
+        if (skip_chances)
         {
-            return "";
+            if (!dam.size || !dam.num)
+                return "";
+            return make_stringf("(%dd%d)", dam.num, dam.size);
         }
+
         if (you.immune_to_hex(spell))
             return "(immune)";
 
-        const string hex_str = make_stringf("%d%%", hex_chance(spell, mon_owner));
+        const string hex_str = make_stringf("%d%%", hex_chance(spell, mon_owner, is_wand));
 
-        const dice_def dam = _spell_damage(spell, hd);
         if (!dam.size || !dam.num)
             return make_stringf("(%s)", hex_str.c_str());
         return make_stringf("(%s,%dd%d)", hex_str.c_str(), dam.num, dam.size);
@@ -518,26 +548,47 @@ static string _effect_string(spell_type spell, const monster_info *mon_owner)
     if (spell == SPELL_BRAIN_BITE)
         return "4-8*"; // >_>
 
-    if (spell == SPELL_DRAINING_GAZE)
-    {
-        const int pow = mons_power_for_hd(SPELL_DRAINING_GAZE, hd);
+    if (spell == SPELL_ANTIMAGIC_GAZE)
         return make_stringf("0-%d MP", pow / 8); // >_> >_>
+
+    if (spell == SPELL_WIND_BLAST)
+        return make_stringf("2d%d*", default_collision_damage(pow, false).size);
+
+    if (spell == SPELL_FORCE_LANCE)
+    {
+        return make_stringf("%dd%d(+%dd%d)",
+            _spell_damage(spell, hd, pow).num,
+            _spell_damage(spell, hd, pow).size,
+            default_collision_damage(pow, false).num,
+            default_collision_damage(pow, false).size);
     }
 
     if (spell == SPELL_HOARFROST_BULLET)
     {
-        const int pow = mons_power_for_hd(spell, hd);
         return make_stringf("3d(%d/%d)",
             zap_damage(ZAP_HOARFROST_BULLET, pow, true, false).size,
             zap_damage(ZAP_HOARFROST_BULLET_FINALE, pow, true, false).size);
     }
 
-    const dice_def dam = _spell_damage(spell, hd);
+    const string heal_str = describe_mons_healing(spell, hd);
+    if (!heal_str.empty())
+        return make_stringf("(%s)", heal_str.c_str());
+
+    dice_def dam = _spell_damage(spell, hd, pow);
+
+    if (mon_owner && mon_owner->type == MONS_LIVING_SPELL
+        && mon_owner->props.exists(SPELL_DMG_OVERRIDE_KEY))
+    {
+        dam.size = mon_owner->props[SPELL_DMG_OVERRIDE_KEY].get_int();
+    }
+
     if (dam.num == 0 || dam.size == 0)
         return "";
 
     if (spell == SPELL_AIRSTRIKE)
-        return describe_airstrike_dam(dam);
+        return make_stringf("%dd%d+(2/space)", dam.num, dam.size);
+    if (spell == SPELL_SLEETSTRIKE)
+        return make_stringf("%dd%d+(3/space)", dam.num, dam.size);
     if (spell == SPELL_RESONANCE_STRIKE)
         return describe_resonance_strike_dam(dam);
 
@@ -559,8 +610,10 @@ static string _effect_string(spell_type spell, const monster_info *mon_owner)
         mult = "3x";
     else if (spell == SPELL_ELECTROLUNGE)
         mult = "+";
-    const char* asterisk = (spell == SPELL_LRD || spell == SPELL_PYRE_ARROW) ? "*" : "";
-    return make_stringf("(%s%dd%d%s)", mult.c_str(), dam.num, dam.size, asterisk);
+    const char* suffix = spell == SPELL_LRD ? "*"
+                       : spell == SPELL_PYRE_ARROW || spell == SPELL_STICKY_FLAME ? "/turn"
+                       : "";
+    return make_stringf("(%s%dd%d%s)", mult.c_str(), dam.num, dam.size, suffix);
 }
 
 /**
@@ -589,7 +642,7 @@ static void _describe_book(const spellbook_contents &book,
     if (source_item)
     {
         description.cprintf(
-            "\n Spells                            Type                      Level");
+            "\n Spells                              Type                    Level");
         if (crawl_state.need_save)
             description.cprintf("       Known");
     }
@@ -599,7 +652,6 @@ static void _describe_book(const spellbook_contents &book,
     const bool doublecolumn = source_item == nullptr;
 
     bool first_line_element = true;
-    const int hd = mon_owner ? mon_owner->spell_hd() : 0;
     for (auto spell : book.spells)
     {
         description.cprintf(" ");
@@ -616,13 +668,23 @@ static void _describe_book(const spellbook_contents &book,
         const char spell_letter = entry != spell_map.end()
                                             ? entry->second : ' ';
 
-        const string range_str = _range_string(spell, mon_owner, hd);
-        string effect_str = _effect_string(spell, mon_owner);
+        const string range_str = _range_string(spell, mon_owner);
+        string effect_str = spell_effect_string(spell, mon_owner, book.is_wand);
+
+        const string dith_marker = mon_owner
+                                   && crawl_state.need_save
+                                   && you_worship(GOD_DITHMENOS)
+                                        ? !valid_marionette_spell(spell)
+                                          ? "<magenta>!</magenta>"
+                                          : spell_has_marionette_override(spell)
+                                          ? "<lightmagenta>*</lightmagenta>" : ""
+                                        : "";
 
         const int effect_len = effect_str.length();
         const int range_len = range_str.empty() ? 0 : 3;
         const int effect_range_space = effect_len && range_len ? 1 : 0;
-        const int chop_len = 30 - effect_len - range_len - effect_range_space;
+        const int chop_len = 32 - effect_len - range_len - effect_range_space
+                                - (dith_marker.length() > 0 ? 1 : 0);
 
         if (effect_len && !testbits(get_spell_flags(spell), spflag::WL_check))
             effect_str = colourize_str(effect_str, _spell_colour(spell));
@@ -635,7 +697,8 @@ static void _describe_book(const spellbook_contents &book,
             spell_name = "Crystal Spear";
         }
         description += formatted_string::parse_string(
-                make_stringf("%c - %s%s%s%s", spell_letter,
+                make_stringf("%c - %s%s%s%s%s", spell_letter,
+                             dith_marker.c_str(),
                              chop_string(spell_name, chop_len).c_str(),
                              effect_str.c_str(),
                              effect_range_space ? " " : "",
@@ -665,7 +728,7 @@ static void _describe_book(const spellbook_contents &book,
             known = you.spell_library[spell] ? "         yes" : "          no";
 
         description.cprintf("%s%d%s\n",
-                            chop_string(schools, 30).c_str(),
+                            chop_string(schools, 28).c_str(),
                             spell_difficulty(spell),
                             known.c_str());
     }
@@ -704,15 +767,24 @@ static void _write_book(const spellbook_contents &book,
 {
     tiles.json_open_object();
     tiles.json_write_string("label", book.label);
-    const int hd = mon_owner ? mon_owner->spell_hd() : 0;
     tiles.json_open_array("spells");
     for (auto spell : book.spells)
     {
         tiles.json_open_object();
-        tiles.json_write_string("title", spell_title(spell));
+
+        const string dith_marker = mon_owner
+                                   && crawl_state.need_save
+                                   && you_worship(GOD_DITHMENOS)
+                                        ? !valid_marionette_spell(spell)
+                                          ? "<magenta>!</magenta>"
+                                          : spell_has_marionette_override(spell)
+                                          ? "<lightmagenta>*</lightmagenta>" : ""
+                                        : "";
+
+        tiles.json_write_string("title", dith_marker + spell_title(spell));
         tiles.json_write_int("colour", _spell_colour(spell, source_item));
         tiles.json_write_name("tile");
-        tiles.write_tileidx(tileidx_spell(spell));
+        tiles.json_write_int(tileidx_spell(spell));
 
         // don't crash if we have more spells than letters.
         auto entry = find_if(spell_map.begin(), spell_map.end(),
@@ -720,12 +792,12 @@ static void _write_book(const spellbook_contents &book,
         const char spell_letter = entry != spell_map.end() ? entry->second : ' ';
         tiles.json_write_string("letter", string(1, spell_letter));
 
-        string effect_str = _effect_string(spell, mon_owner);
+        string effect_str = spell_effect_string(spell, mon_owner, book.is_wand);
         if (!testbits(get_spell_flags(spell), spflag::WL_check))
             effect_str = colourize_str(effect_str, _spell_colour(spell));
         tiles.json_write_string("effect", effect_str);
 
-        string range_str = _range_string(spell, mon_owner, hd);
+        string range_str = _range_string(spell, mon_owner);
         if (range_str.size() > 0)
             tiles.json_write_string("range_string", range_str);
 

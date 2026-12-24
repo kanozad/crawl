@@ -29,7 +29,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_CAUSE_FEAR, "Cause Fear",
     spschool::hexes,
-    spflag::area | spflag::WL_check,
+    spflag::WL_check,
     4,
     200,
     LOS_RADIUS, LOS_RADIUS,
@@ -40,7 +40,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_MAGIC_DART, "Magic Dart",
     spschool::conjuration,
-    spflag::dir_or_target | spflag::needs_tracer,
+    spflag::dir_or_target | spflag::needs_tracer | spflag::direct_damage_only,
     1,
     25,
     LOS_RADIUS, LOS_RADIUS,
@@ -51,7 +51,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_FIREBALL, "Fireball",
     spschool::conjuration | spschool::fire,
-    spflag::dir_or_target | spflag::needs_tracer,
+    spflag::dir_or_target | spflag::needs_tracer | spflag::direct_damage_only,
     5,
     200,
     5, 5,
@@ -84,8 +84,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_DIG, "Dig",
     spschool::earth,
-    spflag::dir_or_target | spflag::not_self | spflag::neutral
-        | spflag::utility,
+    spflag::dir_or_target | spflag::not_self | spflag::aim_at_space | spflag::helpful,
     4,
     200,
     LOS_RADIUS, LOS_RADIUS,
@@ -121,7 +120,7 @@ static const struct spell_desc spelldata[] =
     spflag::dir_or_target | spflag::needs_tracer | spflag::monster,
     5,
     200,
-    4, 11, // capped at LOS, yet this 11 matters since range increases linearly
+    LOS_RADIUS, LOS_RADIUS,
     20,
     TILEG_LIGHTNING_BOLT,
 },
@@ -129,7 +128,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_ARCJOLT, "Arcjolt",
     spschool::conjuration | spschool::air,
-    spflag::area,
+    spflag::direct_damage_only,
     5,
     200,
     2, 2,
@@ -140,7 +139,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_PLASMA_BEAM, "Plasma Beam",
     spschool::fire | spschool::air,
-    spflag::noisy | spflag::destructive,
+    spflag::noisy | spflag::destructive | spflag::direct_damage_only | spflag::needs_target,
     6,
     200,
     LOS_RADIUS, LOS_RADIUS,
@@ -151,7 +150,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_PERMAFROST_ERUPTION, "Permafrost Eruption",
     spschool::ice | spschool::earth,
-    spflag::destructive,
+    spflag::destructive | spflag::needs_target,
     6,
     200,
     6, 6, // reduce cases of hitting something outside LOS
@@ -186,7 +185,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_ELECTROLUNGE, "Vhi's Electrolunge",
     spschool::air | spschool::translocation,
-    spflag::noisy | spflag::dir_or_target | spflag::monster,
+    spflag::noisy | spflag::target | spflag::monster,
     4,
     100,
     5, 5,
@@ -231,8 +230,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_HASTE, "Haste",
     spschool::hexes,
-    spflag::helpful | spflag::hasty | spflag::selfench | spflag::utility
-                    | spflag::monster,
+    spflag::helpful | spflag::hasty | spflag::selfench | spflag::monster,
     6,
     200,
     -1, -1,
@@ -299,7 +297,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_DISJUNCTION, "Disjunction",
     spschool::translocation,
-    spflag::escape | spflag::utility,
+    spflag::escape,
     8,
     200,
     4, 4,
@@ -310,8 +308,18 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_FREEZING_CLOUD, "Freezing Cloud",
     spschool::conjuration | spschool::ice | spschool::air,
-    spflag::target | spflag::area | spflag::needs_tracer
-        | spflag::cloud,
+    spflag::target | spflag::needs_tracer | spflag::cloud,
+    5,
+    200,
+    5, 5,
+    2,
+    TILEG_FREEZING_CLOUD,
+},
+
+{
+    SPELL_FREEZING_GUST, "Freezing Gust",
+    spschool::conjuration | spschool::ice | spschool::air,
+    spflag::target | spflag::needs_tracer | spflag::cloud | spflag::monster,
     5,
     200,
     5, 5,
@@ -322,8 +330,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_MEPHITIC_CLOUD, "Mephitic Cloud",
     spschool::conjuration | spschool::alchemy | spschool::air,
-    spflag::dir_or_target | spflag::area
-        | spflag::needs_tracer | spflag::cloud,
+    spflag::dir_or_target | spflag::needs_tracer | spflag::cloud,
     3,
     100,
     4, 4,
@@ -345,10 +352,10 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_OLGREBS_TOXIC_RADIANCE, "Olgreb's Toxic Radiance",
     spschool::alchemy,
-    spflag::area | spflag::destructive,
+    spflag::destructive,
     4,
     100,
-    -1, -1,
+    LOS_RADIUS, LOS_RADIUS,
     0,
     TILEG_OLGREBS_TOXIC_RADIANCE,
 },
@@ -356,8 +363,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_TELEPORT_OTHER, "Teleport Other",
     spschool::translocation,
-    spflag::dir_or_target | spflag::not_self | spflag::escape
-        | spflag::needs_tracer | spflag::WL_check,
+    spflag::target | spflag::not_self | spflag::escape | spflag::WL_check,
     3,
     100,
     LOS_RADIUS, LOS_RADIUS,
@@ -368,7 +374,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_DEATHS_DOOR, "Death's Door",
     spschool::necromancy,
-    spflag::utility | spflag::no_ghost,
+    spflag::no_ghost,
     9,
     200,
     -1, -1,
@@ -379,10 +385,10 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_MASS_CONFUSION, "Mass Confusion",
     spschool::hexes,
-    spflag::area | spflag::WL_check | spflag::monster,
+    spflag::WL_check | spflag::monster,
     6,
     200,
-    -1, -1,
+    LOS_RADIUS, LOS_RADIUS,
     0,
     TILEG_MASS_CONFUSION,
 },
@@ -436,7 +442,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_LEHUDIBS_CRYSTAL_SPEAR, "Lehudib's Crystal Spear",
     spschool::conjuration | spschool::earth,
-    spflag::dir_or_target | spflag::needs_tracer,
+    spflag::dir_or_target | spflag::needs_tracer | spflag::direct_damage_only,
     8,
     200,
     3, 3,
@@ -447,7 +453,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_POLAR_VORTEX, "Polar Vortex",
     spschool::ice,
-    spflag::area | spflag::destructive,
+    spflag::destructive,
     9,
     200,
     POLAR_VORTEX_RADIUS, POLAR_VORTEX_RADIUS,
@@ -458,8 +464,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_POISONOUS_CLOUD, "Poisonous Cloud",
     spschool::conjuration | spschool::alchemy | spschool::air,
-    spflag::target | spflag::area | spflag::needs_tracer | spflag::cloud
-                   | spflag::monster,
+    spflag::target | spflag::needs_tracer | spflag::cloud | spflag::monster,
     5,
     200,
     5, 5,
@@ -470,7 +475,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_FIRE_STORM, "Fire Storm",
     spschool::conjuration | spschool::fire,
-    spflag::target | spflag::area | spflag::needs_tracer,
+    spflag::target | spflag::needs_tracer,
     9,
     200,
     5, 5,
@@ -481,8 +486,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_CALL_DOWN_DAMNATION, "Call Down Damnation",
     spschool::conjuration,
-    spflag::target | spflag::area | spflag::unholy | spflag::needs_tracer
-                   | spflag::monster,
+    spflag::target | spflag::unholy | spflag::needs_tracer | spflag::monster,
     9,
     200,
     LOS_RADIUS, LOS_RADIUS,
@@ -498,13 +502,13 @@ static const struct spell_desc spelldata[] =
     200,
     LOS_RADIUS, LOS_RADIUS,
     0,
-    TILEG_GENERIC_MONSTER_SPELL,
+    TILEG_CALL_DOWN_LIGHTNING,
 },
 
 {
     SPELL_BLINK, "Blink",
     spschool::translocation,
-    spflag::escape | spflag::selfench | spflag::utility,
+    spflag::escape | spflag::selfench,
     2,
     50,
     -1, -1,
@@ -550,7 +554,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_ISKENDERUNS_MYSTIC_BLAST, "Iskenderun's Mystic Blast",
     spschool::conjuration | spschool::translocation,
-    spflag::area,
+    spflag::none,
     4,
     100,
     2, 2,
@@ -595,8 +599,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_ANIMATE_DEAD, "Animate Dead",
     spschool::necromancy,
-    spflag::helpful | spflag::utility | spflag::selfench
-        | spflag::no_ghost,
+    spflag::helpful | spflag::no_ghost,
     4,
     100,
     -1, -1,
@@ -617,25 +620,15 @@ static const struct spell_desc spelldata[] =
 },
 
 {
-    SPELL_NECROTISE, "Necrotise",
+    SPELL_SOUL_SPLINTER, "Soul Splinter",
     spschool::necromancy,
-    spflag::dir_or_target | spflag::needs_tracer | spflag::WL_check,
+    spflag::dir_or_target | spflag::needs_tracer | spflag::WL_check
+        | spflag::not_self,
     1,
     25,
     5, 5,
     0,
-    TILEG_NECROTISE,
-},
-
-{
-    SPELL_ANIMATE_SKELETON, "Animate Skeleton",
-    spschool::necromancy,
-    spflag::utility | spflag::monster,
-    1,
-    50,
-    -1, -1,
-    0,
-    TILEG_ANIMATE_SKELETON,
+    TILEG_SOUL_SPLINTER,
 },
 
 {
@@ -674,7 +667,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_BORGNJORS_REVIVIFICATION, "Borgnjor's Revivification",
     spschool::necromancy,
-    spflag::utility,
+    spflag::none,
     8,
     200,
     -1, -1,
@@ -685,7 +678,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_FREEZE, "Freeze",
     spschool::ice,
-    spflag::dir_or_target | spflag::not_self | spflag::destructive,
+    spflag::dir_or_target | spflag::not_self | spflag::destructive | spflag::direct_damage_only,
     1,
     25,
     1, 1,
@@ -696,10 +689,10 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_OZOCUBUS_REFRIGERATION, "Ozocubu's Refrigeration",
     spschool::ice,
-    spflag::area | spflag::destructive,
+    spflag::destructive,
     7,
     200,
-    -1, -1,
+    LOS_RADIUS, LOS_RADIUS,
     0,
     TILEG_OZOCUBUS_REFRIGERATION,
 },
@@ -729,7 +722,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_OZOCUBUS_ARMOUR, "Ozocubu's Armour",
     spschool::ice,
-    spflag::no_ghost,
+    spflag::no_ghost | spflag::selfench,
     3,
     100,
     -1, -1,
@@ -740,7 +733,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_CALL_IMP, "Call Imp",
     spschool::summoning,
-    spflag::unholy | spflag::selfench,
+    spflag::unholy,
     2,
     50,
     -1, -1,
@@ -749,20 +742,20 @@ static const struct spell_desc spelldata[] =
 },
 
 {
-    SPELL_REPEL_MISSILES, "Repel Missiles",
+    SPELL_DEFLECT_MISSILES, "Deflect Missiles",
     spschool::air,
-    spflag::monster,
-    2,
+    spflag::monster | spflag::selfench,
+    6,
     50,
     -1, -1,
     0,
-    TILEG_REPEL_MISSILES,
+    TILEG_DEFLECT_MISSILES,
 },
 
 {
     SPELL_BERSERKER_RAGE, "Berserker Rage",
     spschool::earth,
-    spflag::hasty | spflag::monster,
+    spflag::hasty | spflag::monster | spflag::selfench,
     3,
     0,
     -1, -1,
@@ -808,7 +801,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_STING, "Sting",
     spschool::conjuration | spschool::alchemy,
-    spflag::dir_or_target | spflag::needs_tracer,
+    spflag::dir_or_target | spflag::needs_tracer | spflag::monster,
     1,
     25,
     4, 4,
@@ -819,7 +812,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_SUBLIMATION_OF_BLOOD, "Sublimation of Blood",
     spschool::necromancy,
-    spflag::utility,
+    spflag::none,
     2,
     100,
     -1, -1,
@@ -842,7 +835,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_SUMMON_DEMON, "Summon Demon",
     spschool::summoning,
-    spflag::unholy | spflag::selfench
+    spflag::unholy
     | spflag::mons_abjure | spflag::monster,
     5,
     200,
@@ -854,7 +847,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_SUMMON_GREATER_DEMON, "Summon Greater Demon",
     spschool::summoning,
-    spflag::unholy | spflag::selfench
+    spflag::unholy
     | spflag::mons_abjure  | spflag::monster,
     7,
     200,
@@ -864,14 +857,14 @@ static const struct spell_desc spelldata[] =
 },
 
 {
-    SPELL_ROT, "Cigotuvi's Dreadful Rot",
-    spschool::necromancy | spschool::air | spschool::alchemy,
-    spflag::unclean,
-    2,
-    50,
-    -1, -1,
+    SPELL_PUTREFACTION, "Cigotuvi's Putrefaction",
+    spschool::necromancy | spschool::air,
+    spflag::target | spflag::unclean,
+    4,
+    100,
+    5, 5,
     0,
-    TILEG_CORPSE_ROT,
+    TILEG_CIGOTUVIS_PUTREFACTION,
 },
 
 {
@@ -899,7 +892,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_STONE_ARROW, "Stone Arrow",
     spschool::conjuration | spschool::earth,
-    spflag::dir_or_target | spflag::needs_tracer,
+    spflag::dir_or_target | spflag::needs_tracer | spflag::direct_damage_only,
     3,
     50,
     4, 4,
@@ -910,7 +903,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_SHOCK, "Shock",
     spschool::conjuration | spschool::air,
-    spflag::dir_or_target | spflag::needs_tracer,
+    spflag::dir_or_target | spflag::needs_tracer | spflag::direct_damage_only,
     1,
     25,
     LOS_RADIUS, LOS_RADIUS,
@@ -921,7 +914,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_SWIFTNESS, "Swiftness",
     spschool::air,
-    spflag::hasty | spflag::selfench | spflag::utility,
+    spflag::hasty | spflag::selfench,
     3,
     100,
     -1, -1,
@@ -941,9 +934,9 @@ static const struct spell_desc spelldata[] =
 },
 
 {
-    SPELL_AGONIZING_TOUCH, "Agonizing Touch",
+    SPELL_AGONISING_TOUCH, "Agonising Touch",
     spschool::necromancy,
-    spflag::dir_or_target | spflag::not_self | spflag::needs_tracer
+    spflag::dir_or_target | spflag::needs_tracer
         | spflag::WL_check | spflag::monster,
     5,
     200,
@@ -959,7 +952,7 @@ static const struct spell_desc spelldata[] =
         | spflag::WL_check,
     5,
     100,
-    3, 3,
+    4, 4,
     0,
     TILEG_AGONY,
 },
@@ -968,7 +961,7 @@ static const struct spell_desc spelldata[] =
     SPELL_MINDBURST, "Mindburst",
     spschool::conjuration,
     spflag::dir_or_target | spflag::not_self | spflag::needs_tracer
-        | spflag::WL_check,
+        | spflag::WL_check | spflag::direct_damage_only,
     6,
     200,
     LOS_RADIUS, LOS_RADIUS,
@@ -979,7 +972,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_DEATH_CHANNEL, "Death Channel",
     spschool::necromancy,
-    spflag::helpful | spflag::utility | spflag::selfench,
+    spflag::helpful | spflag::selfench,
     6,
     200,
     -1, -1,
@@ -991,12 +984,23 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_SYMBOL_OF_TORMENT, "Symbol of Torment",
     spschool::necromancy,
-    spflag::area | spflag::monster,
+    spflag::monster,
     6,
     0,
-    -1, -1,
+    LOS_RADIUS, LOS_RADIUS,
     0,
     TILEG_SYMBOL_OF_TORMENT,
+},
+
+{
+    SPELL_SIPHON_ESSENCE, "Siphon Essence",
+    spschool::necromancy,
+    spflag::monster,
+    7,
+    0,
+    2, 2,
+    0,
+    TILEG_SIPHON_ESSENCE,
 },
 
 {
@@ -1013,7 +1017,8 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_AIRSTRIKE, "Airstrike",
     spschool::air,
-    spflag::target | spflag::not_self | spflag::destructive,
+    spflag::target | spflag::not_self | spflag::destructive
+        | spflag::direct_damage_only,
     4,
     200,
     LOS_RADIUS, LOS_RADIUS,
@@ -1024,7 +1029,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_MOMENTUM_STRIKE, "Momentum Strike",
     spschool::conjuration | spschool::translocation,
-    spflag::target | spflag::not_self,
+    spflag::target | spflag::not_self | spflag::direct_damage_only,
     2,
     50,
     4, 4,
@@ -1057,8 +1062,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_PASSWALL, "Passwall",
     spschool::earth,
-    spflag::target | spflag::escape | spflag::not_self | spflag::utility
-        | spflag::silent,
+    spflag::target | spflag::escape | spflag::not_self | spflag::silent,
     3,
     100,
     3, 3,
@@ -1069,10 +1073,10 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_IGNITE_POISON, "Ignite Poison",
     spschool::fire | spschool::alchemy,
-    spflag::area | spflag::destructive,
+    spflag::destructive,
     4,
     100,
-    -1, -1,
+    LOS_RADIUS, LOS_RADIUS,
     0,
     TILEG_IGNITE_POISON,
 },
@@ -1114,10 +1118,10 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_ENGLACIATION, "Metabolic Englaciation",
     spschool::hexes | spschool::ice,
-    spflag::area,
+    spflag::none,
     5,
     200,
-    -1, -1,
+    LOS_RADIUS, LOS_RADIUS,
     0,
     TILEG_METABOLIC_ENGLACIATION,
 },
@@ -1125,7 +1129,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_SILENCE, "Silence",
     spschool::hexes | spschool::air,
-    spflag::area | spflag::silent, // of course!
+    spflag::silent, // of course!
     5,
     200,
     -1, -1,
@@ -1136,10 +1140,10 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_SHATTER, "Shatter",
     spschool::earth,
-    spflag::area | spflag::destructive,
+    spflag::destructive,
     9,
     200,
-    -1, -1,
+    LOS_RADIUS, LOS_RADIUS,
     30,
     TILEG_SHATTER,
 },
@@ -1147,7 +1151,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_DISPERSAL, "Dispersal",
     spschool::translocation,
-    spflag::area | spflag::escape,
+    spflag::escape,
     6,
     200,
     1, 4,
@@ -1158,7 +1162,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_DISCHARGE, "Static Discharge",
     spschool::conjuration | spschool::air,
-    spflag::area,
+    spflag::direct_damage_only,
     2,
     50,
     1, 1,
@@ -1169,7 +1173,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_CORONA, "Corona",
     spschool::hexes,
-    spflag::dir_or_target | spflag::not_self | spflag::needs_tracer
+    spflag::dir_or_target | spflag::needs_tracer
         | spflag::WL_check | spflag::monster,
     1,
     200,
@@ -1184,7 +1188,7 @@ static const struct spell_desc spelldata[] =
     spflag::none,
     5,
     150,
-    -1, -1,
+    LOS_RADIUS, LOS_RADIUS,
     0,
     TILEG_ALISTAIRS_INTOXICATION,
 },
@@ -1192,7 +1196,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_LRD, "Lee's Rapid Deconstruction",
     spschool::earth,
-    spflag::target | spflag::destructive,
+    spflag::target | spflag::destructive | spflag::direct_damage_only,
     5,
     200,
     LOS_RADIUS, LOS_RADIUS,
@@ -1204,7 +1208,7 @@ static const struct spell_desc spelldata[] =
     SPELL_SANDBLAST, "Sandblast",
     spschool::earth,
     spflag::dir_or_target | spflag::not_self | spflag::needs_tracer
-        | spflag::destructive,
+        | spflag::destructive | spflag::direct_damage_only,
     1,
     50,
     4, 4,
@@ -1215,7 +1219,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_SIMULACRUM, "Sculpt Simulacrum",
     spschool::ice | spschool::alchemy,
-    spflag::dir_or_target | spflag::not_self | spflag::needs_tracer
+    spflag::target | spflag::not_self | spflag::needs_tracer
         | spflag::unholy,
     6,
     200,
@@ -1227,7 +1231,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_CONJURE_BALL_LIGHTNING, "Conjure Ball Lightning",
     spschool::air | spschool::conjuration,
-    spflag::selfench,
+    spflag::none,
     6,
     200,
     -1, -1,
@@ -1238,21 +1242,21 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_CHAIN_LIGHTNING, "Chain Lightning",
     spschool::air | spschool::conjuration,
-    spflag::area,
+    spflag::direct_damage_only,
     9,
     200,
-    -1, -1,
+    LOS_RADIUS, LOS_RADIUS,
     25,
     TILEG_CHAIN_LIGHTNING,
 },
 
 {
     SPELL_PORTAL_PROJECTILE, "Portal Projectile",
-    spschool::translocation | spschool::hexes,
-    spflag::monster,
+    spschool::translocation,
+    spflag::target | spflag::monster,
     3,
     50,
-    -1, -1,
+    LOS_RADIUS, LOS_RADIUS,
     0,
     TILEG_PORTAL_PROJECTILE,
 },
@@ -1260,7 +1264,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_MONSTROUS_MENAGERIE, "Monstrous Menagerie",
     spschool::summoning,
-    spflag::mons_abjure,
+    spflag::mons_abjure | spflag::monster,
     7,
     200,
     -1, -1,
@@ -1271,7 +1275,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_GOLUBRIAS_PASSAGE, "Passage of Golubria",
     spschool::translocation,
-    spflag::target | spflag::neutral | spflag::escape | spflag::selfench,
+    spflag::target | spflag::aim_at_space | spflag::escape | spflag::selfench,
     4,
     100,
     2, LOS_RADIUS,
@@ -1282,7 +1286,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_FULMINANT_PRISM, "Fulminant Prism",
     spschool::conjuration | spschool::alchemy,
-    spflag::target | spflag::area | spflag::not_self | spflag::no_ghost,
+    spflag::target | spflag::not_self | spflag::no_ghost,
     4,
     200,
     4, 4,
@@ -1304,33 +1308,30 @@ static const struct spell_desc spelldata[] =
 
 {
     SPELL_MINOR_HEALING, "Minor Healing",
-    spschool::necromancy,
-    spflag::recovery | spflag::helpful | spflag::monster | spflag::selfench
-        | spflag::utility | spflag::not_evil,
+    spschool::none,
+    spflag::recovery | spflag::helpful | spflag::monster | spflag::selfench,
     2,
     0,
-    LOS_RADIUS, LOS_RADIUS,
+    -1, -1,
     0,
     TILEG_MINOR_HEALING,
 },
 
 {
     SPELL_MAJOR_HEALING, "Major Healing",
-    spschool::necromancy,
-    spflag::recovery | spflag::helpful | spflag::monster | spflag::selfench
-        | spflag::utility | spflag::not_evil,
+    spschool::none,
+    spflag::recovery | spflag::helpful | spflag::monster | spflag::selfench,
     6,
     0,
-    LOS_RADIUS, LOS_RADIUS,
+    -1, -1,
     0,
     TILEG_MAJOR_HEALING,
 },
 
 {
     SPELL_WOODWEAL, "Woodweal",
-    spschool::necromancy,
-    spflag::recovery | spflag::helpful | spflag::monster | spflag::selfench
-        | spflag::utility | spflag::not_evil,
+    spschool::none,
+    spflag::recovery | spflag::helpful | spflag::monster | spflag::selfench,
     4,
     0,
     1, 1,
@@ -1342,7 +1343,7 @@ static const struct spell_desc spelldata[] =
     SPELL_HURL_DAMNATION, "Hurl Damnation",
     spschool::conjuration,
     spflag::dir_or_target | spflag::unholy
-        | spflag::needs_tracer,
+        | spflag::needs_tracer | spflag::direct_damage_only,
     // plus DS ability, staff of Dispater & Sceptre of Asmodeus
     9,
     200,
@@ -1365,7 +1366,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_NOXIOUS_CLOUD, "Noxious Cloud",
     spschool::conjuration | spschool::alchemy | spschool::air,
-    spflag::target | spflag::area | spflag::monster | spflag::needs_tracer
+    spflag::dir_or_target | spflag::monster | spflag::needs_tracer
         | spflag::cloud,
     5,
     200,
@@ -1386,20 +1387,20 @@ static const struct spell_desc spelldata[] =
 },
 
 {
-    SPELL_SUMMON_UFETUBUS, "Summon Ufetubus",
+    SPELL_UFETUBI_SWARM, "Ufetubi Swarm",
     spschool::summoning,
-    spflag::unholy | spflag::monster | spflag::selfench,
+    spflag::unholy | spflag::monster,
     4,
     0,
     -1, -1,
     0,
-    TILEG_SUMMON_UFETUBUS,
+    TILEG_UFETUBI_SWARM,
 },
 
 {
     SPELL_SUMMON_SIN_BEAST, "Summon Sin Beast",
     spschool::summoning,
-    spflag::unholy | spflag::monster | spflag::selfench,
+    spflag::unholy | spflag::monster,
     4,
     0,
     -1, -1,
@@ -1511,7 +1512,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_BLINK_OTHER, "Blink Other",
     spschool::translocation,
-    spflag::dir_or_target | spflag::not_self | spflag::escape | spflag::monster
+    spflag::dir_or_target | spflag::escape | spflag::monster
         | spflag::needs_tracer,
     2,
     0,
@@ -1523,7 +1524,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_BLINK_OTHER_CLOSE, "Blink Other Close",
     spschool::translocation,
-    spflag::target | spflag::not_self | spflag::monster | spflag::needs_tracer,
+    spflag::dir_or_target | spflag::monster | spflag::needs_tracer,
     2,
     0,
     LOS_RADIUS, LOS_RADIUS,
@@ -1534,7 +1535,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_SUMMON_MUSHROOMS, "Summon Mushrooms",
     spschool::summoning,
-    spflag::monster | spflag::selfench | spflag::mons_abjure,
+    spflag::monster | spflag::mons_abjure,
     4,
     0,
     -1, -1,
@@ -1560,7 +1561,7 @@ static const struct spell_desc spelldata[] =
     spflag::dir_or_target | spflag::noisy | spflag::needs_tracer,
     5,
     0,
-    5, 5,
+    6, 6,
     0,
     TILEG_SPIT_ACID,
 },
@@ -1609,7 +1610,7 @@ static const struct spell_desc spelldata[] =
     0,
     5, 5,
     2,
-    TILEG_GENERIC_MONSTER_SPELL,
+    TILEG_CHAOS_BREATH,
 },
 
 {
@@ -1661,7 +1662,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_CREATE_TENTACLES, "Spawn Tentacles",
     spschool::none,
-    spflag::monster | spflag::selfench,
+    spflag::monster,
     5,
     0,
     -1, -1,
@@ -1683,14 +1684,24 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_HASTE_OTHER, "Haste Other",
     spschool::hexes,
-    spflag::dir_or_target | spflag::not_self | spflag::helpful
-        | spflag::hasty | spflag::needs_tracer | spflag::utility
-        | spflag::monster,
+    spflag::dir_or_target | spflag::helpful
+        | spflag::hasty | spflag::needs_tracer | spflag::monster,
     6,
     200,
     LOS_RADIUS, LOS_RADIUS,
     0,
     TILEG_HASTE_OTHER,
+},
+
+{
+    SPELL_TOUCH_OF_PARADOX, "Touch of Paradox",
+    spschool::translocation | spschool::hexes,
+    spflag::helpful | spflag::monster,
+    7,
+    200,
+    LOS_RADIUS, LOS_RADIUS,
+    0,
+    TILEG_TOUCH_OF_PARADOX,
 },
 
 {
@@ -1729,7 +1740,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_SLEEP, "Sleep",
     spschool::hexes,
-    spflag::dir_or_target | spflag::not_self | spflag::needs_tracer
+    spflag::dir_or_target | spflag::needs_tracer
         | spflag::WL_check | spflag::monster,
     5,
     200,
@@ -1741,7 +1752,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_FAKE_MARA_SUMMON, "Mara Summon",
     spschool::summoning,
-    spflag::monster | spflag::selfench,
+    spflag::monster,
     5,
     0,
     -1, -1,
@@ -1768,7 +1779,7 @@ static const struct spell_desc spelldata[] =
     200,
     6, 6,
     25,
-    TILEG_GENERIC_MONSTER_SPELL,
+    TILEG_PRIMAL_WAVE,
 },
 
 {
@@ -1796,7 +1807,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_INK_CLOUD, "Ink Cloud",
     spschool::conjuration | spschool::ice, // it's a water spell
-    spflag::monster | spflag::escape | spflag::utility,
+    spflag::monster | spflag::escape,
     7,
     0,
     -1, -1,
@@ -1807,8 +1818,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_MIGHT, "Might",
     spschool::hexes,
-    spflag::helpful | spflag::selfench | spflag::utility
-                    | spflag::monster,
+    spflag::helpful | spflag::selfench | spflag::monster,
     3,
     200,
     -1, -1,
@@ -1819,8 +1829,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_MIGHT_OTHER, "Might Other",
     spschool::hexes,
-    spflag::dir_or_target | spflag::not_self | spflag::helpful
-        | spflag::needs_tracer | spflag::utility | spflag::monster,
+    spflag::dir_or_target | spflag::helpful | spflag::needs_tracer | spflag::monster,
     5,
     200,
     LOS_RADIUS, LOS_RADIUS,
@@ -1831,7 +1840,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_AWAKEN_FOREST, "Awaken Forest",
     spschool::hexes | spschool::summoning,
-    spflag::area | spflag::monster,
+    spflag::monster,
     6,
     200,
     LOS_RADIUS, LOS_RADIUS,
@@ -1864,12 +1873,23 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_TROGS_HAND, "Trog's Hand",
     spschool::none,
-    spflag::monster | spflag::selfench,
+    spflag::monster | spflag::selfench | spflag::recovery,
     3,
     0,
     -1, -1,
     0,
     TILEG_TROGS_HAND,
+},
+
+{
+    SPELL_SUMMON_MORTAL_CHAMPION, "Summon Mortal Champion",
+    spschool::summoning,
+    spflag::monster,
+    7,
+    0,
+    -1, -1,
+    0,
+    TILEG_SUMMON_MORTAL_CHAMPION,
 },
 
 {
@@ -1896,10 +1916,9 @@ static const struct spell_desc spelldata[] =
 
 {
     SPELL_HEAL_OTHER, "Heal Other",
-    spschool::necromancy,
-    spflag::dir_or_target | spflag::not_self | spflag::helpful
-        | spflag::needs_tracer | spflag::utility | spflag::not_evil
-        | spflag::monster,
+    spschool::none,
+    spflag::dir_or_target | spflag::helpful | spflag::needs_tracer
+        | spflag::monster | spflag::recovery,
     6,
     200,
     LOS_RADIUS, LOS_RADIUS,
@@ -1915,29 +1934,28 @@ static const struct spell_desc spelldata[] =
     200,
     LOS_RADIUS, LOS_RADIUS,
     0,
-    TILEG_GENERIC_MONSTER_SPELL,
+    TILEG_HOLY_FLAMES,
 },
 
 {
     SPELL_HOLY_BREATH, "Holy Breath",
     spschool::conjuration,
-    spflag::dir_or_target | spflag::area | spflag::needs_tracer | spflag::cloud
+    spflag::dir_or_target | spflag::needs_tracer | spflag::cloud
         | spflag::holy | spflag::monster,
     5,
     200,
     5, 5,
     2,
-    TILEG_GENERIC_MONSTER_SPELL,
+    TILEG_HOLY_BREATH,
 },
 
 {
     SPELL_INJURY_MIRROR, "Injury Mirror",
     spschool::none,
-    spflag::dir_or_target | spflag::helpful | spflag::selfench
-        | spflag::utility | spflag::monster,
+    spflag::selfench | spflag::monster,
     4,
     200,
-    LOS_RADIUS, LOS_RADIUS,
+    -1, -1,
     0,
     TILEG_INJURY_MIRROR,
 },
@@ -1945,12 +1963,10 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_DRAIN_LIFE, "Drain Life",
     spschool::necromancy,
-    // n.b. marked as spflag::monster for wizmode purposes, but this spell is
-    // called by the yred ability.
-    spflag::area | spflag::monster,
+    spflag::monster,
     6,
     0,
-    -1, -1,
+    LOS_RADIUS, LOS_RADIUS,
     0,
     TILEG_DRAIN_LIFE,
 },
@@ -1958,7 +1974,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_LEDAS_LIQUEFACTION, "Leda's Liquefaction",
     spschool::earth | spschool::alchemy,
-    spflag::area,
+    spflag::none,
     4,
     200,
     -1, -1,
@@ -1980,23 +1996,23 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_MESMERISE, "Mesmerise",
     spschool::hexes,
-    spflag::area | spflag::WL_check | spflag::monster,
+    spflag::WL_check | spflag::monster,
     5,
     200,
     LOS_RADIUS, LOS_RADIUS,
     0,
-    TILEG_GENERIC_MONSTER_SPELL,
+    TILEG_MESMERISE,
 },
 
 {
-    SPELL_FIRE_SUMMON, "Fire Summon",
+    SPELL_HELLFIRE_COURT, "Hellfire Court",
     spschool::summoning | spschool::fire,
     spflag::monster | spflag::mons_abjure,
     8,
     0,
     -1, -1,
     0,
-    TILEG_FIRE_SUMMON,
+    TILEG_HELLFIRE_COURT,
 },
 
 {
@@ -2033,6 +2049,17 @@ static const struct spell_desc spelldata[] =
 },
 
 {
+    SPELL_GREATER_ENSNARE, "Greater Ensnare",
+    spschool::conjuration | spschool::hexes,
+    spflag::dir_or_target | spflag::needs_tracer | spflag::monster,
+    6,
+    200,
+    5, 5,
+    0,
+    TILEG_ENSNARE,
+},
+
+{
     SPELL_THUNDERBOLT, "Thunderbolt",
     spschool::conjuration | spschool::air,
     spflag::dir_or_target | spflag::not_self,
@@ -2045,9 +2072,9 @@ static const struct spell_desc spelldata[] =
 
 {
     SPELL_BATTLESPHERE, "Iskenderun's Battlesphere",
-    spschool::conjuration,
-    spflag::utility,
-    5,
+    spschool::conjuration | spschool::forgecraft,
+    spflag::none,
+    4,
     100,
     -1, -1,
     0,
@@ -2057,7 +2084,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_SUMMON_MINOR_DEMON, "Summon Minor Demon",
     spschool::summoning,
-    spflag::unholy | spflag::selfench | spflag::monster,
+    spflag::unholy | spflag::monster,
     2,
     200,
     -1, -1,
@@ -2079,8 +2106,8 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_MALMUTATE, "Malmutate",
     spschool::alchemy | spschool::hexes,
-    spflag::dir_or_target | spflag::not_self | spflag::chaotic
-        | spflag::needs_tracer | spflag::monster,
+    spflag::dir_or_target | spflag::chaotic | spflag::needs_tracer
+        | spflag::monster,
     6,
     200,
     LOS_RADIUS, LOS_RADIUS,
@@ -2089,14 +2116,25 @@ static const struct spell_desc spelldata[] =
 },
 
 {
-    SPELL_DAZZLING_FLASH, "Dazzling Flash",
-    spschool::conjuration | spschool::hexes,
-    spflag::area | spflag::no_ghost,
+    SPELL_GLOOM, "Gloom",
+    spschool::hexes | spschool::necromancy,
+    spflag::silent,
     3,
     50,
     2, 3,
     0,
-    TILEG_DAZZLING_SPRAY,
+    TILEG_GLOOM,
+},
+
+{
+    SPELL_BECKONING_GALE, "Beckoning Gale",
+    spschool::air,
+    spflag::target | spflag::not_self | spflag::monster,
+    3,
+    100,
+    LOS_RADIUS, LOS_RADIUS,
+    0,
+    TILEG_BECKONING_GALE,
 },
 
 {
@@ -2126,7 +2164,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_WORD_OF_RECALL, "Word of Recall",
     spschool::summoning | spschool::translocation,
-    spflag::utility | spflag::monster,
+    spflag::monster,
     3,
     0,
     -1, -1,
@@ -2137,7 +2175,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_INJURY_BOND, "Injury Bond",
     spschool::hexes,
-    spflag::area | spflag::helpful | spflag::monster,
+    spflag::helpful | spflag::monster,
     5,
     200,
     LOS_RADIUS, LOS_RADIUS,
@@ -2176,7 +2214,7 @@ static const struct spell_desc spelldata[] =
     200,
     -1, -1,
     0,
-    TILEG_GENERIC_MONSTER_SPELL,
+    TILEG_CALL_LOST_SOULS,
 },
 
 {
@@ -2188,24 +2226,24 @@ static const struct spell_desc spelldata[] =
     200,
     LOS_RADIUS, LOS_RADIUS,
     0,
-    TILEG_GENERIC_MONSTER_SPELL,
+    TILEG_DIMENSIONAL_ANCHOR,
 },
 
 {
     SPELL_BLINK_ALLIES_ENCIRCLE, "Blink Allies Encircling",
     spschool::translocation,
-    spflag::area | spflag::target | spflag::monster,
+    spflag::target | spflag::monster,
     6,
     200,
     LOS_RADIUS, LOS_RADIUS,
     0,
-    TILEG_GENERIC_MONSTER_SPELL,
+    TILEG_BLINK_ALLIES_ENCIRCLING,
 },
 
 {
     SPELL_AWAKEN_VINES, "Awaken Vines",
     spschool::hexes | spschool::summoning,
-    spflag::area | spflag::monster | spflag::target,
+    spflag::monster | spflag::target,
     6,
     200,
     LOS_RADIUS, LOS_RADIUS,
@@ -2221,13 +2259,13 @@ static const struct spell_desc spelldata[] =
     100,
     5, 5,
     0,
-    TILEG_GENERIC_MONSTER_SPELL,
+    TILEG_THORN_VOLLEY,
 },
 
 {
-    SPELL_WALL_OF_BRAMBLES, "Wall of Brambles",
-    spschool::conjuration | spschool::earth,
-    spflag::area | spflag::monster,
+    SPELL_CAGE_OF_BRAMBLES, "Cage of Brambles",
+    spschool::earth,
+    spflag::monster,
     5,
     100,
     LOS_RADIUS, LOS_RADIUS,
@@ -2243,18 +2281,18 @@ static const struct spell_desc spelldata[] =
     200,
     LOS_RADIUS, LOS_RADIUS,
     0,
-    TILEG_GENERIC_MONSTER_SPELL,
+    TILEG_WATERSTRIKE,
 },
 
 {
     SPELL_WIND_BLAST, "Wind Blast",
     spschool::air,
-    spflag::area | spflag::target | spflag::monster, // wind blast is targeted when used as a (monster) spell, but not from the storm card
+    spflag::target | spflag::monster, // wind blast is targeted when used as a (monster) spell, but not from the storm card
     3,
     200,
     LOS_RADIUS, LOS_RADIUS,
     0,
-    TILEG_GENERIC_MONSTER_SPELL,
+    TILEG_WIND_BLAST,
 },
 
 {
@@ -2283,7 +2321,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_SUMMON_VERMIN, "Summon Vermin",
     spschool::summoning,
-    spflag::monster | spflag::unholy | spflag::selfench | spflag::mons_abjure,
+    spflag::monster | spflag::unholy | spflag::mons_abjure,
     5,
     0,
     -1, -1,
@@ -2294,8 +2332,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_MALIGN_OFFERING, "Malign Offering",
     spschool::necromancy,
-    spflag::dir_or_target | spflag::not_self | spflag::needs_tracer
-                          | spflag::monster,
+    spflag::dir_or_target | spflag::needs_tracer | spflag::monster,
     5,
     200,
     LOS_RADIUS, LOS_RADIUS,
@@ -2306,7 +2343,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_SEARING_RAY, "Searing Ray",
     spschool::conjuration,
-    spflag::dir_or_target | spflag::needs_tracer,
+    spflag::dir_or_target | spflag::needs_tracer | spflag::direct_damage_only,
     2,
     50,
     4, 4,
@@ -2317,10 +2354,10 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_DISCORD, "Discord",
     spschool::hexes,
-    spflag::area | spflag::hasty | spflag::WL_check,
+    spflag::hasty | spflag::WL_check,
     8,
     200,
-    -1, -1,
+    LOS_RADIUS, LOS_RADIUS,
     0,
     TILEG_DISCORD,
 },
@@ -2328,8 +2365,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_INVISIBILITY_OTHER, "Invisibility Other",
     spschool::hexes,
-    spflag::dir_or_target | spflag::not_self | spflag::helpful
-                          | spflag::monster,
+    spflag::dir_or_target | spflag::helpful | spflag::monster,
     6,
     200,
     LOS_RADIUS, LOS_RADIUS,
@@ -2368,18 +2404,18 @@ static const struct spell_desc spelldata[] =
     200,
     LOS_RADIUS, LOS_RADIUS,
     0,
-    TILEG_GENERIC_MONSTER_SPELL,
+    TILEG_FLASH_FREEZE,
 },
 
 {
     SPELL_CREEPING_FROST, "Creeping Frost",
     spschool::conjuration | spschool::ice,
-    spflag::dir_or_target | spflag::monster,
+    spflag::monster,
     5,
     200,
     LOS_RADIUS, LOS_RADIUS,
     0,
-    TILEG_GENERIC_MONSTER_SPELL,
+    TILEG_CREEPING_FROST,
 },
 
 {
@@ -2418,18 +2454,18 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_CHAIN_OF_CHAOS, "Chain of Chaos",
     spschool::conjuration,
-    spflag::area | spflag::monster | spflag::chaotic,
+    spflag::monster | spflag::chaotic,
     8,
     200,
     -1, -1,
     0,
-    TILEG_GENERIC_MONSTER_SPELL,
+    TILEG_CHAIN_OF_CHAOS,
 },
 
 {
     SPELL_CALL_OF_CHAOS, "Call of Chaos",
     spschool::hexes,
-    spflag::area | spflag::chaotic | spflag::monster,
+    spflag::chaotic | spflag::monster,
     7,
     200,
     LOS_RADIUS, LOS_RADIUS,
@@ -2438,14 +2474,14 @@ static const struct spell_desc spelldata[] =
 },
 
 {
-    SPELL_BLACK_MARK, "Black Mark",
+    SPELL_SIGN_OF_RUIN, "Sign of Ruin",
     spschool::necromancy,
     spflag::monster,
     7,
     200,
-    -1, -1,
+    LOS_RADIUS, LOS_RADIUS,
     0,
-    TILEG_GENERIC_MONSTER_SPELL,
+    TILEG_ABILITY_KIKU_SIGN_OF_RUIN,
 },
 
 {
@@ -2474,12 +2510,12 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_BLINK_ALLIES_AWAY, "Blink Allies Away",
     spschool::translocation,
-    spflag::area | spflag::target | spflag::monster,
+    spflag::target | spflag::monster,
     6,
     200,
     LOS_RADIUS, LOS_RADIUS,
     0,
-    TILEG_GENERIC_MONSTER_SPELL,
+    TILEG_BLINK_ALLIES_AWAY,
 },
 
 {
@@ -2494,47 +2530,25 @@ static const struct spell_desc spelldata[] =
 },
 
 {
-    SPELL_SUMMON_LIGHTNING_SPIRE, "Summon Lightning Spire",
-    spschool::summoning | spschool::air,
+    SPELL_FORGE_LIGHTNING_SPIRE, "Forge Lightning Spire",
+    spschool::forgecraft | spschool::air,
     spflag::none,
     4,
     100,
     -1, -1,
     0,
-    TILEG_SUMMON_LIGHTNING_SPIRE,
+    TILEG_FORGE_LIGHTNING_SPIRE,
 },
 
 {
-    SPELL_SUMMON_BLAZEHEART_GOLEM, "Summon Blazeheart Golem",
-    spschool::summoning | spschool::fire,
+    SPELL_FORGE_BLAZEHEART_GOLEM, "Forge Blazeheart Golem",
+    spschool::forgecraft | spschool::fire,
     spflag::none,
     4,
     100,
     -1, -1,
     0,
-    TILEG_SUMMON_BLAZEHEART_GOLEM,
-},
-
-{
-    SPELL_SHADOW_SHARD, "Shadow Shard",
-    spschool::conjuration,
-    spflag::dir_or_target | spflag::monster | spflag::needs_tracer,
-    5,
-    200,
-    LOS_RADIUS, LOS_RADIUS,
-    0,
-    TILEG_GENERIC_MONSTER_SPELL,
-},
-
-{
-    SPELL_SHADOW_BOLT, "Shadow Bolt",
-    spschool::conjuration,
-    spflag::dir_or_target | spflag::monster | spflag::needs_tracer,
-    5,
-    200,
-    LOS_RADIUS, LOS_RADIUS,
-    0,
-    TILEG_GENERIC_MONSTER_SPELL,
+    TILEG_FORGE_BLAZEHEART_GOLEM,
 },
 
 {
@@ -2562,8 +2576,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_GLACIATE, "Glaciate",
     spschool::conjuration | spschool::ice,
-    spflag::dir_or_target | spflag::area | spflag::not_self
-        | spflag:: monster,
+    spflag::dir_or_target | spflag:: monster,
     9,
     200,
     6, 6,
@@ -2583,14 +2596,14 @@ static const struct spell_desc spelldata[] =
 },
 
 {
-    SPELL_SPELLFORGED_SERVITOR, "Spellforged Servitor",
-    spschool::conjuration | spschool::summoning,
+    SPELL_SPELLSPARK_SERVITOR, "Spellspark Servitor",
+    spschool::conjuration | spschool::forgecraft,
     spflag::none,
     7,
     200,
     -1, -1,
     0,
-    TILEG_SPELLFORGED_SERVITOR,
+    TILEG_SPELLSPARK_SERVITOR,
 },
 
 {
@@ -2607,7 +2620,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_PHANTOM_MIRROR, "Phantom Mirror",
     spschool::hexes,
-    spflag::helpful | spflag::selfench,
+    spflag::none,
     5,
     200,
     -1, -1,
@@ -2616,15 +2629,14 @@ static const struct spell_desc spelldata[] =
 },
 
 {
-    SPELL_DRAIN_MAGIC, "Drain Magic",
+    SPELL_DIMINISH_SPELLS, "Diminish Spells",
     spschool::hexes,
-    spflag::dir_or_target | spflag::monster | spflag::needs_tracer
-        | spflag::WL_check,
-    5,
+    spflag::dir_or_target | spflag::monster | spflag::needs_tracer,
+    3,
     200,
     LOS_RADIUS, LOS_RADIUS,
-    0,
-    TILEG_DRAIN_MAGIC,
+    4,
+    TILEG_DIMINISH_SPELLS,
 },
 
 {
@@ -2647,6 +2659,40 @@ static const struct spell_desc spelldata[] =
     5, 5,
     0,
     TILEG_BOLT_OF_LIGHT,
+},
+
+{
+    SPELL_BOLT_OF_ANTIMAGIC, "Bolt of Antimagic",
+    spschool::conjuration | spschool::hexes,
+    spflag::dir_or_target | spflag::needs_tracer | spflag::monster,
+    6,
+    200,
+    5, 5,
+    0,
+    TILEG_BOLT_OF_ANTIMAGIC,
+},
+
+{
+    SPELL_BOLT_OF_FLESH, "Bolt of Flesh",
+    spschool::conjuration | spschool::necromancy | spschool::summoning,
+    spflag::dir_or_target | spflag::needs_tracer| spflag::monster
+                          | spflag::chaotic,
+    6,
+    200,
+    5, 5,
+    0,
+    TILEG_BOLT_OF_FLESH,
+},
+
+{
+    SPELL_AWAKEN_FLESH, "Awaken Flesh",
+    spschool::conjuration | spschool::necromancy | spschool::hexes,
+    spflag::chaotic | spflag::monster,
+    6,
+    200,
+    LOS_RADIUS, LOS_RADIUS,
+    0,
+    TILEG_AWAKEN_FLESH,
 },
 
 {
@@ -2711,7 +2757,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_IRRADIATE, "Irradiate",
     spschool::conjuration | spschool::alchemy,
-    spflag::area | spflag::chaotic,
+    spflag::chaotic,
     5,
     200,
     1, 1,
@@ -2728,7 +2774,7 @@ static const struct spell_desc spelldata[] =
     0,
     5, 5,
     0,
-    TILEG_GENERIC_MONSTER_SPELL,
+    TILEG_SPIT_LAVA,
 },
 
 {
@@ -2746,13 +2792,13 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_FLAMING_CLOUD, "Flaming Cloud",
     spschool::conjuration | spschool::fire,
-    spflag::target | spflag::area | spflag::monster | spflag::needs_tracer
+    spflag::dir_or_target | spflag::monster | spflag::needs_tracer
         | spflag::cloud,
     5,
     0,
     5, 5,
     0,
-    TILEG_GENERIC_MONSTER_SPELL,
+    TILEG_FLAMING_CLOUD,
 },
 
 {
@@ -2764,13 +2810,13 @@ static const struct spell_desc spelldata[] =
     0,
     5, 5,
     0,
-    TILEG_GENERIC_MONSTER_SPELL,
+    TILEG_THROW_BARBS,
 },
 
 {
     SPELL_BATTLECRY, "Battlecry",
     spschool::hexes,
-    spflag::area | spflag::monster | spflag::selfench,
+    spflag::monster | spflag::selfench,
     6,
     0,
     -1, -1,
@@ -2781,7 +2827,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_WARNING_CRY, "Warning Cry",
     spschool::hexes,
-    spflag::area | spflag::monster | spflag::selfench | spflag::noisy,
+    spflag::monster | spflag::selfench | spflag::noisy,
     6,
     0,
     -1, -1,
@@ -2792,29 +2838,29 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_HUNTING_CALL, "Hunting Call",
     spschool::hexes,
-    spflag::area | spflag::monster | spflag::selfench,
+    spflag::monster | spflag::selfench,
     6,
     0,
     -1, -1,
     0,
-    TILEG_GENERIC_MONSTER_SPELL,
+    TILEG_HUNTING_CALL,
 },
 
 {
     SPELL_FUNERAL_DIRGE, "Funeral Dirge",
     spschool::necromancy,
-    spflag::area | spflag::monster,
+    spflag::monster,
     4,
     200,
     -1, -1,
     0,
-    TILEG_GENERIC_MONSTER_SPELL,
+    TILEG_FUNERAL_DIRGE,
 },
 
 {
     SPELL_SEAL_DOORS, "Seal Doors",
     spschool::hexes,
-    spflag::area | spflag::monster | spflag::selfench,
+    spflag::monster | spflag::selfench,
     6,
     0,
     -1, -1,
@@ -2825,18 +2871,18 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_FLAY, "Flay",
     spschool::necromancy,
-    spflag::target | spflag::not_self | spflag::monster,
+    spflag::target | spflag::monster,
     4,
     200,
     LOS_RADIUS, LOS_RADIUS,
     0,
-    TILEG_GENERIC_MONSTER_SPELL,
+    TILEG_FLAY,
 },
 
 {
     SPELL_BERSERK_OTHER, "Berserk Other",
     spschool::hexes,
-    spflag::hasty | spflag::monster | spflag::not_self | spflag::helpful,
+    spflag::hasty | spflag::monster | spflag::helpful,
     3,
     0,
     3, 3,
@@ -2847,7 +2893,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_CORRUPTING_PULSE, "Corrupting Pulse",
     spschool::hexes | spschool::alchemy,
-    spflag::area | spflag::monster,
+    spflag::monster,
     6,
     200,
     LOS_RADIUS, LOS_RADIUS,
@@ -2858,40 +2904,51 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_SIREN_SONG, "Siren Song",
     spschool::hexes,
-    spflag::area | spflag::WL_check | spflag::monster,
+    spflag::WL_check | spflag::monster,
     5,
     200,
     LOS_RADIUS, LOS_RADIUS,
     0,
-    TILEG_GENERIC_MONSTER_SPELL,
+    TILEG_SIREN_SONG,
 },
 
 {
     SPELL_AVATAR_SONG, "Avatar Song",
     spschool::hexes,
-    spflag::area | spflag::WL_check | spflag::monster,
+    spflag::WL_check | spflag::monster,
     7,
     200,
     LOS_RADIUS, LOS_RADIUS,
     0,
-    TILEG_GENERIC_MONSTER_SPELL,
+    TILEG_AVATAR_SONG,
+},
+
+{
+    SPELL_MURKY_LEGION, "Murky Legion",
+    spschool::summoning | spschool::necromancy,
+    spflag::unholy | spflag::chaotic | spflag::monster,
+    6,
+    0,
+    -1, -1,
+    0,
+    TILEG_MURKY_LEGION,
 },
 
 {
     SPELL_PARALYSIS_GAZE, "Paralysis Gaze",
     spschool::hexes,
-    spflag::target | spflag::not_self | spflag::monster,
+    spflag::target | spflag::monster,
     4,
     200,
     LOS_RADIUS, LOS_RADIUS,
     0,
-    TILEG_GENERIC_MONSTER_SPELL,
+    TILEG_PARALYSIS_GAZE,
 },
 
 {
     SPELL_CONFUSION_GAZE, "Confusion Gaze",
     spschool::hexes,
-    spflag::target | spflag::not_self | spflag::monster | spflag::WL_check,
+    spflag::target | spflag::monster | spflag::WL_check,
     3,
     200,
     LOS_RADIUS, LOS_RADIUS,
@@ -2900,20 +2957,32 @@ static const struct spell_desc spelldata[] =
 },
 
 {
-    SPELL_DRAINING_GAZE, "Draining Gaze",
+    SPELL_ANTIMAGIC_GAZE, "Antimagic Gaze",
     spschool::hexes,
-    spflag::target | spflag::not_self | spflag::monster,
+    spflag::target | spflag::monster,
     5,
+    200,
+    LOS_RADIUS, LOS_RADIUS,
+    0,
+    TILEG_ANTIMAGIC_GAZE,
+},
+
+{
+    SPELL_DRAINING_GAZE, "Draining Gaze",
+    spschool::necromancy,
+    spflag::target | spflag::monster,
+    4,
     200,
     LOS_RADIUS, LOS_RADIUS,
     0,
     TILEG_DRAINING_GAZE,
 },
 
+
 {
     SPELL_WEAKENING_GAZE, "Weakening Gaze",
     spschool::hexes,
-    spflag::target | spflag::not_self | spflag::monster,
+    spflag::target | spflag::monster,
     4,
     200,
     LOS_RADIUS, LOS_RADIUS,
@@ -2929,7 +2998,7 @@ static const struct spell_desc spelldata[] =
     0,
     LOS_RADIUS, LOS_RADIUS,
     0,
-    TILEG_GENERIC_MONSTER_SPELL,
+    TILEG_MOURNING_WAIL,
 },
 
 {
@@ -2940,7 +3009,7 @@ static const struct spell_desc spelldata[] =
     0,
     LOS_RADIUS, LOS_RADIUS,
     0,
-    TILEG_GENERIC_MONSTER_SPELL,
+    TILEG_DEATH_RATTLE,
 },
 
 {
@@ -2951,7 +3020,7 @@ static const struct spell_desc spelldata[] =
     0,
     LOS_RADIUS, LOS_RADIUS,
     0,
-    TILEG_GENERIC_MONSTER_SPELL,
+    TILEG_MARCH_OF_SORROWS,
 },
 
 {
@@ -2968,7 +3037,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_THROW_ALLY, "Throw Ally",
     spschool::translocation,
-    spflag::target | spflag::monster | spflag::not_self,
+    spflag::target | spflag::monster,
     2,
     50,
     LOS_RADIUS, LOS_RADIUS,
@@ -2979,10 +3048,10 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_CLEANSING_FLAME, "Cleansing Flame",
     spschool::none,
-    spflag::area | spflag::monster | spflag::holy,
+    spflag::monster | spflag::holy,
     8,
     200,
-    -1, -1,
+    2, 2,
     0,
     TILEG_CLEANSING_FLAME,
 },
@@ -3013,7 +3082,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_ENTROPIC_WEAVE, "Entropic Weave",
     spschool::hexes,
-    spflag::utility | spflag::target | spflag::monster,
+    spflag::target | spflag::monster,
     5,
     200,
     LOS_RADIUS, LOS_RADIUS,
@@ -3024,7 +3093,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_SUMMON_EXECUTIONERS, "Summon Executioners",
     spschool::summoning,
-    spflag::unholy | spflag::selfench | spflag::mons_abjure | spflag::monster,
+    spflag::unholy | spflag::mons_abjure | spflag::monster,
     9,
     200,
     -1, -1,
@@ -3033,31 +3102,31 @@ static const struct spell_desc spelldata[] =
 },
 
 {
-    SPELL_DOOM_HOWL, "Doom Howl",
+    SPELL_OBLIVION_HOWL, "Oblivion Howl",
     spschool::translocation | spschool::hexes,
-    spflag::dir_or_target | spflag::monster | spflag::WL_check,
+    spflag::target | spflag::monster | spflag::WL_check,
     3,
     200,
     LOS_RADIUS, LOS_RADIUS,
     15,
-    TILEG_GENERIC_MONSTER_SPELL,
+    TILEG_OBLIVION_HOWL,
 },
 
 {
     SPELL_PRAYER_OF_BRILLIANCE, "Prayer of Brilliance",
     spschool::conjuration,
-    spflag::area | spflag::monster,
+    spflag::helpful | spflag::monster,
     5,
     200,
     -1, -1,
     0,
-    TILEG_AURA_OF_BRILLIANCE,
+    TILEG_PRAYER_OF_BRILLIANCE,
 },
 
 {
     SPELL_ICEBLAST, "Iceblast",
     spschool::conjuration | spschool::ice,
-    spflag::dir_or_target | spflag::needs_tracer,
+    spflag::dir_or_target | spflag::needs_tracer | spflag::direct_damage_only,
     5,
     200,
     5, 5,
@@ -3077,20 +3146,20 @@ static const struct spell_desc spelldata[] =
 },
 
 {
-    SPELL_SPRINT, "Sprint",
-    spschool::hexes,
-    spflag::hasty | spflag::selfench | spflag::utility | spflag::monster,
+    SPELL_FLEETFOOT, "Fleetfoot",
+    spschool::air,
+    spflag::hasty | spflag::selfench | spflag::monster,
     2,
     100,
     -1, -1,
     0,
-    TILEG_SPRINT,
+    TILEG_SWIFTNESS,
 },
 
 {
-    SPELL_GREATER_SERVANT_MAKHLEB, "Greater Servant of Makhleb",
+    SPELL_GREATER_SERVANT_MAKHLEB, "Infernal Servant",
     spschool::summoning,
-    spflag::unholy | spflag::selfench | spflag::mons_abjure | spflag::monster,
+    spflag::unholy | spflag::mons_abjure | spflag::monster,
     7,
     200,
     -1, -1,
@@ -3101,7 +3170,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_BIND_SOULS, "Bind Souls",
     spschool::necromancy | spschool::ice,
-    spflag::area | spflag::monster,
+    spflag::monster,
     6,
     200,
     -1, -1,
@@ -3128,18 +3197,18 @@ static const struct spell_desc spelldata[] =
     200,
     -1, -1,
     0,
-    TILEG_GENERIC_MONSTER_SPELL,
+    TILEG_STILL_WINDS,
 },
 
 {
     SPELL_RESONANCE_STRIKE, "Resonance Strike",
     spschool::earth,
-    spflag::target | spflag::not_self | spflag::monster,
+    spflag::target | spflag::monster,
     5,
     200,
     LOS_RADIUS, LOS_RADIUS,
     0,
-    TILEG_GENERIC_MONSTER_SPELL,
+    TILEG_RESONANCE_STRIKE,
 },
 
 {
@@ -3156,7 +3225,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_DREAM_DUST, "Dream Dust",
     spschool::hexes,
-    spflag::target | spflag::not_self | spflag::monster,
+    spflag::target | spflag::monster,
     3,
     200,
     LOS_RADIUS, LOS_RADIUS,
@@ -3179,7 +3248,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_UPHEAVAL, "Upheaval",
     spschool::conjuration,
-    spflag::target | spflag::not_self | spflag::needs_tracer | spflag::monster,
+    spflag::target | spflag::needs_tracer | spflag::monster,
     5,
     200,
     LOS_RADIUS, LOS_RADIUS,
@@ -3188,23 +3257,34 @@ static const struct spell_desc spelldata[] =
 },
 
 {
-    SPELL_MERCURY_VAPOURS, "Mercury Vapours",
-    spschool::alchemy | spschool::air,
-    spflag::target | spflag::destructive,
+    SPELL_MERCURY_ARROW, "Mercury Arrow",
+    spschool::alchemy | spschool::conjuration,
+    spflag::dir_or_target | spflag::needs_tracer,
     2,
     50,
+    4, 4,
+    0,
+    TILEG_STING,
+},
+
+{
+    SPELL_POISONOUS_VAPOURS, "Poisonous Vapours",
+    spschool::alchemy | spschool::air,
+    spflag::target | spflag::destructive | spflag::not_self,
+    1,
+    25,
     3, 3,
     0,
-    TILEG_MERCURY_VAPOURS,
+    TILEG_POISONOUS_CLOUD,
 },
 
 {
     SPELL_IGNITION, "Ignition",
     spschool::fire,
-    spflag::area | spflag::destructive,
+    spflag::destructive | spflag::direct_damage_only,
     8,
     200,
-    -1, -1,
+    LOS_RADIUS, LOS_RADIUS,
     0,
     TILEG_IGNITION,
 },
@@ -3212,7 +3292,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_BORGNJORS_VILE_CLUTCH, "Borgnjor's Vile Clutch",
     spschool::necromancy | spschool::earth,
-    spflag::dir_or_target | spflag::needs_tracer,
+    spflag::dir_or_target | spflag::not_self | spflag::needs_tracer,
     5,
     200,
     6, 6,
@@ -3243,6 +3323,17 @@ static const struct spell_desc spelldata[] =
 },
 
 {
+    SPELL_SOJOURNING_BOLT, "Sojourning Bolt",
+    spschool::conjuration | spschool::translocation,
+    spflag::dir_or_target | spflag::needs_tracer | spflag::monster,
+    6,
+    200,
+    5, 5,
+    0,
+    TILEG_SOJOURNING_BOLT,
+},
+
+{
     SPELL_HARPOON_SHOT, "Harpoon Shot",
     spschool::conjuration | spschool::earth,
     spflag::dir_or_target | spflag::needs_tracer | spflag::monster,
@@ -3250,19 +3341,31 @@ static const struct spell_desc spelldata[] =
     200,
     6, 6,
     0,
-    TILEG_GENERIC_MONSTER_SPELL,
+    TILEG_HARPOON_SHOT,
 },
 
 {
     SPELL_GRASPING_ROOTS, "Grasping Roots",
     spschool::earth,
-    spflag::target | spflag::not_self | spflag::monster,
+    spflag::target | spflag::monster,
     5,
     200,
     LOS_RADIUS, LOS_RADIUS,
     0,
     TILEG_GRASPING_ROOTS,
 },
+
+{
+    SPELL_THROW_BOLAS, "Throw Bolas",
+    spschool::conjuration,
+    spflag::dir_or_target | spflag::needs_tracer | spflag::monster,
+    4,
+    200,
+    6, 6,
+    0,
+    TILEG_THROW_BOLAS,
+},
+
 
 {
     SPELL_THROW_PIE, "Throw Klown Pie",
@@ -3278,7 +3381,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_SPORULATE, "Sporulate",
     spschool::conjuration | spschool::earth,
-    spflag::monster | spflag::selfench,
+    spflag::monster,
     5,
     200,
     -1, -1,
@@ -3287,9 +3390,20 @@ static const struct spell_desc spelldata[] =
 },
 
 {
+    SPELL_LAUNCH_SPORANGIUM, "Launch Sporangium",
+    spschool::conjuration,
+    spflag::monster,
+    5,
+    200,
+    -1, -1,
+    0,
+    TILEG_LAUNCH_SPORANGIUM,
+},
+
+{
     SPELL_STARBURST, "Starburst",
     spschool::conjuration | spschool::fire,
-    spflag::area,
+    spflag::direct_damage_only,
     6,
     200,
     5, 5,
@@ -3300,7 +3414,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_FOXFIRE, "Foxfire",
     spschool::conjuration | spschool::fire,
-    spflag::selfench,
+    spflag::none,
     1,
     25,
     -1, -1,
@@ -3311,7 +3425,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_MARSHLIGHT, "Marshlight",
     spschool::conjuration | spschool::fire,
-    spflag::selfench | spflag::monster,
+    spflag::monster,
     4,
     200,
     -1, -1,
@@ -3322,7 +3436,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_HAILSTORM, "Hailstorm",
     spschool::conjuration | spschool::ice,
-    spflag::area,
+    spflag::direct_damage_only,
     3,
     100,
     3, 3, // Range special-cased in describe-spells
@@ -3333,7 +3447,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_NOXIOUS_BOG, "Eringya's Noxious Bog",
     spschool::alchemy,
-    spflag::area | spflag::no_ghost | spflag::destructive,
+    spflag::no_ghost | spflag::destructive,
     6,
     200,
     4, 4,
@@ -3344,7 +3458,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_AGONY, "Agony",
     spschool::necromancy,
-    spflag::dir_or_target | spflag::not_self | spflag::needs_tracer
+    spflag::dir_or_target | spflag::needs_tracer
         | spflag::monster | spflag::WL_check,
     5,
     200,
@@ -3367,7 +3481,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_FROZEN_RAMPARTS, "Frozen Ramparts",
     spschool::ice,
-    spflag::area | spflag::no_ghost | spflag::destructive,
+    spflag::no_ghost | spflag::destructive,
     3,
     50,
     2, 2,
@@ -3378,7 +3492,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_MAXWELLS_COUPLING, "Maxwell's Capacitive Coupling",
     spschool::air,
-    spflag::no_ghost | spflag::destructive,
+    spflag::no_ghost | spflag::destructive | spflag::needs_target,
     8,
     200,
     LOS_RADIUS, LOS_RADIUS,
@@ -3416,7 +3530,7 @@ static const struct spell_desc spelldata[] =
     200,
     5, 5,
     0,
-    TILEG_GENERIC_MONSTER_SPELL
+    TILEG_HURL_SLUDGE
 },
 
 {
@@ -3442,23 +3556,23 @@ static const struct spell_desc spelldata[] =
 },
 
 {
-    SPELL_ANIMATE_ARMOUR, "Animate Armour",
-    spschool::summoning | spschool::earth,
+    SPELL_AWAKEN_ARMOUR, "Awaken Armour",
+    spschool::forgecraft | spschool::earth,
     spflag::none,
     4,
     50,
     -1, -1,
     0,
-    TILEG_ANIMATE_ARMOUR,
+    TILEG_AWAKEN_ARMOUR,
 },
 
 {
     SPELL_MANIFOLD_ASSAULT, "Manifold Assault",
     spschool::translocation,
-    spflag::none,
+    spflag::needs_target,
     7,
     200,
-    -1, -1,
+    LOS_RADIUS, LOS_RADIUS,
     0,
     TILEG_MANIFOLD_ASSAULT,
 },
@@ -3466,8 +3580,8 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_CONCENTRATE_VENOM, "Concentrate Venom",
     spschool::alchemy,
-    spflag::dir_or_target | spflag::not_self | spflag::helpful
-        | spflag::needs_tracer | spflag::utility | spflag::monster,
+    spflag::dir_or_target | spflag::helpful
+        | spflag::needs_tracer | spflag::monster,
     5,
     200,
     LOS_RADIUS, LOS_RADIUS,
@@ -3478,7 +3592,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_ERUPTION, "Eruption",
     spschool::conjuration | spschool::fire | spschool::earth,
-    spflag::target | spflag::not_self | spflag::needs_tracer | spflag::monster,
+    spflag::target | spflag::needs_tracer | spflag::monster,
     5,
     200,
     LOS_RADIUS, LOS_RADIUS,
@@ -3489,12 +3603,12 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_PYROCLASTIC_SURGE, "Pyroclastic Surge",
     spschool::conjuration | spschool::fire | spschool::earth,
-    spflag::dir_or_target | spflag::monster,
+    spflag::monster,
     5,
     200,
     LOS_RADIUS, LOS_RADIUS,
     0,
-    TILEG_GENERIC_MONSTER_SPELL,
+    TILEG_PYROCLASTIC_SURGE,
 },
 
 {
@@ -3511,7 +3625,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_CORRUPT_LOCALE, "Corrupt",
     spschool::translocation,
-    spflag::monster | spflag::area,
+    spflag::monster,
     7,
     0,
     -1, -1,
@@ -3522,12 +3636,12 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_CONJURE_LIVING_SPELLS, "Conjure Living Spells",
     spschool::conjuration,
-    spflag::selfench | spflag::monster,
+    spflag::monster,
     6,
     200,
     -1, -1,
     0,
-    TILEG_GENERIC_MONSTER_SPELL,
+    TILEG_CONJURE_LIVING_SPELLS,
 },
 
 {
@@ -3549,7 +3663,7 @@ static const struct spell_desc spelldata[] =
     0,
     -1, -1,
     0,
-    TILEG_GENERIC_MONSTER_SPELL,
+    TILEG_STOKE_FLAMES,
 },
 
 {
@@ -3566,7 +3680,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_SCORCH, "Scorch",
     spschool::fire,
-    spflag::destructive,
+    spflag::destructive | spflag::needs_target,
     2,
     50,
     3, 3,
@@ -3577,7 +3691,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_FLAME_WAVE, "Flame Wave",
     spschool::conjuration | spschool::fire,
-    spflag::area,
+    spflag::none,
     4,
     100,
     3, 3, // sort of...
@@ -3610,7 +3724,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_ANGUISH, "Anguish",
     spschool::hexes | spschool::necromancy,
-    spflag::area | spflag::WL_check,
+    spflag::WL_check,
     4,
     200,
     LOS_RADIUS, LOS_RADIUS,
@@ -3665,7 +3779,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_JINXBITE, "Jinxbite",
     spschool::hexes,
-    spflag::neutral | spflag::selfench,
+    spflag::selfench,
     2,
     50,
     -1, -1,
@@ -3687,7 +3801,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_DIMENSIONAL_BULLSEYE, "Dimensional Bullseye",
     spschool::translocation | spschool::hexes,
-    spflag::target | spflag::not_self,
+    spflag::target | spflag::not_self | spflag::prefer_farthest,
     4,
     200,
     LOS_RADIUS, LOS_RADIUS,
@@ -3701,7 +3815,7 @@ static const struct spell_desc spelldata[] =
     spflag::target | spflag::not_self,
     4,
     100,
-    1, 1,
+    LOS_RADIUS, LOS_RADIUS,
     0,
     TILEG_BOULDER,
 },
@@ -3715,35 +3829,35 @@ static const struct spell_desc spelldata[] =
     200,
     LOS_RADIUS, LOS_RADIUS,
     0,
-    TILEG_GENERIC_MONSTER_SPELL,
+    TILEG_VITRIFY,
 },
 
 {
     SPELL_VITRIFYING_GAZE, "Vitrifying Gaze",
     spschool::hexes,
-    spflag::target | spflag::not_self | spflag::monster,
+    spflag::target | spflag::monster,
     6,
     200,
     LOS_RADIUS, LOS_RADIUS,
     0,
-    TILEG_GENERIC_MONSTER_SPELL,
+    TILEG_VITRIFYING_GAZE,
 },
 
 {
-    SPELL_CRYSTALLIZING_SHOT, "Crystallizing Shot",
+    SPELL_CRYSTALLISING_SHOT, "Crystallising Shot",
     spschool::conjuration | spschool::earth | spschool::hexes,
     spflag::dir_or_target | spflag::needs_tracer | spflag::monster,
     6,
     50,
     4, 4,
     0,
-    TILEG_CRYSTALLIZING_SHOT,
+    TILEG_CRYSTALLISING_SHOT,
 },
 
 {
     SPELL_TREMORSTONE, "Tremorstone",
     spschool::earth,
-    spflag::area,
+    spflag::none,
     2,
     200,
     -1, -1,
@@ -3753,13 +3867,24 @@ static const struct spell_desc spelldata[] =
 
 {
     SPELL_REGENERATE_OTHER, "Regenerate Other",
-    spschool::necromancy,
-    spflag::monster | spflag::not_self | spflag::helpful,
+    spschool::none,
+    spflag::monster | spflag::helpful | spflag::recovery,
     4,
     0,
     LOS_RADIUS, LOS_RADIUS,
     0,
     TILEG_REGENERATION,
+},
+
+{
+    SPELL_MASS_REGENERATION, "Mass Regeneration",
+    spschool::none,
+    spflag::monster  | spflag::helpful | spflag::recovery,
+    7,
+    0,
+    LOS_RADIUS, LOS_RADIUS,
+    0,
+    TILEG_MASS_REGENERATION,
 },
 
 {
@@ -3770,18 +3895,18 @@ static const struct spell_desc spelldata[] =
     0,
     6, 6,
     0,
-    TILEG_ERROR,
+    TILEG_NOXIOUS_CLOUD,
 },
 
 // Dummy spell for the Makhleb ability.
 {
-    SPELL_MINOR_DESTRUCTION, "Minor Destruction",
+    SPELL_UNLEASH_DESTRUCTION, "Unleash Destruction",
     spschool::conjuration,
     spflag::dir_or_target | spflag::chaotic | spflag::needs_tracer,
     3,
     0,
-    5, 5,
-    0,
+    LOS_RADIUS, LOS_RADIUS,
+    6,
     TILEG_ERROR,
 },
 
@@ -3793,13 +3918,13 @@ static const struct spell_desc spelldata[] =
     200,
     5, 5,
     0,
-    TILEG_ERROR,
+    TILEG_ABILITY_YRED_HURL_TORCHLIGHT,
 },
 
 {
     SPELL_COMBUSTION_BREATH, "Combustion Breath",
     spschool::conjuration | spschool::fire,
-    spflag::dir_or_target | spflag::noisy | spflag::needs_tracer,
+    spflag::dir_or_target | spflag::needs_tracer,
     5,
     0,
     5, 5,
@@ -3832,29 +3957,29 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_MUD_BREATH, "Mud Breath",
     spschool::conjuration | spschool::earth,
-    spflag::dir_or_target | spflag::noisy | spflag::needs_tracer,
+    spflag::dir_or_target | spflag::needs_tracer,
     5,
     0,
     6, 6,
     10,
-    TILEG_ERROR,
+    TILEG_LEDAS_LIQUEFACTION,
 },
 
 {
     SPELL_GALVANIC_BREATH, "Galvanic Breath",
     spschool::conjuration | spschool::air,
-    spflag::dir_or_target | spflag::noisy | spflag::needs_tracer,
+    spflag::dir_or_target | spflag::needs_tracer,
     5,
     0,
     LOS_RADIUS, LOS_RADIUS,
     10,
-    TILEG_ERROR,
+    TILEG_ARCJOLT,
 },
 
 {
     SPELL_PILEDRIVER, "Maxwell's Portable Piledriver",
     spschool::translocation,
-    spflag::none,
+    spflag::target,
     3,
     100,
     5, 5,
@@ -3865,7 +3990,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_GELLS_GAVOTTE, "Gell's Gavotte",
     spschool::translocation,
-    spflag::target,
+    spflag::target | spflag::aim_at_space,
     6,
     200,
     1, 1,
@@ -3888,7 +4013,7 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_FULSOME_FUSILLADE, "Fulsome Fusillade",
     spschool::alchemy | spschool::conjuration,
-    spflag::area | spflag::destructive,
+    spflag::destructive | spflag::chaotic,
     8,
     200,
     LOS_RADIUS, LOS_RADIUS,
@@ -3899,7 +4024,8 @@ static const struct spell_desc spelldata[] =
 {
     SPELL_RIMEBLIGHT, "Rimeblight",
     spschool::necromancy | spschool::ice,
-    spflag::dir_or_target | spflag::unclean,
+    spflag::dir_or_target | spflag::unclean | spflag::destructive
+    | spflag::not_self,
     7,
     200,
     5, 5,
@@ -3909,7 +4035,7 @@ static const struct spell_desc spelldata[] =
 
 {
     SPELL_HOARFROST_CANNONADE, "Hoarfrost Cannonade",
-    spschool::alchemy | spschool::ice,
+    spschool::forgecraft | spschool::ice,
     spflag::none,
     5,
     200,
@@ -3919,14 +4045,14 @@ static const struct spell_desc spelldata[] =
 },
 
 {
-    SPELL_SEISMIC_SHOCKWAVE, "Seismic Shockwave",
-    spschool::alchemy | spschool::earth,
-    spflag::target,
-    7,
+    SPELL_SEISMIC_STOMP, "Seismic Stomp",
+    spschool::earth,
+    spflag::monster,
+    5,
     200,
-    6, 6,
-    0,
-    TILEG_SUMMON_LIGHTNING_SPIRE,
+    4, 4,
+    8,
+    TILEG_SEISMIC_STOMP,
 },
 
 {
@@ -3937,7 +4063,7 @@ static const struct spell_desc spelldata[] =
     200,
     6, 6,
     0,
-    TILEG_THROW_ICICLE,
+    TILEG_HOARFROST_BULLET,
 },
 
 {
@@ -3952,25 +4078,531 @@ static const struct spell_desc spelldata[] =
 },
 
 {
+    SPELL_PHANTOM_BLITZ, "Phantom Blitz",
+    spschool::conjuration | spschool::summoning,
+    spflag::dir_or_target | spflag::needs_tracer | spflag::monster,
+    7,
+    200,
+    5, 5,
+    0,
+    TILEG_PHANTOM_BLITZ,
+},
+
+{
     SPELL_BESTOW_ARMS, "Bestow Arms",
     spschool::hexes,
-    spflag::area | spflag::utility | spflag::monster,
+    spflag::helpful | spflag::monster,
     5,
     200,
     6, 6,
     0,
-    TILEG_SHEZAS_DANCE,
+    TILEG_BESTOW_ARMS,
 },
 
 {
     SPELL_HELLFIRE_MORTAR, "Hellfire Mortar",
-    spschool::earth | spschool::fire,
-    spflag::dir_or_target | spflag::destructive,
+    spschool::earth | spschool::fire | spschool::forgecraft,
+    spflag::dir_or_target | spflag::aim_at_space | spflag::destructive,
     7,
     200,
     LOS_RADIUS, LOS_RADIUS,
     20,
-    TILEG_BOLT_OF_MAGMA,
+    TILEG_HELLFIRE_MORTAR,
+},
+
+// Dithmenos shadow mimic spells
+{
+    SPELL_SHADOW_SHARD, "Shadow Shard",
+    spschool::earth,
+    spflag::dir_or_target | spflag::monster | spflag::needs_tracer
+    | spflag::silent,
+    5,
+    200,
+    LOS_RADIUS, LOS_RADIUS,
+    0,
+    TILEG_SHADOW_SHARD,
+},
+
+{
+    SPELL_SHADOW_BEAM, "Shadow Beam",
+    spschool::conjuration,
+    spflag::dir_or_target | spflag::monster | spflag::needs_tracer
+    | spflag::silent,
+    5,
+    200,
+    LOS_RADIUS, LOS_RADIUS,
+    0,
+    TILEG_SHADOW_BEAM,
+},
+
+{
+    SPELL_SHADOW_BALL, "Shadowball",
+    spschool::fire,
+    spflag::dir_or_target | spflag::monster | spflag::needs_tracer
+    | spflag::silent,
+    5,
+    200,
+    LOS_RADIUS, LOS_RADIUS,
+    0,
+    TILEG_SHADOWBALL,
+},
+
+{
+    SPELL_CREEPING_SHADOW, "Creeping Shadow",
+    spschool::ice,
+    spflag::monster | spflag::needs_tracer | spflag::silent,
+    5,
+    200,
+    LOS_RADIUS, LOS_RADIUS,
+    0,
+    TILEG_CREEPING_SHADOW,
+},
+
+{
+    SPELL_SHADOW_TEMPEST, "Shadow Tempest",
+    spschool::air,
+    spflag::monster | spflag::needs_tracer | spflag::silent,
+    5,
+    200,
+    LOS_RADIUS, LOS_RADIUS,
+    0,
+    TILEG_SHADOW_TEMPEST,
+},
+
+{
+    SPELL_SHADOW_PRISM, "Shadow Prism",
+    spschool::alchemy,
+    spflag::target | spflag::monster | spflag::needs_tracer | spflag::silent,
+    5,
+    200,
+    4, 4,
+    0,
+    TILEG_SHADOW_PRISM,
+},
+
+
+{
+    SPELL_SHADOW_PUPPET, "Shadow Puppet",
+    spschool::summoning,
+    spflag::monster | spflag::silent,
+    5,
+    200,
+    LOS_RADIUS, LOS_RADIUS,
+    0,
+    TILEG_SHADOW_PUPPET,
+},
+
+{
+    SPELL_SHADOW_TURRET, "Shadow Turret",
+    spschool::forgecraft,
+    spflag::monster | spflag::silent,
+    5,
+    200,
+    -1, -1,
+    0,
+    TILEG_SHADOW_TURRET,
+},
+
+{
+    SPELL_SHADOW_SHOT, "Shadow Shot",
+    spschool::forgecraft,
+    spflag::dir_or_target | spflag::monster | spflag::needs_tracer
+    | spflag::silent,
+    5,
+    200,
+    LOS_RADIUS, LOS_RADIUS,
+    0,
+    TILEG_SHADOW_SHARD,
+},
+
+{
+    SPELL_SHADOW_BIND, "Shadow Bind",
+    spschool::translocation,
+    spflag::target | spflag::monster | spflag::silent,
+    5,
+    200,
+    LOS_RADIUS, LOS_RADIUS,
+    0,
+    TILEG_SHADOW_BIND,
+},
+
+{
+    SPELL_SHADOW_TORPOR, "Shadow Torpor",
+    spschool::hexes,
+    spflag::dir_or_target | spflag::monster | spflag::needs_tracer
+    | spflag::silent,
+    5,
+    200,
+    LOS_RADIUS, LOS_RADIUS,
+    0,
+    TILEG_SHADOW_TORPOR,
+},
+
+{
+    SPELL_SHADOW_DRAINING, "Shadow Draining",
+    spschool::necromancy,
+    spflag::monster | spflag::silent,
+    5,
+    200,
+    2, 2,
+    0,
+    TILEG_SHADOW_DRAINING,
+},
+
+{
+    SPELL_GRAVE_CLAW, "Grave Claw",
+    spschool::necromancy,
+    spflag::target | spflag::not_self,
+    2,
+    50,
+    4, 4,
+    0,
+    TILEG_GRAVE_CLAW,
+},
+
+{
+    SPELL_CLOCKWORK_BEE, "Launch Clockwork Bee",
+    spschool::forgecraft,
+    spflag::target | spflag::not_self,
+    3,
+    100,
+    LOS_RADIUS, LOS_RADIUS,
+    0,
+    TILEG_CLOCKWORK_BEE,
+},
+
+{
+    SPELL_SPIKE_LAUNCHER, "Construct Spike Launcher",
+    spschool::forgecraft,
+    spflag::none,
+    2,
+    50,
+    -1, -1,
+    0,
+    TILEG_SPIKE_LAUNCHER,
+},
+
+{
+    SPELL_KINETIC_GRAPNEL, "Kinetic Grapnel",
+    spschool::forgecraft,
+    spflag::dir_or_target | spflag::needs_tracer | spflag::destructive,
+    1,
+    25,
+    4, 4,
+    0,
+    TILEG_KINETIC_GRAPNEL,
+},
+
+{
+    SPELL_DIAMOND_SAWBLADES, "Diamond Sawblades",
+    spschool::forgecraft,
+    spflag::none,
+    7,
+    200,
+    -1, -1,
+    0,
+    TILEG_DIAMOND_SAWBLADES,
+},
+
+{
+    SPELL_SHRED, "Shred",
+    spschool::forgecraft,
+    spflag::monster,
+    1,
+    200,
+    1, 1,
+    0,
+    TILEG_DIAMOND_SAWBLADES,
+},
+
+{
+    SPELL_SURPRISING_CROCODILE, "Eringya's Surprising Crocodile",
+    spschool::summoning,
+    spflag::target | spflag::not_self,
+    4,
+    100,
+    1, 1,
+    0,
+    TILEG_SURPRISING_CROCODILE,
+},
+
+{
+    SPELL_PLATINUM_PARAGON, "Platinum Paragon",
+    spschool::forgecraft,
+    spflag::target | spflag::not_self,
+    9,
+    200,
+    3, 3,
+    15, // XX: uses default explosion noise, this number is just used for UI
+    TILEG_PLATINUM_PARAGON,
+},
+
+{
+    SPELL_WALKING_ALEMBIC, "Alistair's Walking Alembic",
+    spschool::forgecraft | spschool::alchemy,
+    spflag::none,
+    5,
+    100,
+    -1, -1,
+    0,
+    TILEG_WALKING_ALEMBIC,
+},
+
+{
+    SPELL_MONARCH_BOMB, "Forge Monarch Bomb",
+    spschool::forgecraft | spschool::fire,
+    spflag::none,
+    6,
+    200,
+    -1, -1,
+    0,
+    TILEG_MONARCH_BOMB,
+},
+
+{
+    SPELL_DEPLOY_BOMBLET, "Launch Bomblet",
+    spschool::forgecraft | spschool::fire,
+    spflag::target | spflag::monster,
+    6,
+    200,
+    4, 4,
+    0,
+    TILEG_LAUNCH_BOMBLET,
+},
+
+{
+    SPELL_SPLINTERFROST_SHELL, "Splinterfrost Shell",
+    spschool::forgecraft | spschool::ice,
+    spflag::target | spflag::not_self,
+    7,
+    200,
+    1, 1,
+    0,
+    TILEG_SPLINTERFROST_SHELL,
+},
+
+{
+    SPELL_PERCUSSIVE_TEMPERING, "Nazja's Percussive Tempering",
+    spschool::forgecraft,
+    spflag::target | spflag::helpful | spflag::not_self | spflag::destructive,
+    5,
+    200,
+    LOS_RADIUS, LOS_RADIUS,
+    0,
+    TILEG_PERCUSSIVE_TEMPERING,
+},
+
+{
+    SPELL_ALL_PURPOSE_TEMPERING, "Nazja's All-Purpose Tempering",
+    spschool::forgecraft,
+    spflag::target | spflag::helpful | spflag::destructive
+    | spflag::monster,
+    5,
+    200,
+    LOS_RADIUS, LOS_RADIUS,
+    0,
+    TILEG_PERCUSSIVE_TEMPERING,
+},
+
+{
+    SPELL_FORTRESS_BLAST, "Fortress Blast",
+    spschool::forgecraft,
+    spflag::destructive | spflag::direct_damage_only,
+    6,
+    75,
+    3, 3,
+    20,
+    TILEG_FORTRESS_BLAST,
+},
+
+{
+    SPELL_SUMMON_SEISMOSAURUS_EGG, "Summon Seismosaurus Egg",
+    spschool::summoning | spschool::earth,
+    spflag::none,
+    4,
+    100,
+    -1, -1,
+    0,
+    TILEG_SUMMON_SEISMOSAURUS_EGG,
+},
+
+{
+    SPELL_PHALANX_BEETLE, "Forge Phalanx Beetle",
+    spschool::forgecraft,
+    spflag::none,
+    6,
+    200,
+    -1, -1,
+    0,
+    TILEG_PHALANX_BEETLE,
+},
+
+{
+    SPELL_RENDING_BLADE, "Rending Blade",
+    spschool::conjuration | spschool::forgecraft,
+    spflag::none,
+    4,
+    100,
+    -1, -1,
+    0,
+    TILEG_RENDING_BLADE,
+},
+
+{
+    SPELL_MAGMA_BARRAGE, "Magma Barrage",
+    spschool::conjuration | spschool::fire | spschool::earth,
+    spflag::dir_or_target | spflag::needs_tracer | spflag::monster,
+    5,
+    200,
+    5, 5,
+    0,
+    TILEG_MAGMA_BARRAGE,
+},
+
+{
+    SPELL_VEX, "Vex",
+    spschool::hexes,
+    spflag::dir_or_target | spflag::needs_tracer
+        | spflag::WL_check | spflag::monster,
+    4,
+    200,
+    LOS_RADIUS, LOS_RADIUS,
+    0,
+    TILEG_VEX,
+},
+
+{
+    SPELL_RAVENOUS_SWARM, "Ravenous Swarm",
+    spschool::necromancy,
+    spflag::dir_or_target | spflag::monster
+        | spflag::needs_tracer | spflag::cloud,
+    6,
+    0,
+    LOS_RADIUS, LOS_RADIUS,
+    0,
+    TILEG_RAVENOUS_SWARM,
+},
+
+{
+    SPELL_DOMINATE_UNDEAD, "Dominate Undead",
+    spschool::hexes | spschool::necromancy,
+    spflag::WL_check | spflag::monster,
+    6,
+    200,
+    -1, -1,
+    0,
+    TILEG_DOMINATE_UNDEAD,
+},
+
+{
+    SPELL_DETONATION_CATALYST, "Detonation Catalyst",
+    spschool::fire | spschool::alchemy,
+    spflag::selfench,
+    5,
+    100,
+    -1, -1,
+    15,
+    TILEG_DETONATION_CATALYST,
+},
+
+{
+    SPELL_RUST_BREATH, "Rust Breath",
+    spschool::conjuration | spschool::alchemy | spschool::air,
+    spflag::dir_or_target | spflag::needs_tracer,
+    5,
+    200,
+    4, 4,
+    0,
+    TILEG_MEPHITIC_CLOUD,
+},
+
+{
+    SPELL_GOLDEN_BREATH, "Golden Breath",
+    spschool::conjuration | spschool::fire | spschool::ice | spschool::alchemy,
+    spflag::dir_or_target | spflag::needs_tracer,
+    5,
+    0,
+    5, 5,
+    0,
+    TILEG_FIRE_BREATH,
+},
+
+{
+    SPELL_SPHINX_SISTERS, "Sphinx Sisters",
+    spschool::summoning | spschool::hexes,
+    spflag::mons_abjure,
+    7,
+    200,
+    -1, -1,
+    0,
+    TILEG_SPHINX_SISTERS,
+},
+
+{
+    SPELL_ILL_OMEN, "Ill Omen",
+    spschool::hexes,
+    spflag::dir_or_target | spflag::needs_tracer | spflag::monster,
+    4,
+    200,
+    LOS_RADIUS, LOS_RADIUS,
+    0,
+    TILEG_ILL_OMEN,
+},
+
+{
+    SPELL_DOOM_BOLT, "Doom Bolt",
+    spschool::conjuration | spschool::hexes,
+    spflag::dir_or_target | spflag::monster | spflag::needs_tracer,
+    5,
+    0,
+    LOS_RADIUS, LOS_RADIUS,
+    0,
+    TILEG_DOOM_BOLT,
+},
+
+{
+    SPELL_WARP_BODY, "Warp Body",
+    spschool::hexes,
+    spflag::dir_or_target | spflag::needs_tracer | spflag::monster
+    | spflag::chaotic,
+    4,
+    200,
+    LOS_RADIUS, LOS_RADIUS,
+    0,
+    TILEG_WARP_BODY,
+},
+
+{
+    SPELL_OSTRACISE, "Ostracise",
+    spschool::hexes,
+    spflag::monster | spflag::target,
+    7,
+    200,
+    3, 3,
+    0,
+    TILEG_OSTRACISE,
+},
+
+{
+    SPELL_MUTAGENIC_GAZE, "Mutagenic Gaze",
+    spschool::hexes,
+    spflag::target | spflag::monster | spflag::chaotic,
+    5,
+    200,
+    LOS_RADIUS, LOS_RADIUS,
+    0,
+    TILEG_MUTAGENIC_GAZE,
+},
+
+{
+    SPELL_ACID_BALL, "Acid Ball",
+    spschool::conjuration | spschool::alchemy,
+    spflag::dir_or_target | spflag::needs_tracer | spflag::monster,
+    5,
+    200,
+    5, 5,
+    0,
+    TILEG_ACID_BALL,
 },
 
 {
@@ -3982,6 +4614,184 @@ static const struct spell_desc spelldata[] =
     -1, -1,
     0,
     TILEG_ERROR,
+},
+
+// Dummy spells for description purposes
+{
+    SPELL_PYRRHIC_RECOLLECTION, "Pyrrhic Recollection",
+    spschool::none,
+    spflag::monster | spflag::dummy,
+    6,
+    200,
+    -1, -1,
+    0,
+    TILEG_ABILITY_ENKINDLE,
+},
+
+{
+    SPELL_PLANAR_OVERLAY, "Planar Overlay",
+    spschool::none,
+    spflag::monster | spflag::dummy,
+    6,
+    200,
+    -1, -1,
+    0,
+    TILEG_PLANAR_OVERLAY,
+},
+
+{
+    SPELL_DOOMSAYING, "Doomsaying",
+    spschool::none,
+    spflag::monster,
+    6,
+    200,
+    -1, -1,
+    0,
+    TILEG_ILL_OMEN,
+},
+
+{
+    SPELL_SLEETSTRIKE, "Sleetstrike",
+    spschool::air | spschool::ice,
+    spflag::target | spflag::destructive | spflag::monster,
+    5,
+    200,
+    LOS_RADIUS, LOS_RADIUS,
+    4,
+    TILEG_SLEETSTRIKE,
+},
+
+{
+    SPELL_LANDBREAKER, "Landbreaker",
+    spschool::earth,
+    spflag::monster,
+    5,
+    200,
+    LOS_RADIUS, LOS_RADIUS,
+    8,
+    TILEG_SEISMIC_STOMP,
+},
+
+{
+    SPELL_STAMPEDE, "Stampede",
+    spschool::translocation,
+    spflag::monster,
+    4,
+    200,
+    LOS_RADIUS, LOS_RADIUS,
+    0,
+    TILEG_STAMPEDE,
+},
+
+{
+    SPELL_BOLSTER, "Bolster",
+    spschool::hexes,
+    spflag::helpful | spflag::selfench | spflag::monster,
+    6,
+    200,
+    -1, -1,
+    0,
+    TILEG_BOLSTER,
+},
+
+{
+    SPELL_PHASE_SHIFT, "Phase Shift",
+    spschool::translocation,
+    spflag::helpful | spflag::selfench | spflag::monster,
+    6,
+    200,
+    -1, -1,
+    0,
+    TILEG_PHASE_SHIFT,
+},
+
+{
+    SPELL_DRAGON_VEINS, "Dragon Veins",
+    spschool::earth | spschool::fire | spschool::air | spschool::ice,
+    spflag::destructive,
+    3,
+    75,
+    LOS_RADIUS, LOS_RADIUS,
+    0,
+    TILEG_DRAGON_VEINS,
+},
+
+{
+    SPELL_DRAGON_VEIN_FIRE, "Dragon Vein (Fire)",
+    spschool::fire,
+    spflag::destructive,
+    3,
+    75,
+    LOS_RADIUS, LOS_RADIUS,
+    0,
+    TILEG_DRAGON_VEINS,
+},
+
+{
+    SPELL_DRAGON_VEIN_ICE, "Dragon Vein (Ice)",
+    spschool::ice,
+    spflag::destructive,
+    3,
+    75,
+    LOS_RADIUS, LOS_RADIUS,
+    0,
+    TILEG_DRAGON_VEINS,
+},
+
+{
+    SPELL_DRAGON_VEIN_AIR, "Dragon Vein (Air)",
+    spschool::air,
+    spflag::destructive,
+    3,
+    75,
+    LOS_RADIUS, LOS_RADIUS,
+    0,
+    TILEG_DRAGON_VEINS,
+},
+
+{
+    SPELL_DRAGON_VEIN_EARTH, "Dragon Vein (Earth)",
+    spschool::earth,
+    spflag::destructive,
+    3,
+    75,
+    LOS_RADIUS, LOS_RADIUS,
+    0,
+    TILEG_DRAGON_VEINS,
+},
+
+{
+    SPELL_ICE_THORNS, "Ice Thorns",
+    spschool::earth | spschool::ice,
+    spflag::destructive | spflag::target | spflag::needs_target,
+    1,
+    25,
+    LOS_RADIUS, LOS_RADIUS,
+    0,
+    TILEG_ICE_THORNS,
+},
+
+
+{
+    SPELL_SIROCCO, "Sirocco",
+    spschool::fire | spschool::air,
+    spflag::dir_or_target | spflag::needs_tracer | spflag::destructive,
+    2,
+    50,
+    1, 1,
+    0,
+    TILEG_SIROCCO,
+},
+
+{
+    SPELL_PLINKING, "Plinking",
+    spschool::none,
+    spflag::monster | spflag::dummy,
+    6,
+    200,
+    LOS_RADIUS, LOS_RADIUS,
+    0,
+    TILEG_SANDBLAST,
 },
 
 #if TAG_MAJOR_VERSION == 34
@@ -4001,7 +4811,7 @@ AXED_SPELL(SPELL_CONTROL_WINDS, "Control Winds")
 AXED_SPELL(SPELL_CORRUPT_BODY, "Corrupt Body")
 AXED_SPELL(SPELL_CURE_POISON, "Cure Poison")
 AXED_SPELL(SPELL_DARKNESS, "Darkness")
-AXED_SPELL(SPELL_DEFLECT_MISSILES, "Deflect Missiles")
+AXED_SPELL(SPELL_OLD_DEFLECT_MISSILES, "Old Deflect Missiles")
 AXED_SPELL(SPELL_DELAYED_FIREBALL, "Delayed Fireball")
 AXED_SPELL(SPELL_DEMONIC_HORDE, "Demonic Horde")
 AXED_SPELL(SPELL_DRACONIAN_BREATH, "Draconian Breath")
@@ -4026,7 +4836,7 @@ AXED_SPELL(SPELL_IRON_ELEMENTALS, "Summon Iron Elementals")
 AXED_SPELL(SPELL_LETHAL_INFUSION, "Lethal Infusion")
 AXED_SPELL(SPELL_MELEE, "Melee")
 AXED_SPELL(SPELL_MISLEAD, "Mislead")
-AXED_SPELL(SPELL_PHASE_SHIFT, "Phase Shift")
+AXED_SPELL(SPELL_PHASE_SHIFT_OLD, "Phase Shift")
 AXED_SPELL(SPELL_POISON_WEAPON, "Poison Weapon")
 AXED_SPELL(SPELL_RANDOM_BOLT, "Random Bolt")
 AXED_SPELL(SPELL_REARRANGE_PIECES, "Rearrange the Pieces")
@@ -4085,6 +4895,8 @@ AXED_SPELL(SPELL_STORM_FORM, "Storm Form")
 AXED_SPELL(SPELL_DRAGON_FORM, "Dragon Form")
 AXED_SPELL(SPELL_NECROMUTATION, "Necromutation")
 AXED_SPELL(SPELL_AWAKEN_EARTH, "Awaken Earth")
+AXED_SPELL(SPELL_ANIMATE_SKELETON, "Animate Skeleton")
+AXED_SPELL(SPELL_DRAIN_MAGIC, "Drain Magic")
 #endif
 
 };

@@ -2,7 +2,7 @@ enum: SP_SPRIGGAN
 monster: MONS_SPRIGGAN
 name: Spriggan
 difficulty: Intermediate
-difficulty_priority: 60
+difficulty_priority: 50
 aptitudes:
   xp: -1
   hp: -3
@@ -24,6 +24,7 @@ aptitudes:
   conjurations: -3
   hexes: 2
   summoning: -2
+  forgecraft: -2
   necromancy: -1
   translocations: 4
   shapeshifting: 2
@@ -46,14 +47,16 @@ mutations:
     MUT_FAST: 3
     MUT_ACUTE_VISION: 1
 recommended_jobs:
-  - JOB_BRIGAND
-  - JOB_ARTIFICER
-  - JOB_WARPER
-  - JOB_ENCHANTER
-  - JOB_CONJURER
-  - JOB_EARTH_ELEMENTALIST
-  - JOB_ALCHEMIST
+  - brigand
+  - artificer
+  - warper
+  - enchanter
+  - earth elementalist
+  - alchemist
+  - mystic
+  - stalker
 recommended_weapons:
-  - SK_SHORT_BLADES
+  - short blades
 
 orc_name: Spriggorc
+walking_verb: Sprint

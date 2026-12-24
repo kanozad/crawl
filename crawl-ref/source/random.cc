@@ -105,12 +105,30 @@ namespace rng
         : subgenerator(get_uint64())
     { }
 
+    static PcgRNG _system_rng()
+    {
+        uint64_t seed_key[2];
+        bool seeded = read_urandom((char*)(&seed_key), sizeof(seed_key));
+        ASSERT(seeded);
+        return PcgRNG(seed_key[0], seed_key[1]);
+    }
+
+    // Not seeded so that user Lua can't affect seeded randomness or be used
+    // to recover the seed.
+    static PcgRNG &_user_script_rng()
+    {
+        static PcgRNG rng = _system_rng();
+        return rng;
+    }
+
     PcgRNG *get_generator(rng_type r)
     {
         UNUSED(r);
         ASSERT(_generator != ASSERT_NO_RNG);
         if (_generator == SUB_GENERATOR)
             return _sub_generator;
+        else if (_generator == USER_SCRIPT)
+            return &_user_script_rng();
         else
             return &_global_state[_generator];
     }
@@ -166,10 +184,7 @@ namespace rng
     void seed()
     {
         // seed both state and sequence from system randomness.
-        uint64_t seed_key[2];
-        bool seeded = read_urandom((char*)(&seed_key), sizeof(seed_key));
-        ASSERT(seeded);
-        PcgRNG master = PcgRNG(seed_key[0], seed_key[1]);
+        PcgRNG master = _system_rng();
         _do_seeding(master);
     }
 
@@ -324,6 +339,15 @@ int div_round_up(int num, int den)
     return num / den + (num % den != 0);
 }
 
+// Divides and rounds to *nearest* int, so 1.5 gets rounded up to 2 but 1.49 is
+// rounded down to 1. (I was amazed this function did not already exist in the
+// entire crawl codebase. Or did I just miss an obvious way? -mumra)
+int div_round_near(int num, int den)
+{
+    const int rem = num % den;
+    return num / den + (2 * rem >= den);
+}
+
 // random2avg() returns same mean value as random2() but with a lower variance
 // never use with rolls < 2 as that would be silly - use random2() instead {dlb}
 // [0, max)
@@ -366,6 +390,27 @@ int biased_random2(int max, int n)
         if (x_chance_in_y(n, n + max - 1 - i))
             return i;
     return 0;
+}
+
+/** Mean of a binomial distribution.
+ *
+ * Returns the mean value of successes in a sequence of independent trials with
+ * fixed probability.
+ *
+ * @param n_trials The number of trials.
+ * @param trial_prob The numerator of the probability of success of each trial.
+ *                   If greater than scale, the probability is 1.0.
+ * @param scale The denominator of trial_prob, default 100.
+ * @return The mean number of successes, range [0, n_trials]
+ */
+double binomial_mean(unsigned n_trials, unsigned trial_prob,
+                     unsigned scale)
+{
+    if (scale == 0)
+        scale = 1;
+    trial_prob = std::min(trial_prob, scale);
+
+    return static_cast<double>(n_trials) * trial_prob / scale;
 }
 
 /** Sample from a binomial distribution.

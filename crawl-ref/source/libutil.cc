@@ -34,10 +34,11 @@
 
 #ifdef UNIX
     #include <csignal>
+    #include <sys/time.h>
+    #include <sys/select.h>
 #endif
 
 #ifdef DGL_ENABLE_CORE_DUMP
-    #include <sys/time.h>
     #include <sys/resource.h>
 #endif
 
@@ -87,6 +88,8 @@ description_level_type description_type_by_name(const char *desc)
         return DESC_BASENAME;
     else if (!strcmp("qual", desc))
         return DESC_QUALNAME;
+    else if (!strcmp("db", desc))
+        return DESC_DBNAME;
 
     return DESC_PLAIN;
 }
@@ -380,7 +383,6 @@ bool valid_cursor_pos(int x, int y, GotoRegion region)
     return x >= 1 && y >= 1 && x <= sz.x && y <= sz.y;
 }
 
-#ifndef TARGET_OS_WINDOWS
 static GotoRegion _find_correct_region()
 {
     for (int r = GOTO_MSG; r < GOTO_MLIST; r++)
@@ -394,25 +396,22 @@ static GotoRegion _find_correct_region()
     // should probably fail for entirely invalid coords somehow
     return GOTO_CRT;
 }
-#endif
 
 void assert_valid_cursor_pos()
 {
-#ifndef TARGET_OS_WINDOWS
     GotoRegion region(get_cursor_region());
     coord_def pos(cgetpos(region));
     ASSERTM(valid_cursor_pos(pos.x, pos.y, region),
         "invalid cursor position %d,%d in region %d, should be %d,%d in region %d",
         pos.x, pos.y, region, cgetpos(_find_correct_region()).x,
         cgetpos(_find_correct_region()).y, _find_correct_region());
-#endif
 }
 
 static GotoRegion _current_region = GOTO_CRT;
 
 void cgotoxy(int x, int y, GotoRegion region)
 {
-#if defined(ASSERTS) && !defined(TARGET_OS_WINDOWS)
+#if defined(ASSERTS)
     if (!valid_cursor_pos(x, y, region))
     {
         const coord_def sz = cgetsize(region);
@@ -485,11 +484,13 @@ void cscroll(int n, GotoRegion region)
 
 mouse_mode mouse_control::ms_current_mode = MOUSE_MODE_NORMAL;
 
-mouse_control::mouse_control(mouse_mode mode)
+mouse_control::mouse_control(mouse_mode mode, bool notify)
+    : m_notify(notify)
 {
 #ifdef USE_TILE_WEB
     // relies on being called before ms_current_mode is updated
-    tiles.update_input_mode(mode);
+    if (m_notify)
+        tiles.update_input_mode(mode);
 #endif
 
     m_previous_mode = ms_current_mode;
@@ -499,7 +500,8 @@ mouse_control::mouse_control(mouse_mode mode)
 mouse_control::~mouse_control()
 {
 #ifdef USE_TILE_WEB
-    tiles.update_input_mode(m_previous_mode);
+    if (m_notify)
+        tiles.update_input_mode(m_previous_mode);
 #endif
     ms_current_mode = m_previous_mode;
 }
@@ -602,6 +604,8 @@ int get_taskbar_size()
     return 0;
 }
 
+static HANDLE _hups_event = nullptr;
+
 static BOOL WINAPI console_handler(DWORD sig)
 {
     switch (sig)
@@ -614,15 +618,26 @@ static BOOL WINAPI console_handler(DWORD sig)
     case CTRL_CLOSE_EVENT:
     case CTRL_LOGOFF_EVENT:
     case CTRL_SHUTDOWN_EVENT:
+        //XXX: seen_hups isn't atomic and console handlers are run in there
+        //     own threads, so this is UB
         if (crawl_state.seen_hups++)
             return true; // abort immediately
+
+        SetEvent(_hups_event);
 
 #ifndef USE_TILE_LOCAL
         // Should never happen in tiles -- if it does (Cygwin?), this will
         // kill the game without saving.
-        w32_insert_escape();
 
-        Sleep(15000); // allow 15 seconds for shutdown, then kill -9
+        // allow 15 seconds for shutdown, although Windows will probably kill
+        // the process before then.
+        for (int i = 0; i < 100; i++)
+        {
+            // We still need to cancel reading from the console even if it is
+            // gone already.
+            w32_cancel_waiting_for_input();
+            Sleep(150);
+        }
 #endif
         return true;
     }
@@ -630,6 +645,9 @@ static BOOL WINAPI console_handler(DWORD sig)
 
 void init_signals()
 {
+    _hups_event = CreateEvent(nullptr, TRUE, FALSE, nullptr);
+    if (_hups_event == nullptr)
+        die("Failed to initialize signals");
     // If there's no console, this will return an error, which we ignore.
     // For GUI programs there's no controlling terminal, but there might be
     // one on Cygwin.
@@ -639,6 +657,8 @@ void init_signals()
 void release_cli_signals()
 {
     SetConsoleCtrlHandler(nullptr, false);
+    CloseHandle(_hups_event);
+    _hups_event = nullptr;
 }
 
 void text_popup(const string& text, const wchar_t *caption)
@@ -728,3 +748,63 @@ void release_cli_signals()
 }
 
 #endif
+
+void wait_for_hups(unsigned int timeout_ms)
+{
+    // XXX: local tiles needs to pump the SDL event queue to set
+    // crawl_state.seen_hups which we don't do.
+
+#ifdef TARGET_OS_WINDOWS
+    auto start_time = std::chrono::steady_clock::now();
+    unsigned int elapsed_time_ms = 0;
+
+    while (true)
+    {
+        if (elapsed_time_ms >= timeout_ms || crawl_state.seen_hups)
+            break;
+
+        unsigned int remaining_ms = timeout_ms - elapsed_time_ms;
+
+        if (_hups_event != nullptr)
+            WaitForSingleObject(_hups_event, (DWORD)remaining_ms);
+        else
+            Sleep((DWORD)remaining_ms);
+
+        auto now = std::chrono::steady_clock::now();
+        auto elapsed_time = now - start_time;
+        using M = std::chrono::milliseconds;
+        elapsed_time_ms = std::chrono::duration_cast<M>(elapsed_time).count();
+    }
+#else
+    auto start_time = std::chrono::steady_clock::now();
+    unsigned int elapsed_time_ms = 0;
+
+    sigset_t signals_to_wait_for;
+    sigemptyset(&signals_to_wait_for);
+    sigaddset(&signals_to_wait_for, SIGHUP);
+    sigaddset(&signals_to_wait_for, SIGINT);
+
+    sigset_t old_sig_mask;
+    pthread_sigmask(SIG_BLOCK, &signals_to_wait_for, &old_sig_mask);
+    while (true)
+    {
+        if (elapsed_time_ms >= timeout_ms || crawl_state.seen_hups)
+        {
+            pthread_sigmask(SIG_SETMASK, &old_sig_mask, nullptr);
+            break;
+        }
+
+        unsigned int remaining_ms = timeout_ms - elapsed_time_ms;
+        timespec remaining;
+        remaining.tv_sec = remaining_ms / 1000;
+        remaining.tv_nsec = (remaining_ms % 1000) * 1000000;
+
+        pselect(0, nullptr, nullptr, nullptr, &remaining, &old_sig_mask);
+
+        auto now = std::chrono::steady_clock::now();
+        auto elapsed_time = now - start_time;
+        using M = std::chrono::milliseconds;
+        elapsed_time_ms = std::chrono::duration_cast<M>(elapsed_time).count();
+    }
+#endif
+}

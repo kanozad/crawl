@@ -135,6 +135,8 @@ the Gibberer
 the Hated
 
 the Scorned
+
+the Abhorred
 %%%%
 _battle_or_war_
 
@@ -319,9 +321,13 @@ _valour_name_
 
 Action
 
+Conatus
+
 Conscience
 
 Courage
+
+Daring
 
 Defiance
 
@@ -352,8 +358,6 @@ Tenacity
 True Grit
 
 Valiance
-
-Valour
 
 Watchfulness
 
@@ -405,6 +409,8 @@ Fortune-Teller
 
 Oracle
 
+Prognosticator
+
 Seeker
 
 Seer
@@ -416,7 +422,6 @@ Sybil
 Visionary
 
 Water Diviner
-
 %%%%
 _people_name_
 
@@ -450,6 +455,8 @@ Queen
 
 Saviour
 
+Scapegrace
+
 Scavenger
 
 Traitor
@@ -459,17 +466,67 @@ w:15
 %%%%
 _weapon_animal_
 
-# insects
+@_arachnid_name_@
+
+@_crustacean_name_@
+
+@_fish_name_@
+
+@_amphibian_name_@
+
+@_reptile_name_@
+
+@_bird_name_@
+
+@_mammal_name_@
+
+%%%%
+
+_crustacean_name_
+
+# insects and other crustaceans
+
+Ant
+
+Barnacle
+
+Bee
 
 Blowfly
 
+Bristletail
+
 Butterfly
+
+Caddisfly
+
+Crab
+
+Crayfish
+
+Damselfly
 
 Dragonfly
 
 Firefly
 
+Flea
+
 Gnat
+
+Hornet
+
+June-Bug
+
+Krill
+
+Lacewing
+
+Lobster
+
+Louse
+
+Mayfly
 
 Mosquito
 
@@ -477,23 +534,93 @@ Moth
 
 Pill Bug
 
+Prawn
+
+Shrimp
+
+Silverfish
+
 Wasp
 
-# arachnids
+# The largest extant insect, endemic to New Zealand
+Weta
+
+Woodlouse
+
+Yellowjacket
+
+%%%%
+
+_arachnid_name_
+
+Harvestman
 
 Scorpion
 
 Spider
 
-# amphibians and reptiles
+Tick
+
+%%%%
+
+_amphibian_name_
+
+Axolotl
+
+Caecilian
+
+Frog
+
+Hellbender
+
+Newt
+
+Olm
+
+Salamander
+
+Siren
+
+Toad
+
+%%%%
+
+_reptile_name_
+
+Alligator
 
 Asp
 
+Crocodile
+
+Gecko
+
+Gharial
+
+Krait
+
+Leatherback
+
+Lizard
+
+Python
+
 Rattlesnake
+
+Skink
+
+Terrapin
+
+Tortoise
+
+Turtle
 
 Viper
 
-# fish
+%%%%
+
+_fish_name_
+
 Big Fish
 
 Eel
@@ -504,33 +631,92 @@ Salmon
 
 Shark
 
-# birds
+%%%%
+
+_bird_name_
+
+Apostlebird
+
+Arctic Tern
+
+Auk
+
+Bustard
+
+Buzzard
 
 Cardinal
 
+Cassowary
+
 Dove
+
+Duck
+
+Emu
+
+Flamingo
+
+Forest Kingfisher
+
+Fulmar
+
+Goose
+
+Guillemot
 
 Hawk
 
 Hummingbird
 
-Fulmar
-
 Hoatzin
+
+Kiwi
+
+Kookaburra
+
+Moa
+
+Noisy Friarbird
+
+Ostrich
 
 Owl
 
 Penguin
 
+Pigeon
+
+Potoo
+
 Puffin
+
+Rainbow Bee-Eater
+
+Razorbill
+
+Rhea
+
+Roseate Spoonbill
+
+Sage Grouse
 
 Shrike
 
 Stork
 
+Swan
+
+Superb Lyrebird
+
+Tawny Frogmouth
+
 Vulture
 
-# mammals
+%%%%
+
+_mammal_name_
+
 Ass
 
 Badger
@@ -603,6 +789,8 @@ Ancient Evil
 
 Corruption
 
+Debasement
+
 Defilement
 
 Deformation
@@ -624,6 +812,8 @@ Perversion
 Putrescence
 
 Shrieking Terror
+
+Vitiation
 
 the Beast
 
@@ -674,8 +864,6 @@ Annihilation
 
 Armageddon
 
-Fimbulwinter
-
 Ragnarok
 
 World Downfall
@@ -685,6 +873,8 @@ World's End
 the Apocalypse
 
 the End of Times
+
+the Eschaton
 
 # the Apocalyptic Riders (except Death)
 Famine
@@ -707,7 +897,7 @@ Chance
 
 Change
 
-Chaos
+Confusion
 
 Constant Reorganisation
 
@@ -729,6 +919,8 @@ Distraction
 
 Extremism
 
+Goblin Mode
+
 Havoc
 
 Imbalance
@@ -741,6 +933,8 @@ Mayhem
 
 Revolt
 
+True Chaos
+
 Tumult
 
 Turmoil
@@ -749,8 +943,13 @@ Upheaval
 
 the Extremes
 
+the Farrago
+
 the Fray
 
+the Hodge-Podge
+
+the Mish-Mash
 %%%%
 _balance_or_order_
 
@@ -1144,6 +1343,8 @@ Optimism
 
 Orthodoxy
 
+Orthopraxy
+
 Panentheism
 
 Pantheism
@@ -1168,8 +1369,9 @@ Stoicism
 
 Syndicalism
 
-the Ego
+Theistic Finitism
 
+the Ego
 %%%%
 _science_name_
 
@@ -1334,6 +1536,8 @@ Dried Tears
 
 Dung
 
+Ichor
+
 Ointment
 
 Oozing Pus
@@ -1384,6 +1588,8 @@ Doors
 Entrepreneurial Spirit
 
 False Hope
+
+Fulguration
 
 Gin and Tonic
 
@@ -1561,6 +1767,8 @@ Murmur
 Pendulum
 
 Sarcophage
+
+Serial Peacemaker
 
 Tormentor
 

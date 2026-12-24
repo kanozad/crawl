@@ -18,6 +18,7 @@
 #include "branch.h"
 #include "colour.h"
 #include "database.h"
+#include "english.h"
 #include "god-item.h"
 #include "item-name.h"
 #include "item-prop.h"
@@ -57,7 +58,8 @@ static bool _god_fits_artefact(const god_type which_god, const item_def &item,
     // First check the item's base_type and sub_type, then check the
     // item's brand and other randart properties.
 
-    const bool type_bad = !god_likes_item_type(item, which_god);
+    const bool type_bad = !god_likes_item_type(item.base_type, item.sub_type,
+                                               which_god);
 
     if (type_bad && !name_check_only)
     {
@@ -68,7 +70,7 @@ static bool _god_fits_artefact(const god_type which_god, const item_def &item,
     if (type_bad)
         return false;
 
-    const int brand = get_weapon_brand(item);
+    const brand_type brand = get_weapon_brand(item);
     const int ego   = get_armour_ego_type(item);
 
     if (is_evil_god(which_god) && brand == SPWPN_HOLY_WRATH)
@@ -183,19 +185,20 @@ string replace_name_parts(const string &name_in, const item_def& item)
                                "@player_name@"
                                + getRandNameString("killer_name"));
             name = replace_all(name, "@player_doom@",
-                               "@player_name@'s "
+                               "@player_name_possessive@ "
                                + getRandNameString("death_or_doom"));
         }
         else
         {
             // Simply overwrite the name with one of type "God's Favour".
             name = "of ";
-            name += god_name(god_gift, false);
-            name += "'s ";
+            name += apostrophise(god_name(god_gift, false));
             name += getRandNameString("divine_esteem");
         }
     }
     name = replace_all(name, "@player_name@", you.your_name);
+    name = replace_all(name, "@player_name_possessive@",
+                       apostrophise(you.your_name));
 
     name = replace_all(name, "@player_species@",
                  species::name(you.species, species::SPNAME_GENUS));
@@ -210,7 +213,8 @@ string replace_name_parts(const string &name_in, const item_def& item)
     // Occasionally use long name for Xom (see religion.cc).
     name = replace_all(name, "@xom_name@", god_name(GOD_XOM, coinflip()));
 
-    if (name.find("@god_name@", 0) != string::npos)
+    if (name.find("@god_name@", 0) != string::npos
+        || name.find("@god_name_possessive@", 0) != string::npos)
     {
         god_type which_god;
 
@@ -227,6 +231,8 @@ string replace_name_parts(const string &name_in, const item_def& item)
         }
 
         name = replace_all(name, "@god_name@", god_name(which_god, false));
+        name = replace_all(name, "@god_name_possessive@",
+                           apostrophise(god_name(which_god, false)));
     }
 
     return name;
@@ -243,14 +249,6 @@ static const unrandart_entry unranddata[] =
 };
 
 static const unrandart_entry *_seekunrandart(const item_def &item);
-
-bool is_known_artefact(const item_def &item)
-{
-    if (!item_type_known(item))
-        return false;
-
-    return is_artefact(item);
-}
 
 bool is_artefact(const item_def &item)
 {
@@ -280,17 +278,6 @@ bool is_special_unrandom_artefact(const item_def &item)
 {
     return item.flags & ISFLAG_UNRANDART
            && (_seekunrandart(item)->flags & UNRAND_FLAG_SPECIAL);
-}
-
-void autoid_unrand(item_def &item)
-{
-    if (!(item.flags & ISFLAG_UNRANDART) || item.flags & ISFLAG_KNOW_TYPE)
-        return;
-    const uint16_t uflags = _seekunrandart(item)->flags;
-    if (uflags & UNRAND_FLAG_UNIDED)
-        return;
-
-    set_ident_flags(item, ISFLAG_IDENT_MASK | ISFLAG_NOTED_ID);
 }
 
 unique_item_status_type get_unique_item_status(int art)
@@ -335,8 +322,8 @@ void set_unique_item_status(const item_def& item,
  * @param arm           The armour_type of the armour in question.
  * @param proprt[out]   The properties list to be populated.
  */
-static void _populate_armour_intrinsic_artps(const armour_type arm,
-                                             artefact_properties_t &proprt)
+void populate_armour_intrinsic_artps(const armour_type arm,
+                                     artefact_properties_t &proprt)
 {
     proprt[ARTP_FIRE] += armour_type_prop(arm, ARMF_RES_FIRE);
     proprt[ARTP_COLD] += armour_type_prop(arm, ARMF_RES_COLD);
@@ -350,11 +337,11 @@ static void _populate_armour_intrinsic_artps(const armour_type arm,
 }
 
 static map<stave_type, artefact_prop_type> staff_resist_artps = {
-    { STAFF_FIRE,    ARTP_FIRE },
-    { STAFF_COLD,    ARTP_COLD },
-    { STAFF_ALCHEMY, ARTP_POISON },
-    { STAFF_DEATH,   ARTP_NEGATIVE_ENERGY },
-    { STAFF_AIR,     ARTP_ELECTRICITY },
+    { STAFF_FIRE,         ARTP_FIRE },
+    { STAFF_COLD,         ARTP_COLD },
+    { STAFF_ALCHEMY,      ARTP_POISON },
+    { STAFF_NECROMANCY,   ARTP_NEGATIVE_ENERGY },
+    { STAFF_AIR,          ARTP_ELECTRICITY },
     // nothing for conj or earth
 };
 
@@ -362,7 +349,7 @@ static map<stave_type, artefact_prop_type> staff_enhancer_artps = {
     { STAFF_FIRE,           ARTP_ENHANCE_FIRE },
     { STAFF_COLD,           ARTP_ENHANCE_ICE },
     { STAFF_ALCHEMY,        ARTP_ENHANCE_ALCHEMY },
-    { STAFF_DEATH,          ARTP_ENHANCE_NECRO },
+    { STAFF_NECROMANCY,     ARTP_ENHANCE_NECRO },
     { STAFF_AIR,            ARTP_ENHANCE_AIR },
     { STAFF_CONJURATION,    ARTP_ENHANCE_CONJ },
     { STAFF_EARTH,          ARTP_ENHANCE_EARTH },
@@ -373,27 +360,32 @@ static void _populate_staff_intrinsic_artps(stave_type staff,
 {
     artefact_prop_type *prop = map_find(staff_resist_artps, staff);
     if (prop)
-        proprt[*prop] = 1;
+        proprt[*prop] += 1;
     prop = map_find(staff_enhancer_artps, staff);
     if (prop)
         proprt[*prop] = 1;
 }
 
-/// The artefact properties corresponding to a given piece of jewellery.
-struct jewellery_fake_artp
+// An artefact property with an intrinsic value for some base item type.
+struct intrinsic_artp
 {
-    /// The artp matching the jewellery (e.g. ARTP_AC for RING_PROTECTION)
-    artefact_prop_type  artp;
-    /// The value of the artp. (E.g. '9' for RING_MAGICAL_POWER.) If set to 0, uses item.plus instead.
-    int                 plus;
+    // The artp for the item's intrinsic value (e.g. ARTP_AC for
+    // RING_PROTECTION).
+    artefact_prop_type  type;
+    // The intrinsic value of the artp (e.g. '9' for RING_MAGICAL_POWER).
+    int                 value;
+    // Does this item use its plus value for this intrinsic property?
+    bool                uses_plus;
 };
 
-static map<jewellery_type, vector<jewellery_fake_artp>> jewellery_artps = {
+static map<jewellery_type, vector<intrinsic_artp>> jewellery_artps = {
     { AMU_REGENERATION, { { ARTP_REGENERATION, 1 } } },
-    { AMU_MANA_REGENERATION, { { ARTP_MANA_REGENERATION, 1} } },
-    { AMU_REFLECTION, { { ARTP_SHIELDING, AMU_REFLECT_SH / 2} } },
+    { AMU_MANA_REGENERATION, { { ARTP_MANA_REGENERATION, 1 } } },
+    { AMU_REFLECTION, { { ARTP_SHIELDING, AMU_REFLECT_SH / 2 } } },
+    { AMU_ACROBAT, { { ARTP_ACROBAT, 1 } } },
 
     { RING_MAGICAL_POWER, { { ARTP_MAGICAL_POWER, 9 } } },
+    { RING_WIZARDRY, { { ARTP_WIZARDRY, 1 } } },
     { RING_FLIGHT, { { ARTP_FLY, 1 } } },
     { RING_SEE_INVISIBLE, { { ARTP_SEE_INVISIBLE, 1 } } },
     { RING_STEALTH, { { ARTP_STEALTH, 1 } } },
@@ -401,71 +393,122 @@ static map<jewellery_type, vector<jewellery_fake_artp>> jewellery_artps = {
     { RING_PROTECTION_FROM_FIRE, { { ARTP_FIRE, 1 } } },
     { RING_PROTECTION_FROM_COLD, { { ARTP_COLD, 1 } } },
     { RING_POISON_RESISTANCE, { { ARTP_POISON, 1 } } },
-    { RING_LIFE_PROTECTION, { { ARTP_NEGATIVE_ENERGY, 1 } } },
+    { RING_POSITIVE_ENERGY, { { ARTP_NEGATIVE_ENERGY, 1 } } },
     { RING_WILLPOWER, { { ARTP_WILLPOWER, 1 } } },
     { RING_RESIST_CORROSION, { { ARTP_RCORR, 1 } } },
 
-    { RING_FIRE, { { ARTP_FIRE, 1 }, { ARTP_COLD, -1 } } },
-    { RING_ICE, { { ARTP_COLD, 1 }, { ARTP_FIRE, -1 } } },
-
-    { RING_STRENGTH, { { ARTP_STRENGTH, 0 } } },
-    { RING_INTELLIGENCE, { { ARTP_INTELLIGENCE, 0 } } },
-    { RING_DEXTERITY, { { ARTP_DEXTERITY, 0 } } },
-    { RING_PROTECTION, { { ARTP_AC, 0 } } },
-    { RING_EVASION, { { ARTP_EVASION, 0 } } },
-    { RING_SLAYING, { { ARTP_SLAYING, 0 } } },
+    { RING_STRENGTH, { { ARTP_STRENGTH,
+                         determine_jewellery_plus(RING_STRENGTH), true } } },
+    { RING_INTELLIGENCE, { { ARTP_INTELLIGENCE,
+                             determine_jewellery_plus(RING_INTELLIGENCE),
+                             true } } },
+    { RING_DEXTERITY, { { ARTP_DEXTERITY,
+                          determine_jewellery_plus(RING_DEXTERITY), true } } },
+    { RING_PROTECTION, { { ARTP_AC,
+                           determine_jewellery_plus(RING_PROTECTION),
+                           true } } },
+    { RING_EVASION, { { ARTP_EVASION,
+                        determine_jewellery_plus(RING_EVASION), true } } },
+    { RING_SLAYING, { { ARTP_SLAYING,
+                        determine_jewellery_plus(RING_SLAYING), true } } },
 };
 
 /**
  * Fill out the inherent ARTPs corresponding to a given type of jewellery.
  *
  * @param arm           The jewellery in question.
- * @param proprt[out]   The properties list to be populated.
- * @param known[out]    The props which are known.
+ * @param props[out]   The properties list to be populated.
  */
 static void _populate_jewel_intrinsic_artps(const item_def &item,
-                                              artefact_properties_t &proprt,
-                                              artefact_known_props_t &known)
+                                            artefact_properties_t &props)
 {
     const jewellery_type jewel = (jewellery_type)item.sub_type;
-    vector<jewellery_fake_artp> *props = map_find(jewellery_artps, jewel);
-    if (!props)
+    auto artps = map_find(jewellery_artps, jewel);
+    if (!artps)
         return;
 
-    const bool id_props = item_ident(item, ISFLAG_KNOW_PROPERTIES)
-                          || item_ident(item, ISFLAG_KNOW_TYPE);
-
-    for (const auto &fake_artp : *props)
+    for (const auto &artp : *artps)
     {
-        proprt[fake_artp.artp] += fake_artp.plus ? fake_artp.plus : item.plus;
-        if (id_props)
-            known[fake_artp.artp] = true;
+        // The item's plus contains the value intrinsic to the item, but it may
+        // not be set to its standard value until later. So use that value when
+        // plus is zero.
+        if (artp.uses_plus)
+            props[artp.type] += item.plus ? item.plus : artp.value;
+        else
+            props[artp.type] += artp.value;
     }
 }
 
+// XXX: Building this directly from form data would be nice.
+// Note: Negative resistances are intentionally left off multiple forms so that
+//       it is possible to generate randarts that give that resistance, which
+//       I think is still an appropriate bonus.
+static map<talisman_type, vector<intrinsic_artp>> talisman_artps = {
+    { TALISMAN_INKWELL,     {{ARTP_POISON, 1}}},
+    { TALISMAN_VISION,      {{ARTP_SEE_INVISIBLE, 1}}},
+    { TALISMAN_RIMEHORN,    {{ARTP_COLD, 2}}},
+    { TALISMAN_SCARAB,      {{ARTP_FIRE, 2}}},
+    { TALISMAN_MEDUSA,      {{ARTP_POISON, 1}}},
+    { TALISMAN_SERPENT,     {{ARTP_POISON, 1}}},
+    { TALISMAN_EEL,         {{ARTP_ELECTRICITY, 1}}},
+    { TALISMAN_SPIDER,      {{ARTP_RAMPAGING, 1}}},
+    { TALISMAN_FORTRESS,    {{ARTP_RCORR, 1}}},
+    { TALISMAN_STATUE,  {{ARTP_POISON, 1}, {ARTP_ELECTRICITY, 1},
+                         {ARTP_NEGATIVE_ENERGY, 1}}},
+    { TALISMAN_DRAGON,  {{ARTP_FIRE, 1}, {ARTP_COLD, 1}, {ARTP_POISON, 1}, {ARTP_FLY, 1}}},
+    { TALISMAN_SPHINX,  {{ARTP_FLY, 1}, {ARTP_SEE_INVISIBLE, 1}}},
+    { TALISMAN_STORM,   {{ARTP_POISON, 1}, {ARTP_ELECTRICITY, 1}, {ARTP_FLY, 1}}},
+    { TALISMAN_DEATH,   {{ARTP_POISON, 1}, {ARTP_NEGATIVE_ENERGY, 3},
+                        {ARTP_COLD, 1}}},
+    { TALISMAN_VAMPIRE, {{ARTP_COLD, 1}, {ARTP_NEGATIVE_ENERGY, 1}, {ARTP_SEE_INVISIBLE, 1}}},
+};
+
+/**
+ * Fill out the inherent ARTPs corresponding to a given type of talisman.
+ *
+ * @param arm           The talisman in question.
+ * @param props[out]    The properties list to be populated.
+ */
+static void _populate_talisman_intrinsic_artps(const item_def &item,
+                                               artefact_properties_t &props)
+{
+    const talisman_type talisman = (talisman_type)item.sub_type;
+    auto *artps = map_find(talisman_artps, talisman);
+    if (!artps)
+        return;
+
+    for (const auto &artp : *artps)
+    {
+        if (artp.uses_plus)
+            props[artp.type] += item.plus ? item.plus : artp.value;
+        else
+            props[artp.type] += artp.value;
+    }
+}
 
 /**
  * Fill out the inherent ARTPs corresponding to a given item.
  *
- * @param arm           The item in question.
- * @param proprt[out]   The properties list to be populated.
- * @param known[out]    The props which are known.
+ * @param arm          The item in question.
+ * @param props[out]   The properties list to be populated.
  */
 static void _populate_item_intrinsic_artps(const item_def &item,
-                                             artefact_properties_t &proprt,
-                                             artefact_known_props_t &known)
+                                           artefact_properties_t &props)
 {
     switch (item.base_type)
     {
         case OBJ_ARMOUR:
-            _populate_armour_intrinsic_artps((armour_type)item.sub_type,
-                                             proprt);
+            populate_armour_intrinsic_artps((armour_type)item.sub_type,
+                                            props);
             break;
         case OBJ_STAVES:
-            _populate_staff_intrinsic_artps((stave_type)item.sub_type, proprt);
+            _populate_staff_intrinsic_artps((stave_type)item.sub_type, props);
             break;
         case OBJ_JEWELLERY:
-            _populate_jewel_intrinsic_artps(item, proprt, known);
+            _populate_jewel_intrinsic_artps(item, props);
+            break;
+        case OBJ_TALISMANS:
+            _populate_talisman_intrinsic_artps(item, props);
             break;
 
         default:
@@ -474,8 +517,7 @@ static void _populate_item_intrinsic_artps(const item_def &item,
 }
 
 void artefact_desc_properties(const item_def &item,
-                              artefact_properties_t &proprt,
-                              artefact_known_props_t &known)
+                              artefact_properties_t &proprt)
 {
     // Randart books have no randart properties.
     if (item.base_type == OBJ_BOOKS)
@@ -483,10 +525,11 @@ void artefact_desc_properties(const item_def &item,
 
     // actual artefact properties
     artefact_properties(item, proprt);
-    artefact_known_properties(item, known);
 
-    // fake artefact properties (intrinsics)
-    _populate_item_intrinsic_artps(item, proprt, known);
+    // fake artefact properties (intrinsics). For talismans, we don't list
+    // "intrinsic" resists provided by the form.
+    if (item.base_type != OBJ_TALISMANS)
+        _populate_item_intrinsic_artps(item, proprt);
 }
 
 static void _add_randart_weapon_brand(const item_def &item,
@@ -505,36 +548,39 @@ static void _add_randart_weapon_brand(const item_def &item,
     else if (is_range_weapon(item))
     {
         item_props[ARTP_BRAND] = random_choose_weighted(
-            2, SPWPN_SPEED,
-            2, SPWPN_ELECTROCUTION,
+            8, SPWPN_DRAINING,
+            8, SPWPN_HEAVY,
+            8, SPWPN_FLAMING,
+            8, SPWPN_FREEZING,
+            4, SPWPN_ELECTROCUTION,
+            3, SPWPN_SPEED,
             2, SPWPN_ANTIMAGIC,
-            4, SPWPN_DRAINING,
-            4, SPWPN_HEAVY,
-            4, SPWPN_FLAMING,
-            4, SPWPN_FREEZING);
+            2, SPWPN_CHAOS,
+            1, SPWPN_HOLY_WRATH);
 
         // Penetration is only allowed on crossbows.
         // This may change in future.
         if (is_crossbow(item) && one_chance_in(6))
             item_props[ARTP_BRAND] = SPWPN_PENETRATION;
     }
-    else if (is_demonic(item) && x_chance_in_y(7, 9))
+    else if (is_demonic(item) && one_chance_in(3))
     {
-        item_props[ARTP_BRAND] = random_choose(
-            SPWPN_DRAINING,
-            SPWPN_FLAMING,
-            SPWPN_FREEZING,
-            SPWPN_ELECTROCUTION,
-            SPWPN_VAMPIRISM,
-            SPWPN_PAIN,
-            SPWPN_VENOM);
-        // fall back to regular melee brands 2/9 of the time
+        item_props[ARTP_BRAND] = random_choose_weighted(
+            8, SPWPN_CHAOS,
+            8, SPWPN_DRAINING,
+            8, SPWPN_REAPING,
+            8, SPWPN_VAMPIRISM,
+            4, SPWPN_ANTIMAGIC,
+            3, SPWPN_DISTORTION,
+            2, SPWPN_PAIN);
+        // fall back to regular melee brands 2/3 of the time
     }
     else
     {
         item_props[ARTP_BRAND] = random_choose_weighted(
             47, SPWPN_FLAMING,
             47, SPWPN_FREEZING,
+            35, NUM_SPECIAL_WEAPONS,
             26, SPWPN_HEAVY,
             26, SPWPN_VENOM,
             26, SPWPN_DRAINING,
@@ -546,8 +592,12 @@ static void _add_randart_weapon_brand(const item_def &item,
             13, SPWPN_ANTIMAGIC,
             13, SPWPN_PROTECTION,
             13, SPWPN_SPECTRAL,
+             6, SPWPN_REAPING,
              3, SPWPN_DISTORTION,
              3, SPWPN_CHAOS);
+
+        if (item_props[ARTP_BRAND] == NUM_SPECIAL_WEAPONS)
+            item_props[ARTP_BRAND] = get_special_brand_for(static_cast<weapon_type>(item.sub_type));
     }
 
     // no brand = magic flag to reject and retry
@@ -555,110 +605,64 @@ static void _add_randart_weapon_brand(const item_def &item,
         item_props[ARTP_BRAND] = SPWPN_NORMAL;
 }
 
-static bool _talisman_conflicts(const item_def &it, artefact_prop_type prop)
+// Are any of the given set of artefact properties in the set of intrinsic and
+// extant artefact properties for an item?
+static bool _any_artps_in_item_props(const vector<artefact_prop_type> &artps,
+                                     const artefact_properties_t &intrinsic_props,
+                                     const artefact_properties_t &extant_props)
 {
-    if (prop == ARTP_FLY)
-        return form_can_fly(form_for_talisman(it));
+    for (auto prop: artps)
+        if (intrinsic_props[prop] || extant_props[prop])
+            return true;
 
-    // Yuck! TODO: find a way to deduplicate this.
-    switch (it.sub_type)
-    {
-    case TALISMAN_STATUE:
-    case TALISMAN_STORM:
-        return prop == ARTP_POISON || prop == ARTP_ELECTRICITY;
-    case TALISMAN_DRAGON:
-    case TALISMAN_SERPENT:
-        return prop == ARTP_POISON;
-    case TALISMAN_DEATH:
-        return prop == ARTP_POISON || prop == ARTP_NEGATIVE_ENERGY;
-    case TALISMAN_BEAST:
-    case TALISMAN_FLUX:
-    case TALISMAN_MAW:
-    case TALISMAN_BLADE:
-    default:
-        return false;
-    }
+    return false;
 }
 
 /**
- * Can the given artefact property be placed on the given item?
+ * Is the given artefact property valid to randomly generate on a given item?
+ * Note: this does not handle conflicts between different artprops, or artprops
+ * that could have buggy behaviors on some items. A property that returns false
+ * may be completely valid to be forcibly placed on the item.
  *
- * @param prop          The artefact property in question (e.g. ARTP_BLINK).
- * @param item          The item in question.
- * @param extant_props  The properties already chosen for the artefact.
- * @return              True if the property doesn't conflict with any chosen
- *                      or intrinsic properties, and doesn't violate any other
- *                      special constraints (e.g. no slaying on weapons);
- *                      false otherwise.
+ * See _artp_can_go_on_item() and _randart_is_conflicting() for harder vetos.
+ *
+ * @param prop          The artefact property in question
+ * @param item          The item for which to consider whether to randomly
+ *                      generate this artprop.
+ *
+ * @return              Whether it is okay to randomly select the given artprop
+ *                      to put on this item.
  */
-static bool _artp_can_go_on_item(artefact_prop_type prop, const item_def &item,
-                                 const artefact_properties_t &extant_props)
+static bool _artp_can_randomly_generate(artefact_prop_type prop, const item_def& item)
 {
-    // see also _randart_is_conflicting
-
-    artefact_properties_t intrinsic_proprt;
-    intrinsic_proprt.init(0);
-    artefact_known_props_t _;
-    _populate_item_intrinsic_artps(item, intrinsic_proprt, _);
-    if (intrinsic_proprt[prop])
-        return false; // don't duplicate intrinsic props
-
-    if (item.base_type == OBJ_TALISMANS && _talisman_conflicts(item, prop))
-        return false;
-
     const object_class_type item_class = item.base_type;
     // Categorise items by whether they're quick to swap or not. Some artefact
     // properties aren't appropriate on easily swappable items.
     const bool non_swappable = item_class == OBJ_ARMOUR
+                               || item_class == OBJ_TALISMANS
                                || item_class == OBJ_JEWELLERY
                                   && jewellery_is_amulet(item);
 
-    // warning: using some item calls may not work here, for example,
-    // get_weapon_brand; the `item` object is not fully set up.
     switch (prop)
     {
         // weapons already have slaying. feels weird on staves
         case ARTP_SLAYING:
             return item_class != OBJ_WEAPONS && item_class != OBJ_STAVES;
-        // prevent properties that conflict with each other
-        case ARTP_CORRODE:
-            return !extant_props[ARTP_RCORR] && !intrinsic_proprt[ARTP_RCORR];
-        case ARTP_RCORR:
-            return !extant_props[ARTP_CORRODE];
-        case ARTP_MAGICAL_POWER:
-            return item_class != OBJ_WEAPONS && item_class != OBJ_STAVES
-                   || extant_props[ARTP_BRAND] != SPWPN_ANTIMAGIC;
-        case ARTP_BLINK:
-            return !extant_props[ARTP_PREVENT_TELEPORTATION];
-        case ARTP_PREVENT_TELEPORTATION:
-            return !extant_props[ARTP_BLINK] && non_swappable;
-        // only on melee weapons
-        case ARTP_ANGRY:
-        case ARTP_NOISE:
-            return item_class == OBJ_WEAPONS && !is_range_weapon(item);
-        case ARTP_PREVENT_SPELLCASTING:
-            if (item.is_type(OBJ_JEWELLERY, AMU_MANA_REGENERATION))
-                return false;
-            if (extant_props[ARTP_ENHANCE_CONJ]
-                || extant_props[ARTP_ENHANCE_HEXES]
-                || extant_props[ARTP_ENHANCE_SUMM]
-                || extant_props[ARTP_ENHANCE_NECRO]
-                || extant_props[ARTP_ENHANCE_TLOC]
-                || extant_props[ARTP_ENHANCE_FIRE]
-                || extant_props[ARTP_ENHANCE_ICE]
-                || extant_props[ARTP_ENHANCE_AIR]
-                || extant_props[ARTP_ENHANCE_EARTH]
-                || extant_props[ARTP_ENHANCE_ALCHEMY])
-            {
-                return false;
-            }
-            // fallthrough
+
         case ARTP_REGENERATION:
+        case ARTP_PREVENT_TELEPORTATION:
         case ARTP_INVISIBLE:
         case ARTP_HARM:
         case ARTP_RAMPAGING:
-            // only on items that can't be quickly swapped
             return non_swappable;
+
+        case ARTP_MAGICAL_POWER:
+            return item_class != OBJ_WEAPONS && item_class != OBJ_STAVES;
+
+        case ARTP_SILENCE:
+            return non_swappable
+                && !item.is_type(OBJ_JEWELLERY, AMU_MANA_REGENERATION);
+
         // prevent on armour/talismans (since they're swapped infrequently) and
         // rings (since 2 slots reduces the pressure to swap)
         case ARTP_FRAGILE:
@@ -666,11 +670,14 @@ static bool _artp_can_go_on_item(artefact_prop_type prop, const item_def &item,
                    && item_class != OBJ_TALISMANS
                    && (item_class != OBJ_JEWELLERY
                        || jewellery_is_amulet(item));
-        case ARTP_DRAIN:
-        case ARTP_CONTAM:
-            return item_class != OBJ_TALISMANS; // TODO: support..?
+
+        // Currently only weapons/armour get actual compensation for this prop.
+        case ARTP_BANE:
+            return item_class == OBJ_ARMOUR || item_class == OBJ_WEAPONS;
+
         case ARTP_ARCHMAGI:
             return item.is_type(OBJ_ARMOUR, ARM_ROBE);
+
         case ARTP_ENHANCE_CONJ:
         case ARTP_ENHANCE_HEXES:
         case ARTP_ENHANCE_SUMM:
@@ -681,15 +688,168 @@ static bool _artp_can_go_on_item(artefact_prop_type prop, const item_def &item,
         case ARTP_ENHANCE_AIR:
         case ARTP_ENHANCE_EARTH:
         case ARTP_ENHANCE_ALCHEMY:
-            // Maybe we should allow these for robes, too?
-            // And hats? And gloves and cloaks and scarves?
-            return !extant_props[ARTP_PREVENT_SPELLCASTING]
-                   && (item.base_type == OBJ_STAVES
-                       || item.is_type(OBJ_ARMOUR, ARM_ORB));
+        case ARTP_ENHANCE_FORGECRAFT:
+            // Maybe we should allow these for robes, too?  And hats? And
+            // gloves and cloaks and scarves?
+            return item.base_type == OBJ_STAVES
+                     || item.is_type(OBJ_ARMOUR, ARM_ORB)
+                     || prop == ARTP_ENHANCE_EARTH
+                        && (item.is_type(OBJ_ARMOUR, ARM_BOOTS)
+                            || item.is_type(OBJ_ARMOUR, ARM_BARDING))
+                     || prop == ARTP_ENHANCE_FIRE
+                        && item.is_type(OBJ_ARMOUR, ARM_GLOVES)
+                     || prop == ARTP_ENHANCE_AIR
+                        && item.is_type(OBJ_ARMOUR, ARM_CLOAK)
+                     || prop == ARTP_ENHANCE_ICE
+                        && (item.is_type(OBJ_ARMOUR, ARM_HELMET)
+                            || item.is_type(OBJ_ARMOUR, ARM_HAT));
 
         default:
             return true;
     }
+}
+
+/**
+ * Can the given artefact property be placed on the given item?
+ *
+ * Note that these are 'hard vetos' that cannot be overcome even by manually
+ * specifying artprops via mapspec. As such, they should be reserved for
+ * functional problems and not "We'd prefer not to randomly generate this."
+ *
+ * See also _randart_is_conflicting().
+ *
+ * @param prop              The artefact property in question (e.g.
+ *                          ARTP_BLINK).
+ * @param prop_val          The artp value the property will have. This
+ *                          shouldn't include any part of the property value
+ *                          intrinsic to the item (i.e. in intrinsic_props).
+ * @param item              The item in question.
+ * @param intrinsic_props   The properties intrinsic to the item's base type.
+ * @param extant_props      The properties already chosen for the artefact.
+ * @return                  True if the property doesn't conflict with any
+ *                          chosen or intrinsic properties, and doesn't
+ *                          violate any other special constraints (e.g. no
+ *                          slaying on weapons); false otherwise.
+ */
+static bool _artp_can_go_on_item(artefact_prop_type prop, int prop_val,
+                                 const item_def &item,
+                                 const artefact_properties_t &intrinsic_props,
+                                 const artefact_properties_t &extant_props)
+{
+    // We aren't changing anything.
+    if (!prop_val)
+        return true;
+
+    // Make sure the new prop value is consistent with the intrinsic one: don't
+    // reduce any positive intrinsic value nor increase any negative one.
+    const int intrinsic_val = intrinsic_props[prop];
+    if (intrinsic_val
+            && (intrinsic_val > 0 && prop_val < 0
+                || intrinsic_val < 0 && prop_val > 0))
+    {
+        return false;
+    }
+
+    const object_class_type item_class = item.base_type;
+
+    // warning: using some item calls may not work here, for example,
+    // get_weapon_brand; the `item` object is not fully set up.
+    switch (prop)
+    {
+        // prevent properties that conflict with each other
+        case ARTP_CORRODE:
+            return !_any_artps_in_item_props({ ARTP_RCORR }, intrinsic_props,
+                                             extant_props);
+        case ARTP_RCORR:
+            return !_any_artps_in_item_props({ ARTP_CORRODE }, intrinsic_props,
+                                             extant_props);
+        case ARTP_MAGICAL_POWER:
+            return extant_props[ARTP_BRAND] != SPWPN_ANTIMAGIC;
+        case ARTP_BLINK:
+            return !_any_artps_in_item_props({ ARTP_PREVENT_TELEPORTATION },
+                                             intrinsic_props, extant_props)
+                    && !item.is_type(OBJ_TALISMANS, TALISMAN_SPIDER);
+        case ARTP_PREVENT_TELEPORTATION:
+            return !_any_artps_in_item_props({ ARTP_BLINK },
+                                                intrinsic_props, extant_props)
+                   && !item.is_type(OBJ_TALISMANS, TALISMAN_SPIDER)
+                   && !item.is_type(OBJ_TALISMANS, TALISMAN_STORM);
+        // only on melee weapons
+        case ARTP_ANGRY:
+        case ARTP_NOISE:
+            return item_class == OBJ_WEAPONS && !is_range_weapon(item);
+        // could probably loosen artp conflict restrictions?
+        case ARTP_SILENCE:
+            return !_any_artps_in_item_props({ ARTP_ENHANCE_CONJ,
+                    ARTP_ENHANCE_HEXES, ARTP_ENHANCE_SUMM, ARTP_ENHANCE_NECRO,
+                    ARTP_ENHANCE_TLOC, ARTP_ENHANCE_FIRE, ARTP_ENHANCE_ICE,
+                    ARTP_ENHANCE_AIR, ARTP_ENHANCE_EARTH, ARTP_ENHANCE_ALCHEMY,
+                    ARTP_ENHANCE_FORGECRAFT }, intrinsic_props, extant_props);
+        case ARTP_REGENERATION:
+            // TODO: Regen is disabled on talismans because it's only available
+            // on artefact talismans. Thus, form changes only check artprops via
+            // player-equip.cc:equip_artefact_effect() and
+            // player-equip.cc:unequip_artefact_effect(), and regen is handled
+            // in player_equip():_handle_regen_item_equip(), which is called
+            // outside both of those functions. This means regen currently does
+            // *nothing* on artefact talismans that can only get regen from
+            // artprops, since they use a different codepath from *other*
+            // artefacts that can only get regen from artprops. Also, there's a
+            // hurdle to adding regen to talismans: currently, all checks for
+            // regen items' being attuned require that those items have
+            // corresponding equipment slots, and talismans are slotless.
+            return item_class != OBJ_TALISMANS;
+        case ARTP_DRAIN:
+        case ARTP_CONTAM:
+            return item_class != OBJ_TALISMANS; // TODO: support..?
+
+        case ARTP_ENHANCE_CONJ:
+        case ARTP_ENHANCE_HEXES:
+        case ARTP_ENHANCE_SUMM:
+        case ARTP_ENHANCE_NECRO:
+        case ARTP_ENHANCE_TLOC:
+        case ARTP_ENHANCE_FIRE:
+        case ARTP_ENHANCE_ICE:
+        case ARTP_ENHANCE_AIR:
+        case ARTP_ENHANCE_EARTH:
+        case ARTP_ENHANCE_ALCHEMY:
+        case ARTP_ENHANCE_FORGECRAFT:
+            return !_any_artps_in_item_props({ ARTP_PREVENT_SPELLCASTING },
+                                             intrinsic_props, extant_props);
+        default:
+            return true;
+    }
+}
+
+bool are_fixed_props_ok(item_def& item)
+{
+    if (!item.props.exists(FIXED_PROPS_KEY))
+        return true;
+
+    artefact_properties_t intrinsic_props;
+    intrinsic_props.init(0);
+    _populate_item_intrinsic_artps(item, intrinsic_props);
+
+    artefact_properties_t props;
+    props.init(0);
+
+    CrawlHashTable const *fixed_props;
+    fixed_props = &item.props[FIXED_PROPS_KEY].get_table();
+    for (auto const &kv : *fixed_props)
+    {
+        const auto prop = artp_type_from_name(kv.first);
+        const auto &final_val = kv.second.get_int();
+        const auto prop_val = final_val - intrinsic_props[prop];
+        if (!_artp_can_go_on_item(prop, prop_val, item, intrinsic_props,
+                                  props))
+        {
+            return false;
+        }
+
+        props[prop] = prop_val;
+    }
+
+    return true;
 }
 
 /// Generation info for a type of artefact property.
@@ -724,7 +884,9 @@ static int _gen_good_res_artp() { return 1; }
 static int _gen_bad_res_artp() { return -1; }
 
 /// Generate 'good' values for ARTP_HP/ARTP_MAGICAL_POWER
-static int _gen_good_hpmp_artp() { return 9; }
+static int _gen_good_hpmp_artp() { return random_range(4, 9) +
+                                          (one_chance_in(3) ? random_range(1, 3)
+                                                            : 0); }
 
 /// Generate 'bad' values for ARTP_HP/ARTP_MAGICAL_POWER
 static int _gen_bad_hpmp_artp() { return -_gen_good_hpmp_artp(); }
@@ -767,7 +929,7 @@ static const artefact_prop_data artp_data[] =
 #endif
     { "*Noise", ARTP_VAL_POS, 30,    // ARTP_NOISE,
         nullptr, []() { return 2; }, 0, 0 },
-    { "-Cast", ARTP_VAL_BOOL, 25,   // ARTP_PREVENT_SPELLCASTING,
+    { "-Cast", ARTP_VAL_BOOL, 0,   // ARTP_PREVENT_SPELLCASTING,
         nullptr, []() { return 1; }, 0, 0 },
 #if TAG_MAJOR_VERSION == 34
     { "*Tele", ARTP_VAL_BOOL,  0,   // ARTP_CAUSE_TELEPORTATION,
@@ -855,13 +1017,24 @@ static const artefact_prop_data artp_data[] =
         []() {return 1;}, nullptr, 0, 0},
     { "Earth", ARTP_VAL_BOOL, 20, // ARTP_ENHANCE_EARTH,
         []() {return 1;}, nullptr, 0, 0},
-    { "Alchemy", ARTP_VAL_BOOL, 20, // ARTP_ENHANCE_ALCHEMY,
+    { "Alch", ARTP_VAL_BOOL, 20, // ARTP_ENHANCE_ALCHEMY,
         []() {return 1;}, nullptr, 0, 0},
 
     { "Acrobat", ARTP_VAL_BOOL, 0, // ARTP_ACROBAT,
         []() {return 1;}, nullptr, 0, 0},
     { "RegenMP", ARTP_VAL_BOOL, 0,   // ARTP_MANA_REGENERATION,
         []() { return 1; }, nullptr, 0, 0 },
+    { "Wiz", ARTP_VAL_BOOL, 0,   // ARTP_WIZARDRY,
+        []() { return 1; }, nullptr, 0, 0 },
+    { "Forge", ARTP_VAL_BOOL, 20, // ARTP_ENHANCE_FORGECRAFT,
+        []() {return 1;}, nullptr, 0, 0},
+    { "*Silence", ARTP_VAL_BOOL, 25, // ARTP_SILENCE,
+        nullptr, []() { return 1; }, 0, 0 },
+    { "Bane", ARTP_VAL_BOOL, 20,     // ARTP_BANE,
+        nullptr, []() {return 1;}, 0, 0},
+    { "BEnc", ARTP_VAL_ANY, 0, nullptr, nullptr, 0, 0 },  // ARTP_BASE_ENCUMBRANCE,
+    { "*Chaos", ARTP_VAL_BOOL, 0, []() {return 1;}, nullptr, 0, 0 },  // ARTP_CHAOS_GUARD,
+    { "Chaos", ARTP_VAL_BOOL, 0, []() {return 1;}, nullptr, 0, 0 },  // ARTP_CHAOS_STRIKE,
 };
 COMPILE_CHECK(ARRAYSZ(artp_data) == ARTP_NUM_PROPERTIES);
 // weights sum to 1000
@@ -969,26 +1142,75 @@ artefact_prop_type artp_type_from_name(const string &name)
 }
 
 /**
- * Add a 'good' version of a given prop to the given set of item props.
+ * Returns the artefact property type that corresponds to a given armour ego
  *
+ * @param ego       The ego in question.
+ * @return          The corresponding artefact property type
+ *                  (or ARTP_NUM_PROPERTIES, if no artprop has the same function.)
+ */
+artefact_prop_type ego_to_artprop(special_armour_type ego)
+{
+    switch (ego)
+    {
+        case SPARM_FIRE_RESISTANCE:         return ARTP_FIRE;
+        case SPARM_COLD_RESISTANCE:         return ARTP_COLD;
+        case SPARM_POISON_RESISTANCE:       return ARTP_POISON;
+        case SPARM_CORROSION_RESISTANCE:    return ARTP_RCORR;
+        case SPARM_SEE_INVISIBLE:           return ARTP_SEE_INVISIBLE;
+        case SPARM_INVISIBILITY:            return ARTP_INVISIBLE;
+        case SPARM_STRENGTH:                return ARTP_STRENGTH;
+        case SPARM_DEXTERITY:               return ARTP_DEXTERITY;
+        case SPARM_INTELLIGENCE:            return ARTP_INTELLIGENCE;
+        case SPARM_FLYING:                  return ARTP_FLY;
+        case SPARM_WILLPOWER:               return ARTP_WILLPOWER;
+        case SPARM_PROTECTION:              return ARTP_AC;
+        case SPARM_STEALTH:                 return ARTP_STEALTH;
+        case SPARM_POSITIVE_ENERGY:         return ARTP_NEGATIVE_ENERGY;
+        case SPARM_ARCHMAGI:                return ARTP_ARCHMAGI;
+        case SPARM_HARM:                    return ARTP_HARM;
+        case SPARM_RAMPAGING:               return ARTP_RAMPAGING;
+        case SPARM_ICE:                     return ARTP_ENHANCE_ICE;
+        case SPARM_FIRE:                    return ARTP_ENHANCE_FIRE;
+        case SPARM_AIR:                     return ARTP_ENHANCE_AIR;
+        case SPARM_EARTH:                   return ARTP_ENHANCE_EARTH;
+
+        default:                            return ARTP_NUM_PROPERTIES;
+    }
+}
+
+/**
+ * Try to add a 'good' version of a given prop to the given set of item props.
  * The property may already exist in the set; if so, increase its value.
  *
  * @param prop[in]              The prop to be added.
+ * @param intrinsic_props[in]   The list props intrinsic to the item.
  * @param item_props[out]       The list of item props to be added to.
+ * @return bool                 True if the property could be added, false
+ *                              otherwise.
  */
-static void _add_good_randart_prop(artefact_prop_type prop,
+static bool _add_good_randart_prop(artefact_prop_type prop, const item_def &item,
+                                   const artefact_properties_t &intrinsic_props,
                                    artefact_properties_t &item_props)
 {
+    int prop_val = item_props[prop];
     // Add one to the starting value for stat bonuses.
     if ((prop == ARTP_STRENGTH
          || prop == ARTP_INTELLIGENCE
          || prop == ARTP_DEXTERITY)
-        && item_props[prop] == 0)
+        && prop_val == 0)
     {
-        item_props[prop]++;
+        prop_val++;
     }
 
-    item_props[prop] += artp_data[prop].gen_good_value();
+    prop_val += artp_data[prop].gen_good_value();
+    if (!_artp_can_go_on_item(prop, prop_val, item, intrinsic_props,
+                              item_props))
+    {
+        return false;
+    }
+
+    item_props[prop] = prop_val;
+    return true;
 }
 
 /**
@@ -1006,18 +1228,18 @@ static void _add_good_randart_prop(artefact_prop_type prop,
  *
  * @param item          The item to apply properties to.
  * @param item_props    The properties of that item.
- * @param quality       How high quality the randart will be, measured in number
-                        of rolls for good property boosts.
- * @param max_bad_props The maximum number of bad properties this artefact can
-                        be given.
  */
 static void _get_randart_properties(const item_def &item,
                                     artefact_properties_t &item_props)
 {
     const object_class_type item_class = item.base_type;
+    artefact_properties_t intrinsic_props;
+    intrinsic_props.init(0);
+    _populate_item_intrinsic_artps(item, intrinsic_props);
 
     // For any fixed properties, initialize our item with their values and
-    // count how many good and bad properties we've fixed.
+    // count how many good and bad properties we've fixed to an increased
+    // value.
     CrawlHashTable const *fixed_props = nullptr;
     int fixed_bad = 0, fixed_good = 0;
     if (item.props.exists(FIXED_PROPS_KEY))
@@ -1026,10 +1248,19 @@ static void _get_randart_properties(const item_def &item,
         for (auto const &kv : *fixed_props)
         {
             const auto prop = artp_type_from_name(kv.first);
-            const auto &prop_val = kv.second.get_int();
-
-            if (!_artp_can_go_on_item(prop, item, item_props))
+            const auto &final_val = kv.second.get_int();
+            const auto prop_val = final_val - intrinsic_props[prop];
+            if (!_artp_can_go_on_item(prop, prop_val, item, intrinsic_props,
+                                      item_props))
+            {
+                item_def item_copy = item;
+                item_copy.flags |= ISFLAG_IDENTIFIED;
+                mprf(MSGCH_ERROR, "Ignoring fixed artefact property %s with"
+                     " value %d that's incompatible with the item %s.",
+                     artp_name(prop), final_val,
+                     item_copy.name(DESC_PLAIN).c_str());
                 continue;
+            }
 
             const bool ever_good = artp_potentially_good(prop);
             if (ever_good && prop_val > 0)
@@ -1057,7 +1288,7 @@ static void _get_randart_properties(const item_def &item,
     // enhance one good property.
     int good = max(quality + fixed_bad + bad - fixed_good, 0);
 
-    // We want avoid generating more then 4-ish properties properties or things
+    // We want to avoid generating more than 4-ish properties or things
     // get spammy. Extra "good" properties will be used to enhance properties
     // only, not to add more distinct properties. There's still a small chance
     // of >4 properties.
@@ -1079,19 +1310,30 @@ static void _get_randart_properties(const item_def &item,
     {
         const artefact_prop_type prop = static_cast<artefact_prop_type>(i);
         const string prop_name = artp_name(prop);
-        if (!fixed_props || !fixed_props->exists(prop_name))
+        if ((!fixed_props || !fixed_props->exists(prop_name))
+            && _artp_can_randomly_generate(prop, item))
+        {
             art_prop_weights.emplace_back(prop, artp_data[i].weight);
+        }
     }
 
     // Make sure all weapons have a brand.
     if (item_class == OBJ_WEAPONS)
         _add_randart_weapon_brand(item, item_props);
+    // Scarves and orbs always get an ego, while other items get a chance of one.
     else if (item_class == OBJ_ARMOUR
-             && item_always_has_ego(item)
+             && item.brand == SPARM_NORMAL
+             && (item_always_has_ego(item) || coinflip())
              && item_props[ARTP_BRAND] == SPARM_NORMAL)
     {
-        item_props[ARTP_BRAND] =
-            choose_armour_ego(static_cast<armour_type>(item.sub_type));
+        special_armour_type ego = choose_armour_ego(static_cast<armour_type>(item.sub_type));
+        artefact_prop_type prop = ego_to_artprop(ego);
+
+        // Egos that have no corresponding artprop can stay intact (to allow
+        // ego-only properties to still generate on randarts), while other
+        // properties are removed. (We will let normal artprop weighting handle those.)
+        if ((prop == ARTP_NUM_PROPERTIES && ego != SPARM_RESISTANCE) || item_always_has_ego(item))
+            item_props[ARTP_BRAND] = ego;
     }
 
     // Randomly pick properties from the list, choose an appropriate value,
@@ -1105,12 +1347,18 @@ static void _get_randart_properties(const item_def &item,
                 (int) art_prop_weights.size());
         const artefact_prop_type prop = *prop_ptr;
 
-        if (!_artp_can_go_on_item(prop, item, item_props))
-            continue;
-
         // Should we try to generate a good or bad version of the prop?
-        const bool can_gen_good = good > 0 && artp_potentially_good(prop);
-        const bool can_gen_bad = bad > 0 && artp_potentially_bad(prop);
+        const bool can_gen_good = good > 0
+            && artp_potentially_good(prop)
+            // When assigning a good property, we don't ever want to increase
+            // the already negative level of an assigned bad property.
+            && item_props[prop] >= 0;
+        const bool can_gen_bad = bad > 0
+            && artp_potentially_bad(prop)
+            // When assigning a bad property, we don't ever want to:
+            //   1) lower the already negative level of an assigned bad property.
+            //   2) lower the already positive level of an assigned good property.
+            && item_props[prop] == 0;
         const bool gen_good = can_gen_good && (!can_gen_bad || coinflip());
 
         if (gen_good)
@@ -1118,22 +1366,40 @@ static void _get_randart_properties(const item_def &item,
             // Potentially increment the value of the property more than once,
             // using up a good property each time. Always do so if there's any
             // 'enhance' left, if possible.
+            bool bad_prop = false;
             for (int chance_denom = 1;
-                 item_props[prop] <= artp_data[prop].max_dup
-                    && (enhance > 0
-                        || good > 0 && one_chance_in(chance_denom));
+                 intrinsic_props[prop] + item_props[prop]
+                     <= artp_data[prop].max_dup
+                 && (enhance > 0
+                     || good > 0 && one_chance_in(chance_denom));
                  chance_denom += artp_data[prop].odds_inc)
             {
-                _add_good_randart_prop(prop, item_props);
+                if (!_add_good_randart_prop(prop, item, intrinsic_props,
+                                            item_props))
+                {
+                    bad_prop = true;
+                    break;
+                }
+
                 if (enhance > 0 && chance_denom > 1)
                     --enhance;
                 else
                     --good;
             }
+
+            if (bad_prop)
+                continue;
         }
         else if (can_gen_bad)
         {
-            item_props[prop] = artp_data[prop].gen_bad_value();
+            int prop_val = artp_data[prop].gen_bad_value();
+            if (!_artp_can_go_on_item(prop, prop_val, item, intrinsic_props,
+                        item_props))
+            {
+                continue;
+            }
+
+            item_props[prop] = prop_val;
             --bad;
         }
         else
@@ -1161,6 +1427,10 @@ void setup_unrandart(item_def &item, bool creating)
 
     for (int i = 0; i < ART_PROPERTIES; i++)
         rap[i] = static_cast<short>(unrand->prpty[i]);
+
+    // Add the corresponding artprop to chaotic armour.
+    if (item.base_type == OBJ_ARMOUR && testbits(item.flags, ISFLAG_CHAOTIC))
+        rap[ARTP_CHAOS_GUARD] = static_cast<short>(1);
 
     item.base_type = unrand->base_type;
     item.sub_type  = unrand->sub_type;
@@ -1191,32 +1461,6 @@ static bool _init_artefact_properties(item_def &item)
         rap[i] = static_cast<short>(prop[i]);
 
     return true;
-}
-
-void artefact_known_properties(const item_def &item,
-                               artefact_known_props_t &known)
-{
-    ASSERT(is_artefact(item));
-    if (!item.props.exists(KNOWN_PROPS_KEY)) // randbooks
-        return;
-
-    const CrawlStoreValue &_val = item.props[KNOWN_PROPS_KEY];
-    ASSERT(_val.get_type() == SV_VEC);
-    const CrawlVector &known_vec = _val.get_vector();
-    ASSERT(known_vec.get_type()     == SV_BOOL);
-    ASSERT(known_vec.size()         == ART_PROPERTIES);
-    ASSERT(known_vec.get_max_size() == ART_PROPERTIES);
-
-    if (item_ident(item, ISFLAG_KNOW_PROPERTIES))
-    {
-        for (vec_size i = 0; i < ART_PROPERTIES; i++)
-            known[i] = static_cast<bool>(true);
-    }
-    else
-    {
-        for (vec_size i = 0; i < ART_PROPERTIES; i++)
-            known[i] = known_vec[i];
-    }
 }
 
 void artefact_properties(const item_def &item,
@@ -1265,34 +1509,6 @@ int artefact_property(const item_def &item, artefact_prop_type prop)
     }
 }
 
-/**
- * Check whether a particular property's value is known to the player.
- */
-bool artefact_property_known(const item_def &item, artefact_prop_type prop)
-{
-    ASSERT(is_artefact(item));
-    if (item_ident(item, ISFLAG_KNOW_PROPERTIES))
-        return true;
-
-    if (!item.props.exists(KNOWN_PROPS_KEY)) // randbooks
-        return false;
-
-    const CrawlVector &known_vec = item.props[KNOWN_PROPS_KEY].get_vector();
-    ASSERT(known_vec.get_type()     == SV_BOOL);
-    ASSERT(known_vec.size()         == ART_PROPERTIES);
-
-    return known_vec[prop].get_bool();
-}
-
-/**
- * check what the player knows about an a particular property.
- */
-int artefact_known_property(const item_def &item, artefact_prop_type prop)
-{
-    return artefact_property_known(item, prop) ? artefact_property(item, prop)
-                                               : 0;
-}
-
 static int _artefact_num_props(const artefact_properties_t &proprt)
 {
     int num = 0;
@@ -1303,23 +1519,6 @@ static int _artefact_num_props(const artefact_properties_t &proprt)
             num++;
 
     return num;
-}
-
-void artefact_learn_prop(item_def &item, artefact_prop_type prop)
-{
-    ASSERT(is_artefact(item));
-    ASSERT(item.props.exists(KNOWN_PROPS_KEY));
-    CrawlStoreValue &_val = item.props[KNOWN_PROPS_KEY];
-    ASSERT(_val.get_type() == SV_VEC);
-    CrawlVector &known_vec = _val.get_vector();
-    ASSERT(known_vec.get_type()     == SV_BOOL);
-    ASSERT(known_vec.size()         == ART_PROPERTIES);
-    ASSERT(known_vec.get_max_size() == ART_PROPERTIES);
-
-    if (item_ident(item, ISFLAG_KNOW_PROPERTIES))
-        return;
-
-    known_vec[prop] = static_cast<bool>(true);
 }
 
 static string _get_artefact_type(const item_def &item, bool appear = false)
@@ -1531,7 +1730,7 @@ string get_artefact_name(const item_def &item, bool force_known)
 {
     ASSERT(is_artefact(item));
 
-    if (item_ident(item, ISFLAG_KNOW_PROPERTIES) || force_known)
+    if (item.is_identified() || force_known)
     {
         // print artefact's real name, if that's set
         if (item.props.exists(ARTEFACT_NAME_KEY))
@@ -1569,46 +1768,75 @@ const unrandart_entry* get_unrand_entry(int unrand_index)
         return &unranddata[unrand_index];
 }
 
-static int _preferred_max_level(int unrand_index)
-{
-    // TODO: turn this into a max preferred level field in art-data.txt
-    switch (unrand_index)
-    {
-    case UNRAND_DELATRAS_GLOVES:
-        return 6;
-    case UNRAND_WOODCUTTERS_AXE:
-    case UNRAND_THROATCUTTER:
-    case UNRAND_HERMITS_PENDANT:
-        return 9;
-    case UNRAND_DEVASTATOR:
-    case UNRAND_RATSKIN_CLOAK:
-    case UNRAND_KRYIAS:
-    case UNRAND_LEAR:
-    case UNRAND_OCTOPUS_KING:
-    case UNRAND_AUGMENTATION:
-    case UNRAND_MEEK:
-    case UNRAND_ELEMENTAL_VULNERABILITY:
-    case UNRAND_MISFORTUNE:
-    case UNRAND_FORCE_LANCE:
-    case UNRAND_VICTORY:
-        return 11;
-    default:
-        return -1;
-    }
-}
-
 static int _unrand_weight(int unrand_index, int item_level)
 {
-    // Early-game unrands (with a preferred max depth != -1) are
+    const unrandart_entry* entry = &unranddata[unrand_index - UNRAND_START];
+
+    // Early-game unrands (with a preferred max depth != 0) are
     // weighted higher within their depth and lower past it.
     // Normal unrands have a flat weight at all depths.
-    const int pref_max_level = _preferred_max_level(unrand_index);
-    if (pref_max_level == -1)
+    const int pref_max_level = entry->pref_max_level;
+    if (pref_max_level == 0)
         return 10;
     return item_level <= pref_max_level ? 100 : 1;
 }
 
-int find_okay_unrandart(uint8_t aclass, uint8_t atype, int item_level, bool in_abyss)
+static bool _unrand_is_compatible(const unrandart_entry& unrand,
+                                  int unrand_index,
+                                  object_class_type aclass,
+                                  uint8_t atype,
+                                  bool acquirement,
+                                  monster *mons)
+{
+    if (unrand.base_type != aclass)
+        return false;
+    if (atype == OBJ_RANDOM)
+        return true;
+    if (aclass != OBJ_WEAPONS)
+        return unrand.sub_type == atype;
+
+    item_def required_item;
+    required_item.base_type = aclass;
+    required_item.sub_type = atype;
+
+    // We do item skill and hands required checks against a stub item with only
+    // the correct type and no unrand properties. This is because:
+    // - Item skills for the Lochaber axe depend on player skills, affecting
+    //   seed stability.
+    // - Handedness using the real item would stop Gyre and Gimble spawning.
+    item_def unrand_item;
+    unrand_item.base_type = unrand.base_type;
+    unrand_item.sub_type = unrand.sub_type;
+    unrand_item.quantity = 1;
+
+    if (item_attack_skill(required_item) != item_attack_skill(unrand_item))
+        return false;
+
+    if (acquirement)
+    {
+        if (you.hands_reqd(required_item, true)
+            != you.hands_reqd(unrand_item, true))
+        {
+            return false;
+        }
+    }
+    else if (basic_hands_reqd(required_item, SIZE_MEDIUM)
+             != basic_hands_reqd(unrand_item, SIZE_MEDIUM))
+    {
+        return false;
+    }
+
+    // could_wield wants the real unrand to filter non-monster weapons
+    unrand_item.flags |= ISFLAG_UNRANDART;
+    unrand_item.unrand_idx = unrand_index;
+    if (mons && !mons->could_wield(unrand_item))
+        return false;
+
+    return true;
+}
+
+int find_okay_unrandart(uint8_t aclass, uint8_t atype, int item_level,
+                        bool in_abyss, bool acquirement, monster *mons)
 {
     int chosen_unrand_idx = -1;
 
@@ -1653,21 +1881,13 @@ int find_okay_unrandart(uint8_t aclass, uint8_t atype, int item_level, bool in_a
         // If an item does not generate randomly, we can only produce its index
         // here if it was lost in the abyss
         if ((!in_abyss || status != UNIQ_LOST_IN_ABYSS)
-            && entry->flags & UNRAND_FLAG_NOGEN)
+            && entry->flags & (UNRAND_FLAG_NOGEN | UNRAND_FLAG_DELETED))
         {
             continue;
         }
 
-        if (entry->base_type != aclass
-            || atype != OBJ_RANDOM && entry->sub_type != atype
-               // Acquirement.
-               && (aclass != OBJ_WEAPONS
-                   || item_attack_skill(entry->base_type, atype) !=
-                      item_attack_skill(entry->base_type, entry->sub_type)
-                   || hands_reqd(&you, entry->base_type,
-                                 atype) !=
-                      hands_reqd(&you, entry->base_type,
-                                 entry->sub_type)))
+        if (!_unrand_is_compatible(*entry, index, (object_class_type)aclass,
+                                   atype, acquirement, mons))
         {
             continue;
         }
@@ -1711,14 +1931,8 @@ int extant_unrandart_by_exact_name(string name)
         for (unsigned int i = 0; i < ARRAYSZ(unranddata); ++i)
         {
             const int id = UNRAND_START + i;
-            if (unranddata[i].flags & UNRAND_FLAG_NOGEN
-                && id != UNRAND_DRAGONSKIN
-                && id != UNRAND_CEREBOV
-                && id != UNRAND_DISPATER
-                && id != UNRAND_ASMODEUS /* ew */)
-            {
+            if (unranddata[i].flags & UNRAND_FLAG_DELETED)
                 continue;
-            }
             cache[lowercase_string(unranddata[i].name)] = id;
         }
     }
@@ -1754,11 +1968,10 @@ static bool _armour_ego_conflicts(artefact_properties_t &proprt)
     }
 }
 
+// See also _artp_can_go_on_item
 static bool _randart_is_conflicting(const item_def &item,
                                      artefact_properties_t &proprt)
 {
-    // see also _artp_can_go_on_item
-
     if (proprt[ARTP_PREVENT_SPELLCASTING]
         && (proprt[ARTP_INTELLIGENCE] > 0
             || proprt[ARTP_MAGICAL_POWER] > 0
@@ -1826,20 +2039,11 @@ static void _artefact_setup_prop_vectors(item_def &item)
 
     for (vec_size i = 0; i < ART_PROPERTIES; i++)
         rap[i].get_short() = 0;
-
-    if (!item.props.exists(KNOWN_PROPS_KEY))
-    {
-        props[KNOWN_PROPS_KEY].new_vector(SV_BOOL).resize(ART_PROPERTIES);
-        CrawlVector &known = item.props[KNOWN_PROPS_KEY].get_vector();
-        known.set_max_size(ART_PROPERTIES);
-        for (vec_size i = 0; i < ART_PROPERTIES; i++)
-            known[i] = static_cast<bool>(false);
-    }
 }
 
-// If force_mundane is true, normally mundane items are forced to
+// If ignore_mundane is true, normally mundane items are forced to
 // nevertheless become artefacts.
-bool make_item_randart(item_def &item, bool force_mundane)
+bool make_item_randart(item_def &item, bool ignore_mundane)
 {
     switch (item.base_type)
     {
@@ -1862,7 +2066,7 @@ bool make_item_randart(item_def &item, bool force_mundane)
         return false;
 
     // Mundane items are much less likely to be artefacts.
-    if (!force_mundane && item.is_mundane() && !one_chance_in(5))
+    if (!ignore_mundane && item.is_mundane() && !one_chance_in(5))
         return false;
 
     _artefact_setup_prop_vectors(item);
@@ -1879,7 +2083,6 @@ bool make_item_randart(item_def &item, bool force_mundane)
             // Something went wrong that no amount of rerolling will fix.
             item.unrand_idx = 0;
             item.props.erase(ARTEFACT_PROPS_KEY);
-            item.props.erase(KNOWN_PROPS_KEY);
             item.flags &= ~ISFLAG_RANDART;
             return false;
         }
@@ -1948,7 +2151,7 @@ void make_ashenzari_randart(item_def &item)
     // Ash randarts get no props
     _artefact_setup_prop_vectors(item);
     item.flags |= ISFLAG_RANDART;
-    item.flags |= ISFLAG_KNOW_PROPERTIES;
+    item.flags |= ISFLAG_IDENTIFIED;
 
     if (brand != SPWPN_NORMAL)
         set_artefact_brand(item, brand);
@@ -1965,8 +2168,8 @@ enum gizmo_prop_type
     GIZMO_REPEL,
     GIZMO_RAMPAGE,
     GIZMO_GADGETEER,
-    GIZMO_PARRYREV,
-    GIZMO_MANAREV,
+    GIZMO_REVGUARD,
+    GIZMO_SPELLMOTOR,
     GIZMO_AUTODAZZLE,
     LAST_RARE_GIZMO = GIZMO_AUTODAZZLE,
 
@@ -1975,7 +2178,7 @@ enum gizmo_prop_type
     GIZMO_RELEC,
     GIZMO_RPOIS,
     GIZMO_SLAY,
-    GIZMO_WILL,
+    GIZMO_WIZ,
 
     NUM_GIZMO_PROPS,
 };
@@ -2006,8 +2209,9 @@ static void _apply_gizmo_prop(item_def& gizmo, gizmo_prop_type prop)
             artefact_set_property(gizmo, ARTP_SLAYING, 3);
             break;
 
-        case GIZMO_WILL:
-            artefact_set_property(gizmo, ARTP_WILLPOWER, 1);
+        case GIZMO_WIZ:
+            artefact_set_property(gizmo, ARTP_WIZARDRY, 1);
+            artefact_set_property(gizmo, ARTP_MAGICAL_POWER, 4);
             break;
 
         // Rare props
@@ -2030,12 +2234,12 @@ static void _apply_gizmo_prop(item_def& gizmo, gizmo_prop_type prop)
             gizmo.brand = SPGIZMO_GADGETEER;
             break;
 
-        case GIZMO_PARRYREV:
-            gizmo.brand = SPGIZMO_PARRYREV;
+        case GIZMO_REVGUARD:
+            gizmo.brand = SPGIZMO_REVGUARD;
             break;
 
-        case GIZMO_MANAREV:
-            gizmo.brand = SPGIZMO_MANAREV;
+        case GIZMO_SPELLMOTOR:
+            gizmo.brand = SPGIZMO_SPELLMOTOR;
             break;
 
         case GIZMO_AUTODAZZLE:
@@ -2054,7 +2258,16 @@ void fill_gizmo_properties(CrawlVector& gizmos)
     // Shuffle all props
     vector<gizmo_prop_type> rare_props;
     for (int i = 0; i <= LAST_RARE_GIZMO; ++i)
-        rare_props.push_back(static_cast<gizmo_prop_type>(i));
+    {
+        const gizmo_prop_type ptype = static_cast<gizmo_prop_type>(i);
+
+        // Don't generate the gizmo prop for Chei worshippers, since the rampage
+        // will prevent them from using the entire thing.
+        if (you_worship(GOD_CHEIBRIADOS) && ptype == GIZMO_RAMPAGE)
+            continue;
+
+        rare_props.push_back(ptype);
+    }
     shuffle_array(rare_props);
 
     vector<gizmo_prop_type> common_props;
@@ -2081,6 +2294,9 @@ void fill_gizmo_properties(CrawlVector& gizmos)
 static void _make_faerie_armour(item_def &item)
 {
     item_def doodad;
+
+    // Try 100 times to make an artefact dragon scales without *Silence,
+    // since they're on someone called "the Enchantress".
     for (int i=0; i<100; i++)
     {
         doodad.clear();
@@ -2088,20 +2304,21 @@ static void _make_faerie_armour(item_def &item)
         doodad.sub_type = item.sub_type;
         if (!make_item_randart(doodad))
         {
-            i--; // Forbidden props are not absolute, artefactness is.
+            i--;
             continue;
         }
 
-        // -Cast makes no sense on someone called "the Enchantress".
-        if (artefact_property(doodad, ARTP_PREVENT_SPELLCASTING))
+        if (artefact_property(doodad, ARTP_SILENCE))
             continue;
 
-        if (one_chance_in(20))
+        if (one_chance_in(10))
             artefact_set_property(doodad, ARTP_CLARITY, 1);
-        if (one_chance_in(20))
-            artefact_set_property(doodad, ARTP_MAGICAL_POWER, 1 + random2(10));
-        if (one_chance_in(20))
-            artefact_set_property(doodad, ARTP_HP, random2(16) - 5);
+        if (one_chance_in(10))
+            artefact_set_property(doodad, ARTP_MAGICAL_POWER, _gen_good_hpmp_artp());
+        if (one_chance_in(10))
+            artefact_set_property(doodad, ARTP_HP, _gen_good_hpmp_artp());
+        if (one_chance_in(10))
+            artefact_set_property(doodad, ARTP_INVISIBLE, 1);
 
         break;
     }
@@ -2113,17 +2330,18 @@ static void _make_faerie_armour(item_def &item)
     doodad.props.erase(ARTEFACT_NAME_KEY);
     item.props = doodad.props;
 
-    // On body armour, an enchantment of less than 0 is never viable.
-    int high_plus = random2(6) - 2;
-    high_plus += random2(6);
-    item.plus = max(high_plus, random2(2));
+    // Make the scales always stand out.
+    artefact_set_property(item, ARTP_ENHANCE_HEXES, 1);
+
+    // Try to give an enchantment a Depths visitor could ever care about.
+    item.plus = 2 + random2(4) + random2(4);
 }
 
 static jewellery_type octoring_types[8] =
 {
     RING_SEE_INVISIBLE, RING_PROTECTION_FROM_FIRE, RING_PROTECTION_FROM_COLD,
     RING_RESIST_CORROSION, RING_FLIGHT, RING_WIZARDRY, RING_MAGICAL_POWER,
-    RING_LIFE_PROTECTION
+    RING_POSITIVE_ENERGY
 };
 
 static void _make_octoring(item_def &item)
@@ -2175,48 +2393,66 @@ bool make_item_unrandart(item_def &item, int unrand_index)
     else if (unrand_index == UNRAND_OCTOPUS_KING_RING)
         _make_octoring(item);
     else if (unrand_index == UNRAND_WOE && !you.has_mutation(MUT_NO_GRASPING)
-             && !you.could_wield(item, true, true))
+             && !can_equip_item(item))
     {
         // always wieldable, always 2-handed
         item.sub_type = WPN_BROAD_AXE;
     }
 
-    if (!(unrand->flags & UNRAND_FLAG_UNIDED)
-        && !strcmp(unrand->name, unrand->unid_name))
-    {
-        set_ident_flags(item, ISFLAG_IDENT_MASK | ISFLAG_NOTED_ID);
-    }
+    if (!(unrand->flags & UNRAND_FLAG_UNIDED))
+        item.flags |= ISFLAG_IDENTIFIED;
 
     return true;
 }
 
 void unrand_reacts()
 {
-    for (int i = 0; i < NUM_EQUIP; i++)
+    if (you.equipment.do_unrand_reacts == 0)
+        return;
+
+    int count = 0;
+    for (player_equip_entry& entry : you.equipment.items)
     {
-        if (!you.unrand_reacts[i])
+        if (entry.melded || entry.is_overflow)
             continue;
 
-        item_def&        item  = you.inv[you.equip[i]];
-        const unrandart_entry* entry = get_unrand_entry(item.unrand_idx);
-        ASSERT(entry);
+        item_def& item = entry.get_item();
+        if (is_unrandom_artefact(item))
+        {
+            const unrandart_entry* uentry = get_unrand_entry(item.unrand_idx);
 
-        entry->world_reacts_func(&item);
+            if (uentry->world_reacts_func)
+            {
+                uentry->world_reacts_func(&item);
+                if (++count == you.equipment.do_unrand_reacts)
+                    return;
+            }
+        }
     }
 }
 
 void unrand_death_effects(monster* mons, killer_type killer)
 {
-    for (int i = 0; i < NUM_EQUIP; i++)
+    if (you.equipment.do_unrand_death_effects == 0)
+        return;
+
+    int count = 0;
+    for (player_equip_entry& entry : you.equipment.items)
     {
-        item_def* item = you.slot_item(static_cast<equipment_type>(i));
+        if (entry.melded || entry.is_overflow)
+            continue;
 
-        if (item && is_unrandom_artefact(*item))
+        item_def& item = entry.get_item();
+        if (is_unrandom_artefact(item))
         {
-            const unrandart_entry* entry = get_unrand_entry(item->unrand_idx);
+            const unrandart_entry* uentry = get_unrand_entry(item.unrand_idx);
 
-            if (entry->death_effects)
-                entry->death_effects(item, mons, killer);
+            if (uentry->death_effects)
+            {
+                uentry->death_effects(&item, mons, killer);
+                if (++count == you.equipment.do_unrand_death_effects)
+                    return;
+            }
         }
     }
 }
@@ -2254,9 +2490,6 @@ void artefact_fixup_props(item_def &item)
     CrawlHashTable &props = item.props;
     if (props.exists(ARTEFACT_PROPS_KEY))
         artefact_pad_store_vector(props[ARTEFACT_PROPS_KEY], short(0));
-
-    if (props.exists(KNOWN_PROPS_KEY))
-        artefact_pad_store_vector(props[KNOWN_PROPS_KEY], false);
 
     // As of 0.30, it seems like there is some rare circumstance that can
     // cause a Hepliaklqana ancestor's weapon to become a half-baked artefact -

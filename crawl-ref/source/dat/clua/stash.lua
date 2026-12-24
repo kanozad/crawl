@@ -61,14 +61,14 @@ function ch_stash_search_annotate_item(it)
     do
         annot = annot .. "{" .. skills[i] .. "} "
     end
-    local hands = it.hands
-    local hands_adj
-    if hands == 2 then
-      hands_adj = "two-handed"
-    else
-      hands_adj = "one-handed"
-    end
     if skill ~= "Throwing" then
+      local hands = it.hands
+      local hands_adj
+      if hands == 2 then
+        hands_adj = "two-handed"
+      else
+        hands_adj = "one-handed"
+      end
       annot = annot .. "{" .. hands_adj .. "} "
     end
   end
@@ -101,7 +101,7 @@ function ch_stash_search_annotate_item(it)
   if it.class(true) == "potion" or it.class(true) == "scroll" then
     local props = {
       ["enlightenment"] = "Will+ flight Fly",
-      ["lignification"] = "rPois rTorment rDrown",
+      ["lignification"] = "rPois rN+++ rTorment rDrown",
       ["resistance"] = "rF+ rC+ rElec rPois rCorr",
       ["revelation"] = "sInv"
     }
@@ -115,7 +115,7 @@ function ch_stash_search_annotate_item(it)
     local props = {
       ["air"] = "rElec",
       ["cold"] = "rC+",
-      ["death"] = "rN+",
+      ["necromancy"] = "rN+",
       ["fire"] = "rF+",
       ["alchemy"] = "rPois"
     }
@@ -135,10 +135,10 @@ function ch_stash_search_annotate_item(it)
       ["ice"] = "rC++ rF-",
       ["pearl"] = "rN+",
       ["storm"] = "rElec",
-      ["shadow"] = "Stlth++++",
-      ["gold"] = "rF+ rC+ rPois"
+      ["shadow"] = "Stlth+",
+      ["golden"] = "rF+ rC+ rPois"
     }
-    local t = it.name("base"):match("%w+")
+    local t = it.name("base"):match("%a+")
     if props[t] then
       annot = annot .. "{" .. props[t] .. "} "
     end
@@ -161,6 +161,9 @@ function ch_stash_search_annotate_item(it)
       annot = annot .. " {" .. it.subtype() .. " armor}"
       if it.subtype() ~= "body" then
           annot = annot .. " {auxiliary armor} {auxiliary armour}"
+      end
+      if it.is_shield() then
+          annot = annot .. " {shield}"
       end
   end
 

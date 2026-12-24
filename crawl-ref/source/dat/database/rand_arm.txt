@@ -17,6 +17,8 @@ _armour_animal_
 # microorganisms
 Amoeba
 
+Tardigrade
+
 # insects
 Ant
 
@@ -176,6 +178,16 @@ Hippogriff
 
 Kraken
 
+Leogriff
+
+Nuckelavee
+
+Pooka
+
+Quinotaur
+
+Sea Goat
+
 Skiapode
 
 Unicorn
@@ -202,13 +214,47 @@ Shishi
 
 Tsukumogami
 
-# Brasilia
+# South America
+
+Carbunclo
+
+Cherruve
+
+Cuero
 
 Curupira
 
+Ebigane
+
+Gasogonaga
+
 Mpinguari
 
+Tapire-iauara
+
+# Africa
+
+Biloko
+
+Guiamala
+
+Impundulu
+
+Isitwalangcengce
+
+Nkala
+
+Zankallala
+
+# South East Asia
+
+Bakunawa
+
+Minokawa
+
 # Unlikely hybrids
+
+Armchairtaur
 
 Giraffataur
 
@@ -239,7 +285,11 @@ Jackalope
 
 Jersey Devil
 
+Skvader
+
 Snallygaster
+
+Tatzelwurm
 
 Wild Haggis
 
@@ -354,13 +404,15 @@ Beauty
 
 Birdsong
 
-Brilliance
+Cleverness
 
 Contentment
 
 Creativity
 
 Curiosity
+
+Eucatastrophe
 
 Freedom
 
@@ -462,6 +514,8 @@ Disguise
 
 Fashionability
 
+Fullness
+
 Grace
 
 Gravitas
@@ -477,8 +531,6 @@ Privacy
 Protective Custody
 
 Resilience
-
-Resonance
 
 Shadows and Fog
 
@@ -570,6 +622,9 @@ the Onion
 
 the Pink Corner
 
+# Schlock Mercenary, March 5, 2010
+the Plethaurus
+
 the Road Less Travelled
 
 the True Pharaoh
@@ -636,6 +691,8 @@ the Gusle
 
 the Harp
 
+the Kazoo
+
 the Kettle-Drum
 
 the Lute
@@ -695,7 +752,7 @@ Chill Winds
 
 Cloud Cover
 
-Dust Devil
+Dust Devils
 
 Howling Wind
 
@@ -1049,6 +1106,9 @@ Strozzapreti
 
 w:1
 the Pastamancer
+
+# sometimes pasta-adjacent
+Meatballs
 %%%%
 _card_
 

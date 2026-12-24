@@ -152,16 +152,6 @@ misc/error ERROR
 %compose tab_label_navigation
 %finish
 
-%start
-%compose tab_unselected
-%finish TAB_BLANK
-%start
-%compose tab_mouseover
-%finish
-%start
-%compose tab_selected
-%finish
-
 prompt_yes PROMPT_YES
 prompt_no PROMPT_NO
 
@@ -187,7 +177,7 @@ De JOB_RECOMMENDED_DELVER
 Be JOB_RECOMMENDED_BERSERKER
 CK JOB_RECOMMENDED_CHAOS_KNIGHT
 CA JOB_RECOMMENDED_CINDER_ACOLYTE
-Tm JOB_RECOMMENDED_SHAPESHIFTER
+Sh JOB_RECOMMENDED_SHAPESHIFTER
 HS JOB_RECOMMENDED_HEXSLINGER
 Re JOB_RECOMMENDED_REAVER
 Wr JOB_RECOMMENDED_WARPER
@@ -200,7 +190,10 @@ FE JOB_RECOMMENDED_FIRE_ELEMENTALIST
 IE JOB_RECOMMENDED_ICE_ELEMENTALIST
 AE JOB_RECOMMENDED_AIR_ELEMENTALIST
 EE JOB_RECOMMENDED_EARTH_ELEMENTALIST
-VM JOB_RECOMMENDED_VENOM_MAGE
+Al JOB_RECOMMENDED_ALCHEMIST
+Fw JOB_RECOMMENDED_FORGEWRIGHT
+My JOB_RECOMMENDED_MYSTIC
+St JOB_RECOMMENDED_STALKER
 %syn LAST_RECOMMENDED_JOB
 
 %texture disabled-fg
@@ -215,7 +208,7 @@ De JOB_DELVER
 Be JOB_BERSERKER
 CK JOB_CHAOS_KNIGHT
 CA JOB_CINDER_ACOLYTE
-Tm JOB_SHAPESHIFTER
+Sh JOB_SHAPESHIFTER
 HS JOB_HEXSLINGER
 Re JOB_REAVER
 Wr JOB_WARPER
@@ -228,17 +221,21 @@ FE JOB_FIRE_ELEMENTALIST
 IE JOB_ICE_ELEMENTALIST
 AE JOB_AIR_ELEMENTALIST
 EE JOB_EARTH_ELEMENTALIST
-VM JOB_ALCHEMIST
+Al JOB_ALCHEMIST
+Fw JOB_FORGEWRIGHT
+My JOB_MYSTIC
+St JOB_STALKER
 %syn LAST_JOB
 
 %sdir player
 %texture none
 felids/cat3 SP_RECOMMENDED_FELID
+base/poltergeist SP_RECOMMENDED_POLTERGEIST
 %start
-%compose base/armataur
+%compose base/gale_centaur_m
 %compose body/animal_skin
-%compose hair/short_black
-%finish SP_RECOMMENDED_ARMATAUR
+%compose hair/fem_yellow
+%finish SP_RECOMMENDED_GALE_CENTAUR
 %start
 %compose base/deep_elf_f
 %compose body/animal_skin
@@ -255,7 +252,6 @@ felids/cat3 SP_RECOMMENDED_FELID
 %finish SP_RECOMMENDED_DEMONSPAWN
 %start
 %compose base/draconian
-%compose body/animal_skin
 %finish SP_RECOMMENDED_BASE_DRACONIAN
 %start
 %compose base/formicid
@@ -269,10 +265,6 @@ felids/cat3 SP_RECOMMENDED_FELID
 %compose base/gargoyle_m
 %compose body/animal_skin
 %finish SP_RECOMMENDED_GARGOYLE
-%start
-%compose base/ghoul_m
-%compose body/animal_skin
-%finish SP_RECOMMENDED_GHOUL
 %start
 %compose base/gnoll_m
 %compose body/animal_skin
@@ -304,7 +296,7 @@ felids/cat3 SP_RECOMMENDED_FELID
 %finish SP_RECOMMENDED_MINOTAUR
 base/mummy_m SP_RECOMMENDED_MUMMY
 %start
-%compose base/naga_f
+%compose base/naga_green_f
 %compose body/animal_skin
 %compose hair/part2_red
 %finish SP_RECOMMENDED_NAGA
@@ -314,6 +306,10 @@ base/octopode1 SP_RECOMMENDED_OCTOPODE
 %compose body/animal_skin
 %compose hair/short_black
 %finish SP_RECOMMENDED_ONI
+%start
+%compose base/revenant
+%compose body/animal_skin
+%finish SP_RECOMMENDED_REVENANT
 %start
 %compose base/spriggan_m
 %compose body/animal_skin
@@ -331,16 +327,11 @@ base/octopode1 SP_RECOMMENDED_OCTOPODE
 %compose gloves/claws
 %finish SP_RECOMMENDED_TROLL
 %start
-%compose base/vampire_f
-%compose body/animal_skin
-%compose hair/arwen
-%finish SP_RECOMMENDED_VAMPIRE
-%start
 %compose base/vine_stalker_green_f
 %compose body/animal_skin
 %finish SP_RECOMMENDED_VINE_STALKER
 %start
-%compose base/djinni_f
+%compose base/djinni_red_f
 %compose body/animal_skin
 %compose hair/part2_red
 %finish SP_RECOMMENDED_DJINNI
@@ -350,7 +341,6 @@ base/octopode1 SP_RECOMMENDED_OCTOPODE
 %finish SP_RECOMMENDED_METEORAN
 %start
 %compose base/coglin
-%compose body/animal_skin
 %compose hair/short_brown
 %finish SP_RECOMMENDED_COGLIN
 %syn LAST_RECOMMENDED_SPECIES
@@ -358,7 +348,8 @@ base/octopode1 SP_RECOMMENDED_OCTOPODE
 %sdir gui/backgrounds
 %texture disabled-fg
 enum:SP_RECOMMENDED_FELID SP_FELID
-enum:SP_RECOMMENDED_ARMATAUR SP_ARMATAUR
+enum:SP_RECOMMENDED_POLTERGEIST SP_POLTERGEIST
+enum:SP_RECOMMENDED_GALE_CENTAUR SP_GALE_CENTAUR
 enum:SP_RECOMMENDED_DEEP_ELF SP_DEEP_ELF
 enum:SP_RECOMMENDED_DEMIGOD SP_DEMIGOD
 enum:SP_RECOMMENDED_DEMONSPAWN SP_DEMONSPAWN
@@ -366,7 +357,6 @@ enum:SP_RECOMMENDED_BASE_DRACONIAN SP_DRACONIAN
 enum:SP_RECOMMENDED_FORMICID SP_FORMICID
 enum:SP_RECOMMENDED_BARACHI SP_BARACHI
 enum:SP_RECOMMENDED_GARGOYLE SP_GARGOYLE
-enum:SP_RECOMMENDED_GHOUL SP_GHOUL
 enum:SP_RECOMMENDED_GNOLL SP_GNOLL
 enum:SP_RECOMMENDED_HUMAN SP_HUMAN
 enum:SP_RECOMMENDED_KOBOLD SP_KOBOLD
@@ -377,10 +367,10 @@ enum:SP_RECOMMENDED_MUMMY SP_MUMMY
 enum:SP_RECOMMENDED_NAGA SP_NAGA
 enum:SP_RECOMMENDED_OCTOPODE SP_OCTOPODE
 enum:SP_RECOMMENDED_ONI SP_ONI
+enum:SP_RECOMMENDED_REVENANT SP_REVENANT
 enum:SP_RECOMMENDED_SPRIGGAN SP_SPRIGGAN
 enum:SP_RECOMMENDED_TENGU SP_TENGU
 enum:SP_RECOMMENDED_TROLL SP_TROLL
-enum:SP_RECOMMENDED_VAMPIRE SP_VAMPIRE
 enum:SP_RECOMMENDED_VINE_STALKER SP_VINE_STALKER
 enum:SP_RECOMMENDED_DJINNI SP_DJINNI
 enum:SP_RECOMMENDED_METEORAN SP_METEORAN

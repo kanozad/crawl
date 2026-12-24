@@ -44,9 +44,6 @@ function callback.tgw_kikubaaqudgha_zombify(data, triggerable,
     return
   end
 
-  -- Won't place the monster if there's a cloud there
-  dgn.delete_cloud(pt[1].x, pt[1].y)
-
   dgn.create_monster(pt[1].x, pt[1].y, "generate_awake human zombie")
   if you.see_cell(pt[1].x, pt[1].y) then
     crawl.god_speaks("Kikubaaqudgha", "The human rises from the dead!")
@@ -72,7 +69,7 @@ local tm = TriggerableFunction:new{
 tm:add_triggerer(DgnTriggerer:new{type="monster_dies", target="dreplica"})
 lua_marker('_', tm)
 }}
-KMONS:   h = generate_awake human never_corpse hp:12 ; nothing
+KMONS:   h = generate_awake att:neutral human never_corpse hp:12 ; nothing
 KFEAT:   h = .
 : if you.depth() > 4 then
 MONS:    burial acolyte, zombie

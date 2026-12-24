@@ -101,9 +101,9 @@ distracted or helpless creature, as well as the amount of extra damage dealt.
 %%%%
 Shields
 
-A high Shields skill helps you block melee attacks or projectiles (both magical
-and non-magical) with your equipped shield, and reduces their penalty to your
-evasion, attack speed and spellcasting success.
+A high Shields skill helps you block melee attacks or non-penetrating
+projectiles (both magical and non-magical) with your equipped shield, and
+reduces their penalty to your evasion, attack speed and spellcasting success.
 %%%%
 Unarmed Combat
 
@@ -158,6 +158,18 @@ that summoned beings do not leave corpses and give no experience when killed,
 and their equipment is as ephemeral as they are.
 
 Being skilled in Summonings increases the success rate and spell power of
+spells in this school. Many spells belong to a combination of several schools,
+in which case spellcasting success and power will depend on the average skill
+in these schools.
+%%%%
+Forgecraft
+
+Forgecraft is the art of shaping tangible objects out of magic. Forgecraft
+spells can construct a wide array of mechanical creatures that will fight
+alongside the caster, as well as create traps and barricades and even turn the
+physical resilience of one's armour into a weapon.
+
+Being skilled in Forgecraft increases the success rate and spell power of
 spells in this school. Many spells belong to a combination of several schools,
 in which case spellcasting success and power will depend on the average skill
 in these schools.
@@ -265,4 +277,3 @@ Shapeshifting enables the use of magical talismans to change oneself into other
 forms. Sufficient skill allows one to use more powerful forms without gravely
 damaging one's health. Being skilled in Shapeshifting also makes most forms
 somewhat stronger, in ways which vary between forms.
-%%%%

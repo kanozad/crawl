@@ -102,6 +102,17 @@ void check_character_edit_save()
     _die("No saved character named '" + edit_name + "' (or it is in use).");
 }
 
+// Gear and consumables are lettered separately.
+static const char *_category(int index)
+{
+    return index < MAX_GEAR ? "gear" : "consumable";
+}
+
+static string _letter(int index)
+{
+    return string(1, index_to_letter(index % MAX_GEAR));
+}
+
 static JsonNode *_string_array(const vector<string> &strings)
 {
     JsonNode *array = json_mkarray();
@@ -171,7 +182,7 @@ static void _export()
     add_number("dex", you.base_stats[STAT_DEX]);
     add_number("gold", you.gold);
     add_string("god", god_name(you.religion));
-    add_number("piety", you.piety);
+    add_number("piety", you.raw_piety);
 
     JsonNode *skills = json_mkobject();
     for (skill_type sk = SK_FIRST_SKILL; sk < NUM_SKILLS; ++sk)
@@ -209,8 +220,9 @@ static void _export()
         if (!item.defined())
             continue;
         JsonNode *entry = json_mkobject();
-        json_append_member(entry, "slot",
-                           json_mkstring(string(1, index_to_letter(item.link))));
+        json_append_member(entry, "category",
+                           json_mkstring(_category(item.link)));
+        json_append_member(entry, "slot", json_mkstring(_letter(item.link)));
         json_append_member(entry, "name",
                            json_mkstring(item.name(DESC_PLAIN, false, true)));
         json_append_member(entry, "quantity", json_mknumber(item.quantity));
@@ -400,9 +412,14 @@ static void _set_runes(const JsonNode *runes)
 
 static void _remove_item(int slot)
 {
-    for (int eq = EQ_FIRST_EQUIP; eq < NUM_EQUIP; ++eq)
-        if (you.equip[eq] == slot)
-            unequip_item(static_cast<equipment_type>(eq), false);
+    item_def &item = you.inv[slot];
+    if (item_is_equipped(item))
+    {
+        if (item.base_type == OBJ_TALISMANS)
+            _die("Leave your talisman's form before deleting it.");
+        // Take it off normally, but don't let that destroy it first.
+        unequip_item(item, false, false, false);
+    }
     dec_inv_item_quantity(slot, you.inv[slot].quantity);
 }
 
@@ -414,15 +431,21 @@ static void _change_item(const JsonNode *change)
         _die("An inventory change needs a slot.");
     const string letter = _string_value(slot_node, "slot");
 
+    string category = "gear";
+    if (const JsonNode *n = json_find_member(change, "category"))
+        category = _string_value(n, "category");
+    if (category != "gear" && category != "consumable")
+        _die("category must be \"gear\" or \"consumable\".");
+
     int slot = 0;
     while (slot < ENDOFPACK
-           && !(you.inv[slot].defined()
-                && letter == string(1, index_to_letter(slot))))
+           && !(you.inv[slot].defined() && category == _category(slot)
+                && letter == _letter(slot)))
     {
         ++slot;
     }
     if (slot == ENDOFPACK)
-        _die("No item in slot " + letter + ".");
+        _die("No " + category + " item in slot " + letter + ".");
     item_def &item = you.inv[slot];
 
     if (const JsonNode *remove = json_find_member(change, "remove"))
@@ -519,9 +542,15 @@ static void _import()
     {
         if (you_worship(GOD_NO_GOD))
             _die("A character with no god has no piety.");
-        const int piety = _int_value(n, "piety", 0, MAX_PIETY);
-        wizard_set_piety_to(piety, true);
-        if (you.piety != piety)
+        // At 0 piety the god would throw the character out.
+        const int piety = _int_value(n, "piety",
+                                     you_worship(GOD_XOM) ? 0 : 1, MAX_PIETY);
+        // Xom's mood isn't earned, so the normal piety functions skip it.
+        if (you_worship(GOD_XOM))
+            you.raw_piety = piety;
+        else
+            wizard_set_piety_to(piety, true);
+        if (you.raw_piety != piety)
             _die("This god doesn't allow that much piety.");
     }
 #else
@@ -537,7 +566,6 @@ static void _import()
         if (const JsonNode *n = find(stat_keys[i]))
         {
             you.base_stats[stats[i]] = _int_value(n, stat_keys[i], 1, 100);
-            you.stat_loss[stats[i]] = 0;
             notify_stat_change();
         }
 

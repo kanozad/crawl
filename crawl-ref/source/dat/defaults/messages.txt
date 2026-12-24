@@ -7,16 +7,18 @@ msc := message_colour
 # Really important messages
 #
 msc += $danger:drains you
-msc += $danger:feel drained
+msc += $danger:feel (heavily|very heavily|extremely) drained
 msc += $danger:strangely .*stable
 msc += $danger:curare-tipped.*hits you
 msc += $danger:Space warps( horribly)? around you
 msc += $danger:sense of stasis
 msc += $danger:clumsily bash
 msc += $danger:goes berserk!
-msc += $danger:The blast of calcifying dust hits you!
+msc += $danger:The blast of calcifying dust hits you
 msc += $danger:you are engulfed in calcifying dust
 msc += $danger:is moving more slowly
+msc += $danger:You turn into a( bat| filthy swine| sentient fungus)
+msc += $danger:You turn into a( tree| lump of jelly|n insubstantial wisp)
 # Don't recolour acquirement messages along with messages about invisible monsters.
 msc += lightgrey:Something appears (at your feet|before you)
 msc += $danger:^Something .* you
@@ -28,9 +30,15 @@ msc += $danger:place you under penance
 msc += $danger:cause instant excommunication
 msc += $danger:corrodes you
 msc += $danger:Your body becomes as fragile as glass
+msc += lightmagenta:malevolent force fills
+msc += lightmagenta:too known and too boring
 
 # Less urgent, but still significant messages
 #
+msc += $warning:feel drained
+msc += $warning:solemn chanting
+msc += $warning:hear.*funeral chant
+msc += $warning:funeral rites reach a fever pitch
 msc += $warning:distant snort
 msc += $warning:beating.*drum
 msc += $warning:drumbeats cease
@@ -38,13 +46,14 @@ msc += $warning:floor suddenly vibrates
 msc += $warning:a sudden draft
 msc += $warning:coins.*counted
 msc += $warning:tolling.*bell
+msc += $warning:notes of the bell
 msc += $warning:roar of battle
 msc += $warning:creaking.*portcullis
-msc += $warning:portcullis is probably
+msc += $warning:portcullis has been lowered
 msc += $warning:wave of frost
 msc += $warning:crackling.*melting
 msc += $warning:hiss.*sand
-msc += $warning:sound.*rushing water
+msc += $warning:sound.*rushing (water|sludge)
 msc += $warning:rusting.*drain
 msc += $warning:drain falling apart
 msc += $warning:heat about you
@@ -55,8 +64,11 @@ msc += $warning:crackle.*magical portal
 msc += $warning:distant wind
 msc += $warning:whistling.*wind
 msc += $warning:rapidly growing quiet
-msc += $warning:slides
+msc += $warning:slides (away|towards)
 msc += $warning:settles down
+msc += white:There is a(n entrance| portal| gateway) to.*on this level
+msc += white:caravan has stopped on this level
+msc += lightcyan:(There is|Found).*purified mutation catalyst
 
 msc += lightcyan:LOW MAGIC WARNING
 msc += $warning:no longer ripe
@@ -69,19 +81,14 @@ msc += $warning:Beware. you cannot shaft yourself on this level
 #
 msc += $boring:You start (resting|waiting)
 msc += $boring:Unknown command
-msc += $boring:disappears? in a (puff of smoke|burst of colours)
-msc += $boring:dissolves? into (sparkling lights|shadows)
-msc += $boring:(crumbles|melts) away
-msc += $boring:fades into mist
-msc += $boring:returns to the deep
-msc += $boring:shimmers and vanishes
-msc += $boring:turns back into a lifeless stick
+msc += $boring:blood churns to no real effect
 #
 msc += $boring:plain:miss(es)? (the|you|it)
 msc += $boring:but (do no|doesn't do any) damage
 msc += $boring:waved at by a branch
 msc += $boring:lunges up near
 msc += $boring:is recalled by Beogh
+msc += $boring:finishes recrystalising
 
 # Ignore Uskayaw *** and **** power loss messages by default; they're spammy.
 msc += mute:Uskayaw will no longer force your foes to helplessly watch your dance\.
@@ -102,6 +109,10 @@ force_more_message += You rejoin the land of the living
 force_more_message += You cannot cast spells when silenced
 force_more_message += This is a scroll of acquirement
 force_more_message += create your gizmo
+force_more_message += malevolent force fills
+force_more_message += malevolence running through your instability
+force_more_message += You feel space start to destabilise
+force_more_message += You feel the winds around you beginning to shift
 
 ## Zot is coming!
 force_more_message += You have lingered too long
@@ -110,22 +121,18 @@ force_more_message += Zot has nearly found you
 force_more_message += Zot already knows
 force_more_message += Zot's attention fixes on you
 force_more_message += Zot's power touches on you
+force_more_message += You feel the power of Zot begin to gather
 
 ## Reduce chance of draining because flight or form runs out:
 force_more_message += ^Careful!
 
 # Announcements of timed portal vaults:
 force_more_message += interdimensional caravan
-force_more_message += distant snort
-force_more_message += roar of battle
-force_more_message += wave of frost
-force_more_message += hiss of flowing sand
-force_more_message += sound of rushing water
-force_more_message += oppressive heat about you
-force_more_message += crackle of arcane power
-force_more_message += hear a distant wind
+force_more_message += There is a(n entrance| portal| gateway) to.*on this level
+force_more_message += Beware! This is a limited time offer
 
 # Religion
+force_more_message += warns you to remove
 force_more_message += press .* to convert to Beogh
 force_more_message += welcomes you( back)?!
 force_more_message += You have lost your religion
@@ -135,6 +142,7 @@ force_more_message += is wielding.*distortion
 # dancing weapons require special handling...
 force_more_message += there is a.*distortion
 force_more_message += of distortion comes into view
+force_more_message += encounter a dancing.* distortion
 
 # Banishment
 force_more_message += You are cast into the Abyss
@@ -146,6 +154,10 @@ force_more_message += You are slowing down
 
 # Sleep
 force_more_message += You fall asleep
+
+# Banes
+force_more_message += befalls you\.
+force_more_message += upon you is lifted
 
 # Abyss exits and rune
 force_more_message += Found a gateway leading out of the Abyss
@@ -182,10 +194,19 @@ force_more_message += believes you are ready to make a new sacrifice
 force_more_message += may now remember your ancestor
 force_more_message += deals you some cards
 force_more_message += deal. but finds you have enough
-force_more_message += partake of a vision and a curse
+force_more_message += chain yourself with knowledge
 force_more_message += allow you to induct
+force_more_message += will allow you to brand your body
+force_more_message += grow incredibly long
+force_more_message += Xom locks all of
 
 force_more_message += Beogh speaks to you:
+
+# Xom doing things you really shouldn't miss
+force_more_message += is forced to slowly start .* word of recall
+
+# Crucible exit notification
+force_more_message += Makhleb acknowledges your contrition
 
 # Show passwall message while still in the starting position
 force_more_message += You finish merging with the rock

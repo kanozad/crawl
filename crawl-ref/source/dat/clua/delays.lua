@@ -121,7 +121,7 @@ function rr_add_message(s, v, mode)
         end
     else
         local entry = { filter = filter, value = v }
-        local position = table.getn(g_rr_ignored) + 1
+        local position = #g_rr_ignored + 1
         if mode > 1 then
             position = 1
         end
@@ -182,7 +182,7 @@ function rr_add_monster(mons_table, s, mode)
             end
         end
     else
-        local position = table.getn(mons_table[1]) + 1
+        local position = #(mons_table[1]) + 1
         if mode > 1 then
             position = 1
         end
@@ -219,7 +219,7 @@ function rr_add_monsters(key, value, mode)
     end
 end
 
-function ch_mon_is_safe(mon, default_is_safe, moving, dist)
+function ch_mon_is_safe(mon_name, default_is_safe, moving, dist)
     if default_is_safe then
         return true
     end
@@ -236,7 +236,7 @@ function ch_mon_is_safe(mon, default_is_safe, moving, dist)
             local m        = mons_table[1][i]
             local min_dist = mons_table[2][i]
 
-            if m:matches(mon:desc()) then
+            if m:matches(mon_name) then
                 return min_dist <= dist
             end
         end
@@ -254,7 +254,7 @@ function ch_mon_is_safe(mon, default_is_safe, moving, dist)
         local m        = mons_table[1][i]
         local min_dist = mons_table[2][i]
 
-        if m:matches(mon:desc()) then
+        if m:matches(mon_name) then
             return min_dist <= dist
         end
     end

@@ -269,7 +269,7 @@ Willpower
 
 Size
   Different species have different sizes: Spriggans and Felids are very small;
-  Kobolds are small; Oni and Trolls are large; Nagas and Armataurs are large
+  Kobolds are small; Oni and Trolls are large; Nagas and Gale Centaurs are large
   with a medium torso; all other species are medium-sized. Many talismans will
   change your size. Size affects your evasion: the smaller your character, the
   more evasive it is. On the other hand, characters of larger than medium size
@@ -379,9 +379,8 @@ that most monsters adjacent to you will follow when you change levels; this
 holds both for hostile and allied monsters. Notable exceptions are zombies
 and other mindless undead, who are too stupid to properly operate stairs.
 
-When taking stairs with an unknown destination, you are guaranteed a chance to
-move before any adjacent monsters. When taking stairs that you've already seen
-the other side of, monsters will be alert and get a chance to move before you.
+When taking stairs, you are guaranteed a chance to act before any monsters on
+the other side that you have not previously encountered.
 
 If you ascend an up staircase on level one, you will leave the dungeon forever;
 if you are carrying the magical Orb of Zot, you win the game by doing this.
@@ -708,9 +707,9 @@ adventures, how they are displayed, and what commands there are to use them:
 /        wands          (use 'V' to evoke, 'Q' to quiver)
 =        rings          (use 'P'ut on and 'R'emove)
 "        amulets        (use 'P'ut on and 'R'emove)
-\|       staves         (use 'w'ield)
+\|        staves         (use 'w'ield)
 :        spellbooks     (use 'M'emorise and 'z'ap, 'Q' to quiver)
-%        talismans      (use 'V' to evoke)
+%        talismans      (use 'P'ut on and 'R'remove)
 }        miscellaneous  (use 'V' to evoke, 'Q' to quiver)
 $        gold           (use 'g' to pick up)
 =======  =============  ================================================
@@ -949,10 +948,10 @@ Talismans allow their user to shift into a different form. Entering or leaving
 a form with a talisman requires a brief period of concentration, but otherwise,
 forms last until the user chooses to leave them.
 
-More powerful talismans require some amount of Shapeshifting skill, without
-which a user will find their maximum health reduced until they leave the form.
-Shapeshifting skill also increases other benefits provided by talismans' forms,
-though weaker talismans have a limit to how helpful skill can be.
+Most talismans require some amount of Shapeshifting skill, without which a user
+will find their maximum health reduced until they leave the form. Shapeshifting
+skill also increases other benefits provided by talismans' forms, though weaker
+talismans have a limit to how helpful skill can be.
 
 { Miscellaneous
 ========================================
@@ -1022,9 +1021,10 @@ There are many skills related to magic, the principal one being Spellcasting.
 Spellcasting determines the number of Magic Points available; it also helps to
 cast any spell, though less so than schools associated with a spell. Next, there
 are several general magical schools (Conjuration, Hexes, Summoning, Necromancy,
-Translocation and Alchemy) as well as several elemental schools (Fire, Ice, Air
-and Earth). A particular spell can belong to up to three schools. Being skilled
-in a spell's schools improves the casting chance and the power of that spell.
+Forgecraft, Translocation and Alchemy) as well as several elemental schools
+(Fire, Ice, Air and Earth). A particular spell can belong to up to three
+schools. Being skilled in a spell's schools improves the casting chance and the
+power of that spell.
 
 Spells are stored in books, which you will occasionally find in the dungeon.
 Once you have picked up a book and added its contents to your spell library, you
@@ -1159,11 +1159,10 @@ as a single mutation.
 
 Miscasting spells will cause magical contamination, which in turn can cause
 mutations if too much contamination is accrued at once. Certain powerful
-magical effects or spells (such as 'Invisibility' and 'Irradiate') also cause
-contamination as a side-effect even when successful. A single use of these
-effects is safe on its own, but multiple uses in short succession, or usage with
-existing contamination from other sources can cause dangerous levels of
-contamination.
+magical spells (such as 'Irradiate') also cause contamination as a side-effect
+even when successful. A single use of these effects is safe on its own, but
+multiple uses in short succession, or usage with existing contamination from
+other sources can cause dangerous levels of contamination.
 
 Mutations from magical contamination are almost always harmful. Mutations can
 also be caused by specific potions or by spells cast by powerful enemies found
@@ -1538,19 +1537,22 @@ the player to set aside many aspects of the game while still developing a
 strong character.
 
 
-Mountain Dwarves (MD)
+Gnolls (Gn)
+  Gnolls are a species of caniform humanoids originally hailing from the arid
+  deserts and grasslands of the east. In recent history they have become
+  unusually attracted to the Dungeon, establishing tribes around and even
+  inside of it. Unfortunately their long stay in the Dungeon has exposed their
+  somewhat fragile minds to excessive amounts of its magic.
 
-  Mountain Dwarves are stout and hardy folk, adept at fighting with axes and
-  blugeoning weapons, though lacking the dexterity to excel at other forms of
-  combat. Their reserves of magic are somewhat poor, though they still make
-  passable spellcasters, and their connection with the blood of the earth gives
-  them a particular talent at fire and earth magics. Their spell success is
-  significantly less encumbered by armour than other species.
+  On the one hand, their bizarrely altered brains now have incredible
+  proficiency at learning every skill. On the other, these same alterations
+  have rendered Gnolls incapable of selective learning. They learn all skills
+  at the same time, so are generally unable to specialise in any one thing.
 
-  They are superlative artisans and smiths, employed in ancient times by even the
-  gods themselves, and this spiritual history makes them exceptional at invoking
-  divine aid. They can even use enchantment scrolls to improve artefacts that
-  would be beyond the understanding of any other species.
+  In order to survive with this limitation, Gnolls use their universal
+  knowledge to take advantage of every resource they find in the Dungeon. They
+  also have a knack for finding items, allowing them to easily locate the
+  Dungeon's hidden treasures.
 
 Minotaurs (Mi)
   The Minotaurs are a species of hybrids, possessing Human bodies with bovine
@@ -1584,15 +1586,28 @@ Merfolk (Mf)
 
 Gargoyles (Gr)
   A cross between ordinary stone gargoyles and living beings, Gargoyles are
-  hideous humanoids with an affinity to rock. They have low health, but large
-  amounts of innate armour which increases further as they gain levels. They
-  eventually gain the ability to fly.
+  hideous humanoids with an affinity to earth magic. They have low health, but
+  large amounts of innate armour which increases further as they gain levels.
+  They eventually gain the ability to fly.
 
   Gargoyles' partially living form grants them immunity to poison, as well as
   resistance to electricity, and protection from some effects of necromancy.
   Their natural armour makes them strong melee fighters, and they are naturally
   skilled with blunt weapons and in unarmed combat. They can also be exceptional
   earth-based conjurers.
+
+Mountain Dwarves (MD)
+  Mountain Dwarves are stout and hardy folk, adept at fighting with axes and
+  blugeoning weapons, though lacking the dexterity to excel at other forms of
+  combat. Their reserves of magic are somewhat poor, though they still make
+  passable spellcasters, and their connection with the blood of the earth gives
+  them a particular talent at fire and earth magics. Their spell success is
+  significantly less encumbered by armour than other species.
+
+  They are superlative artisans and smiths, employed in ancient times by even the
+  gods themselves, and this spiritual history makes them exceptional at invoking
+  divine aid. They can even use enchantment scrolls to improve artefacts that
+  would be beyond the understanding of any other species.
 
 Draconians (Dr)
   Draconians are Human-dragon hybrids: humanoid in form and approximately
@@ -1631,34 +1646,16 @@ Deep Elves (DE)
    melee combat and physical defence, although they are capable at using bows
    and other ranged weapons.
 
-Armataurs (At)
-  The Armataurs are a large, scaled mammalian species, walking on four feet
-  and swinging a powerful tail behind them. Their elephant-back armies
-  terrorise the lands outside the Dungeon.
+Barachim (Ba)
+  Barachim are an amphibious humanoid species, spawned at the dawn of time as
+  servants for the gods. Inevitably, they rebelled and fled into the mortal
+  world; but even uncounted years later, the darkness still flees at their
+  approach, remembering those who they once served.
 
-  Armataurs instinctively roll when moving toward foes, getting a free move and
-  regenerating magic. They have great aptitudes with armour and shields, though
-  their body shape reduces the protection offered by body armour early on. At
-  higher levels they also regenerate both health and magic when rolling, making
-  them truly resilient.
-
-Gnolls (Gn)
-  Gnolls are a species of caniform humanoids originally hailing from the arid
-  deserts and grasslands of the east. In recent history they have become
-  unusually attracted to the Dungeon, establishing tribes around and even
-  inside of it. Unfortunately their long stay in the Dungeon has exposed their
-  somewhat fragile minds to excessive amounts of its magic.
-
-  On the one hand, their bizarrely altered brains now have incredible
-  proficiency at learning every skill. On the other, these same alterations
-  have rendered Gnolls incapable of selective learning. They learn all skills
-  at the same time, so are generally unable to specialise in any one thing.
-
-  In order to survive with this limitation, Gnolls use their universal
-  knowledge to take advantage of every resource they find in the Dungeon. They
-  also have powerful noses adapted to the Dungeon's scents, allowing them to
-  easily locate where treasures lay hidden.
-
+  Barachim's most remarkable trait is their grossly overmuscled legs, which
+  allow them to leap great distances. When not leaping, they are somewhat
+  slow-moving, and the long sight-lines that their heritage creates can be a
+  major disadvantage, but they can master almost any skill.
 
 Intermediate Species
 ====================
@@ -1727,18 +1724,28 @@ Spriggans (Sp)
   armour. They cannot wield large weapons, and even most smaller weapons require
   both hands to be wielded by a Spriggan.
 
-Ghouls (Gh)
-  Ghouls are horrible undead creatures that sleep in their graves for years on
-  end, only to rise and stalk the living. Slain foes heal these monstrous
-  beings as they feast on the macabre energies released.
+Revenants (Re)
+  Revenants are skeletal undead, created when an individual dies to violent
+  magic without being mourned or remembered. They rise with fragmentary
+  recollections of their former life and an all-consuming hunger to claw back
+  that existence which the world forgot.
 
-  They learn most skills slowly, although they make decent unarmed fighters
-  with their claws. Due to their contact with the grave they can also learn to
-  use ice, earth, and necromantic magic without too many difficulties.
+  So powerful is this drive which animates them that they can actually rip the
+  very existence from others, tearing fragments of souls and memories and even
+  the fundamental essence of inanimate objects and turning them into fuel for
+  the unholy fire that forever flickers upon their form.
 
-  Like other undead, ghouls are naturally immune to poisons, negative energy
-  and torment; have little warmth left to be affected by cold; and are not
-  susceptible to mutations.
+  Their nature makes them uniquely skilled at wielding destructive magic;
+  while their reserves of magical energy are poor and their aptitudes
+  unremarkable (aside from an affinity for ice, earth, and necromantic magic),
+  they can channel damage-dealing spells through their claws, allowing them to
+  perform melee attacks at the same time as they cast spells. They can even burn
+  away the memories they have collected to briefly empower their magic and allow
+  them to cast unhindered by armour.
+
+  Beyond this, they are sturdy and skilled at using their claws in unarmed
+  combat, and possess the same immunity to poison, negative energy, and torment
+  that all undead share, as well as a resistance to cold.
 
 Tengu (Te)
   The Tengu are an ancient and feared species of bird-people with a legendary
@@ -1756,8 +1763,8 @@ Tengu (Te)
 Oni (On)
   Oni are large, rowdy creatures who love a good fight. They are exceptionally
   strong and robust, and their fondness for drink allows them to heal twice as
-  much from healing potions and even perform free melee swings around themselves
-  while they chug them.
+  much from healing potions and gain twice as much magic from magic potions.
+  They also perform free melee swings around themselves while they chug potions.
 
   They are proficient with most melee weapons and forms of magic, but lack the
   dexterity or inclination to use ranged weapons or magical devices well. They
@@ -1765,26 +1772,6 @@ Oni (On)
 
   Their large size prevents them from wearing most forms of armour, and are poor
   at dodging, relying on their enormous bulk to survive battles instead.
-
-Barachim (Ba)
-  Barachim are an amphibious humanoid species, spawned at the dawn of time as
-  servants for the gods. Inevitably, they rebelled and fled into the mortal
-  world; but even uncounted years later, the darkness still flees at their
-  approach, remembering those who they once served.
-
-  Barachim's most remarkable trait is their grossly overmuscled legs, which
-  allow them to leap great distances. When not leaping, they are somewhat
-  slow-moving, and the long sight-lines that their heritage creates can be a
-  major disadvantage, but they can master almost any skill.
-
-Advanced Species
-================
-
-*Advanced* species have some substantial weaknesses, and/or add multiple complex
-new mechanics to gameplay. This category includes several species that
-experienced players may not find difficult per se, but that may require quite
-a bit of experience to adapt to. It also includes species that are just
-plain difficult, such as Mummies.
 
 Coglins (Co)
    Unlike most of their goblin kin, Coglins augment their tiny frames with
@@ -1804,6 +1791,28 @@ Coglins (Co)
    that spirits of steel and sandalwood come to rest within every thing that
    draws blood, slowly and carefully re-attuning their exoskeletons to those
    spirits whenever they wield or remove weapons. Never scorn the spirits!
+
+Advanced Species
+================
+
+*Advanced* species have some substantial weaknesses, and/or add multiple complex
+new mechanics to gameplay. This category includes several species that
+experienced players may not find difficult per se, but that may require quite
+a bit of experience to adapt to. It also includes species that are just
+plain difficult, such as Mummies.
+
+Gale Centaur (GC)
+  Gale Centaurs are hardy hybrids with the lower body of a horse and the torso
+  of a human. Distant descendants of the Four Winds, they can stampede swiftly
+  towards enemies in battle and trample entire groups of them backward. As they
+  become more experienced, one of the Four Winds will further augment their
+  combat prowess based on the skills they have trained the most.
+
+  Their lineage gives them an excellent affinity for air and translocations
+  magic as well as invocations. Their defensive aptitudes are solid, though
+  their size impairs their evasion and unusual body shape reduces the benefit
+  they get from heavy armour. They learn many other skills slowly, but the
+  strength of their winds make them a force to be reckoned with nonetheless.
 
 Vine Stalkers (VS)
   Limber in shape, Vine Stalkers are anthropomorphic masses of thick vines.
@@ -1826,16 +1835,26 @@ Vine Stalkers (VS)
   reserves start to run low, thus replenishing their shroud of magic and their
   spells' fuel with each voracious bite.
 
-Vampires (Vp)
-  Vampires are an undead species, with the ability to shift between bloodless
-  and alive forms at will. Bloodless Vampires can heal themselves by drinking
-  the blood of the living in combat, and have the traits of the undead (immunity
-  to poisons, negative energy and torment, and resistance to damage from cold),
-  but are much less resilient and cannot regenerate health when monsters are in
-  sight. On the other hand, a Vampire full with blood will regenerate very
-  quickly, but will lose all undead powers. Upon growing, they learn to
-  transform from their bloodless form into a fast-moving bat. Unlike other
-  undead species, they may be mutated normally at all times.
+Poltergeists (Po)
+  Poltergeists are undead spirits who delight in causing trouble for the living.
+  Completely incorporeal, they interact with the physical world by possessing
+  small objects and making them fly through the air. They can use this to
+  fight with weapons as well as the living do, as well as gain the protective
+  benefits of many different hats, boots, gloves, and cloaks at once, though
+  body armour is too large for them to manipulate in this fashion. At higher
+  levels of experience, they can even control these possessed objects
+  at a distance from time to time, harassing their foes with a barrage of
+  unruly armour.
+
+  Their superlative aptitude for both stealth and hexes make them powerful
+  enchanters, and they are adequate at most other forms of magic, though they
+  struggle with conjurations. They are adept with short blades, if a little
+  below average with heavier weapons, and their lack of a physical body makes
+  them terrible at unarmed combat. The same power they used to possess objects
+  makes them natural experts at throwing.
+
+  Finally, their nature as spirits of bad luck also grants them temporary AC
+  whenever they inflict maladies upon their enemies.
 
 Demigods (Dg)
   Demigods are mortals with some divine or angelic ancestry, however distant.
@@ -1878,10 +1897,10 @@ Nagas (Na)
   invisible creatures, and have tough skin, but their tails are relatively slow
   and cannot move them around as quickly as can other creatures' legs (this only
   affects their movement rate; all other actions are at normal speed). Like
-  Armataurs, their body shape also prevents them from gaining full protection
-  from body armour. A Naga's biggest forte is stealth: Nagas are very good at
-  moving unnoticed. Their tails eventually grow strong enough to constrict
-  their foes in combat.
+  Gale Centaurs, their body shape also prevents them from gaining full
+  protection from body armour. A Naga's biggest forte is stealth: Nagas are very
+  good at moving unnoticed. Their tails eventually grow strong enough to
+  constrict their foes in combat.
 
   Nagas can spit poison; the accuracy and damage of this poison increases with
   the Naga's experience level.
@@ -1938,12 +1957,13 @@ Draconian types
 
 Red Draconians
   feel at home in fiery surroundings. They are bad with ice magic but very
-  proficient with fire. Their scorchingly hot breath will leave a lingering
-  cloud of flame.
+  proficient with fire. They can breathe highly combustible embers which
+  cause a fiery explosion whenever they hit a foe.
 
 White Draconians
-  stem from frost-bitten lands, and are naturally resistant to frost. Their
-  breath is piercing cold. They are versed in ice magic, but bad at fire.
+  stem from frost-bitten lands, and are naturally resistant to frost. They
+  breathe piercing cold which encases anything it kills in a solid block of
+  ice. They are versed in ice magic, but bad at fire.
 
 Green Draconians
   are used to venomous surroundings and breathe clouds of mephitic vapours. They
@@ -1951,30 +1971,35 @@ Green Draconians
   magic realms. Later on, they will develop a poisonous stinger.
 
 Yellow Draconians
-  have a sulphurous breath full of corrosive acid, and later gain an acidic bite
-  attack. They are acid resistant, too.
+  have a sulphurous breath full of corrosive acid, and are naturally acid
+  resistant. Their knowledge of corrosion makes them especially good in the
+  maintenance of Forgecraft machinery. Later on, they gain an acidic bite
+  attack.
 
 Grey Draconians
-  have no breath weapon, but their bodies are adapted to the water, allowing
-  them to swim. They are proficient with earth magic but bad with air magic, and
-  they also have harder scales than other Draconians.
+  can breathe torrents of mud which impede the movement and attacks of
+  non-flying enemies. They are proficient with earth magic but bad with air
+  magic. Later on, iron fuses onto their scales to make them hardier than
+  other Draconians.
 
 Black Draconians
-  can unleash huge electrical discharges, and are naturally insulated. They are
-  good at air magic but feel cumbersome with earth magic. Their wings will
+  can unleash arcing electrical discharges, and are naturally insulated. They
+  are good at air magic but feel cumbersome with earth magic. Their wings will
   eventually grow larger, which allows them to fly when combined with their
   natural skill with air magic.
 
 Purple Draconians
   are highly adapted to all spellcasting in general, and to hexes in
   particular. They are a bit better at evoking things than most other
-  Draconians. They can breathe dispelling energy which strips those it hits of
-  their enchantments, and are naturally stronger-willed than other draconians.
+  Draconians. They can breathe dispelling energy which strips those it hits
+  of enchantments and impairs their spellcasting. They are stronger-willed
+  than other draconians, and later on, they gain resistance to both external
+  mana draining and to enchantment stripping.
 
 Pale Draconians
   are better at air and fire magic, and have no deficiencies in other schools.
-  They breathe steam and, like their Purple cousins, have a slight advantage at
-  Evocations.
+  They breathe sight-obscuring steam and, like their Purple cousins, have a
+  slight advantage at Evocations.
 
 ****************************************
 2. List of character backgrounds
@@ -2001,7 +2026,7 @@ Warriors are experienced at using physical weapons and defending themselves.
 
 Fighters
   Fighters usually start with a good weapon of their choice, a suit of medium
-  armour, a shield, and a potion of might.
+  armour, a shield, and two potions of might.
 
 Gladiators
   The Gladiator has been trained to fight in the ring. They start with a good
@@ -2016,7 +2041,8 @@ Monks
 
 Hunters
   The Hunter is a type of fighter who specialises in missile weapons. A Hunter
-  starts with a shortbow, a scroll of butterflies, and a set of leathers.
+  starts with a shortbow, two scrolls of poison, a scroll of butterflies, an
+  leather armour.
 
 Brigands
   A Brigand is a shady character who is especially good at killing, using
@@ -2057,11 +2083,6 @@ Artificers
   help them through the early Dungeon. Wands have a limited number of uses,
   though, so they'll want to upgrade from their club ASAP.
 
-Shapeshifters
-  Shapeshifters use talismans to shift their body into different forms,
-  granting them uncanny power but making them unable to use some items.
-  They enter the dungeon with two talismans and a potion of lignification.
-
 Wanderers
   Wanderers are "jacks-of-all-trades, masters of none". They start the game
   with a random assortment of skills, items, and maybe spells.
@@ -2071,6 +2092,31 @@ Delvers
   surface of the Dungeon. They're equipped with a wide variety of magical escape
   tools, and are well advised to use them to travel to earlier dungeon floors as
   quickly as possible.
+
+Metamorph backgrounds
+=====================
+
+Metamorphs use talismans to transform their bodies, giving them a variety of
+strange and unique power, but often limiting the equipment they can wear.
+
+Shapeshifters
+  Shapeshifters are melee combatants, trained in unarmed combat and capable of
+  eventually transforming into a variety of bestial forms. They enter the
+  dungeon with some flux baubles, a potion of lignification, and quill and
+  protean talismans - the latter of which will only reveal its true form as they
+  gain Shapeshifting skill.
+
+Stalkers
+  Stalkers are clever metamorphs who specialise in forms which improve their
+  subterfuge, allowing them to dispatch distracted enemies or debilitate them
+  with noxious clouds. They start with a dagger, some centipede baubles, and
+  gecko and mist talismans.
+
+Mystics
+  Mystics are esoteric mages who use talismans to augment their magical
+  abilities in unique ways. They start with a selection of spells that draw upon
+  the four elements, as well as vision and jade talismans, and a potion of
+  magic.
 
 Warrior-mage backgrounds
 ========================
@@ -2083,13 +2129,13 @@ Warpers
   Warpers specialise in translocation magic, and are experts in travelling long
   distances and positioning themselves precisely and use this to their advantage
   in melee or missile combat. They start with a scroll of blinking, a selection
-  of translocation spells, some dispersal darts, a simple weapon of their choice,
+  of translocation spells, some disjunction darts, a simple weapon of their choice,
   and leather armour.
 
 Hexslinger
   Hexslingers use debilitating spells to assist their ranged attacks. They
   begin the game with a sling, some spells to support its use, a scroll of
-  poison to keep foes at a distance, and a robe.
+  fear to use in a pinch, and a robe.
 
 Enchanters
   The Enchanter specialises in the subtle art of hexes. Instead of directly
@@ -2107,8 +2153,8 @@ Mage backgrounds
 
 A mage is not an available character background by itself, but a type of
 background, encompassing Hedge Wizards, Conjurers, Summoners, Necromancers,
-various Elementalists and Alchemists. Mages are the best at using magic.
-Among other things, they start with a robe, a potion of magic, and spells
+Forgewrights, various Elementalists and Alchemists. Mages are the best at using
+magic. Among other things, they start with a robe, a potion of magic, and spells
 which should see them through the first several levels of the Dungeon.
 
 Hedge Wizards
@@ -2132,6 +2178,11 @@ Necromancers
   The Necromancer is a magician who specialises in the less pleasant side of
   magic. Necromantic spells are a varied bunch, but many involve some degree of
   risk or harm to the caster.
+
+Forgewright
+ The Forgewright specialises in the creation of magical constructs, ranging from
+ simple weapons to elaborate and powerful golems. Many of their creations
+ benefit from fighting alongside them.
 
 Elementalists
   Elementalists are magicians who specialise in one of the four types of
@@ -2213,7 +2264,7 @@ command to target a specific monster with a reaching attack, or use Autofight
 
 Finally, Unarmed Combat skill increases the accuracy, damage, and speed of
 attacks made while unarmed. Note that most auxiliary attacks, such as an
-Armataur's tail-slap or a Minotaur's headbutt, are not affected by Unarmed
+Draconian's tail-slap or a Minotaur's headbutt, are not affected by Unarmed
 Combat. The only exception is the off-hand punch attack granted by using
 neither weapon nor shield, which Unarmed Combat makes somewhat more effective.
 
@@ -2950,6 +3001,12 @@ commands:
 !d
   Prompt before dropping this item.
 
+!e
+  Prompt before equipping this item.
+
+!u
+  Prompt before unequipping this item.
+
 !q
   Prompt before quaffing this item.
 
@@ -2993,7 +3050,8 @@ commands:
   Prompt before explicitly quivering this item. Entails =F,=f.
 
 =R
-  Do not offer to swap out this ring if another one can be removed instead.
+  Do not offer to swap out this piece of equipment if another one could be
+  removed instead.
 
 !D
   Prompt before performing an action that might destroy this item. It won't

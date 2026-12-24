@@ -35,9 +35,11 @@
 #include "describe.h"
 #include "directn.h"
 #include "dlua.h"
+#include "duration-data.h"
 #include "end.h"
 #include "errors.h"
 #include "explore-greedy-options.h"
+#include "explore-stop-options.h"
 #include "files.h"
 #include "game-options.h"
 #include "ghost.h"
@@ -47,6 +49,7 @@
 #include "jobs.h"
 #include "kills.h"
 #include "libutil.h"
+#include "longwalk-range-mode.h"
 #include "macro.h"
 #include "mapdef.h"
 #include "maps.h"
@@ -64,6 +67,7 @@
 #include "spl-util.h"
 #include "stash.h"
 #include "state.h"
+#include "status.h"
 #include "stringutil.h"
 #include "syscalls.h"
 #include "tags.h"
@@ -89,9 +93,7 @@
 #include <shlobj.h>
 #elif defined(TARGET_OS_MACOSX)
 extern char **NXArgv;
-#ifndef DATA_DIR_PATH
 #include <unistd.h>
-#endif
 #elif defined(UNIX) || defined(TARGET_COMPILER_MINGW)
 #include <unistd.h>
 #endif
@@ -130,6 +132,7 @@ static bool _force_allow_explore();
 static species_type _str_to_species(const string &str);
 static sound_mapping _interrupt_sound_mapping(const string &s);
 static pair<text_pattern,string> _slot_mapping(const string &s);
+static pair<string, char> _consumable_mapping(const string &s);
 
 #ifdef USE_TILE
 static tag_pref _str_to_tag_pref(const string &opt)
@@ -178,6 +181,30 @@ mlc_mapping::mlc_mapping(const string &s)
                      thesplit[0].c_str());
     }
 }
+
+#ifdef USE_TILE
+colour_remapping::colour_remapping(const string &s)
+{
+    vector<string> thesplit = split_string(":", s, true, true, 1);
+    const int scolour = thesplit.size() == 1 ? -1 : str_to_colour(thesplit[0]);
+
+    // let -1 for "" through
+    if ((scolour >= 16 || scolour < 0) && (thesplit.size() > 1 && !thesplit[0].empty()))
+    {
+        mprf(MSGCH_ERROR, "Options error: Bad custom_text_colours key: '%s'",
+            thesplit[1].c_str());
+        return;
+    }
+
+    colour_index = scolour;
+    colour_def = str_to_tile_colour(thesplit[1]);
+    if (colour_index == NUM_TERM_COLOURS)
+    {
+        mprf(MSGCH_ERROR, "Bad custom_text_colours: %s\n",
+                     thesplit[0].c_str());
+    }
+}
+#endif
 
 static bool _first_less(const pair<int, int> &l, const pair<int, int> &r)
 {
@@ -405,11 +432,7 @@ const vector<GameOption*> game_options::build_options_list()
 #endif // else case of defined(DGAMELAUNCH)
 
         new BoolGameOption(SIMPLE_NAME(autopickup_starting_ammo), true),
-        new MultipleChoiceGameOption<int>(
-            autopickup_on, {"default_autopickup"},
-            1,
-            {{"true", 1}, // XX this would be better as an enum
-             {"false", 0}}, true),
+        new BoolGameOption(autopickup_on, {"default_autopickup"}, true),
         new StringGameOption(SIMPLE_NAME(game_seed), "", false,
             [this]() {
                 // special handling because of the large type.
@@ -444,10 +467,14 @@ const vector<GameOption*> game_options::build_options_list()
         new BoolGameOption(easy_unequip,
                            { "easy_unequip", "easy_armour", "easy_armor" },
                            true),
-        new BoolGameOption(SIMPLE_NAME(equip_unequip), false),
+        new BoolGameOption(SIMPLE_NAME(equip_unequip), true),
         new BoolGameOption(SIMPLE_NAME(jewellery_prompt), false),
         new BoolGameOption(SIMPLE_NAME(easy_door), true),
         new BoolGameOption(SIMPLE_NAME(warn_hatches), false),
+        new BoolGameOption(SIMPLE_NAME(warn_contam_cost), true),
+        new BoolGameOption(SIMPLE_NAME(show_invis_targeter), true),
+        new BoolGameOption(SIMPLE_NAME(show_resist_percent), true),
+        new BoolGameOption(SIMPLE_NAME(always_show_doom_contam), false),
         new BoolGameOption(SIMPLE_NAME(enable_recast_spell), true),
         new BoolGameOption(SIMPLE_NAME(auto_hide_spells), false),
         new BoolGameOption(SIMPLE_NAME(blink_brightens_background), false),
@@ -487,16 +514,13 @@ const vector<GameOption*> game_options::build_options_list()
         new BoolGameOption(SIMPLE_NAME(always_show_exclusions), true),
         new BoolGameOption(SIMPLE_NAME(note_all_skill_levels), false),
         new BoolGameOption(SIMPLE_NAME(note_skill_max), true),
+        new BoolGameOption(SIMPLE_NAME(note_starting_skills), false),
         new BoolGameOption(SIMPLE_NAME(note_xom_effects), true),
         new BoolGameOption(SIMPLE_NAME(note_chat_messages), false),
         new BoolGameOption(SIMPLE_NAME(note_dgl_messages), true),
         new StringGameOption(SIMPLE_NAME(user_note_prefix), "", true),
         new BoolGameOption(SIMPLE_NAME(clear_messages), false),
-#ifdef DEBUG
         new BoolGameOption(SIMPLE_NAME(show_more), false),
-#else
-        new BoolGameOption(SIMPLE_NAME(show_more), true),
-#endif
         new BoolGameOption(SIMPLE_NAME(small_more), false),
         new BoolGameOption(SIMPLE_NAME(pickup_thrown), true),
         new BoolGameOption(SIMPLE_NAME(drop_disables_autopickup), false),
@@ -526,6 +550,7 @@ const vector<GameOption*> game_options::build_options_list()
                         set_menu_sort(frag);
             }),
         new BoolGameOption(SIMPLE_NAME(bad_item_prompt), true),
+        new BoolGameOption(SIMPLE_NAME(show_paged_inventory), true),
         new MultipleChoiceGameOption<slot_select_mode>(
             SIMPLE_NAME(assign_item_slot),
             SS_FORWARD,
@@ -534,6 +559,9 @@ const vector<GameOption*> game_options::build_options_list()
         new BoolGameOption(SIMPLE_NAME(dos_use_background_intensity), true),
         new BoolGameOption(SIMPLE_NAME(explore_greedy), true),
         new BoolGameOption(SIMPLE_NAME(explore_auto_rest), true),
+        new ListGameOption<string>(ON_SET_NAME(explore_auto_rest_status),
+            {"all_negative", "all_cooldown", "contam"}, false,
+            [this]() { update_explore_auto_rest_status(); }),
         new BoolGameOption(SIMPLE_NAME(travel_key_stop), true),
         new ListGameOption<string>(ON_SET_NAME(explore_stop),
             {"item", "stair", "portal", "branch", "shop", "altar",
@@ -551,6 +579,7 @@ const vector<GameOption*> game_options::build_options_list()
         new BoolGameOption(SIMPLE_NAME(dump_on_save), true),
         new BoolGameOption(SIMPLE_NAME(rest_wait_both), false),
         new BoolGameOption(SIMPLE_NAME(rest_wait_ancestor), false),
+        new BoolGameOption(SIMPLE_NAME(rest_wait_ignore_mp), false),
         new BoolGameOption(SIMPLE_NAME(cloud_status), !is_tiles()),
         new BoolGameOption(SIMPLE_NAME(always_show_zot), false),
         new BoolGameOption(SIMPLE_NAME(always_show_gems), false),
@@ -571,8 +600,18 @@ const vector<GameOption*> game_options::build_options_list()
             false
 #endif
             ),
+        new BoolGameOption(SIMPLE_NAME(alt_shatter_animation),
+#ifdef USE_TILE_WEB
+            tiles.is_controlled_from_web()
+#else
+            false
+#endif
+            ),
 
-        new ListGameOption<text_pattern>(SIMPLE_NAME(unusual_monster_items), {}, true),
+        new ListGameOption<text_pattern>(SIMPLE_NAME(unusual_monster_items), {}, true,
+                                         {[this]() { process_unusual_items(); }}),
+        new ListGameOption<string>(ON_SET_NAME(monster_alert),
+            {"uniques"}, false, [this]() { update_monster_alerts(); }),
 
         new BoolGameOption(SIMPLE_NAME(arena_dump_msgs), false),
         new BoolGameOption(SIMPLE_NAME(arena_dump_msgs_all), false),
@@ -646,6 +685,8 @@ const vector<GameOption*> game_options::build_options_list()
         new IntGameOption(SIMPLE_NAME(level_map_cursor_step), 7, 1, 50),
         new IntGameOption(SIMPLE_NAME(dump_item_origin_price), -1, -1),
         new IntGameOption(SIMPLE_NAME(dump_message_count), 40),
+        new IntGameOption(SIMPLE_NAME(food_snacking_frequency), 40, 0, 100),
+        new IntGameOption(SIMPLE_NAME(fountain_line_frequency), 40, 0, 100),
         new MultipleChoiceGameOption<kill_dump_options>(
             SIMPLE_NAME(dump_kill_places),
             KDO_ONE_PLACE,
@@ -656,10 +697,10 @@ const vector<GameOption*> game_options::build_options_list()
              {"one", KDO_ONE_PLACE},
              {"true", KDO_ONE_PLACE}}, true),
         new ListGameOption<string>(SIMPLE_NAME(dump_order),
-            {"header", "hiscore", "stats", "misc", "inventory", "skills",
-             "spells", "overview", "mutations", "messages", "screenshot",
-             "monlist", "kills", "notes", "screenshots", "vaults",
-             "skill_gains", "action_counts"}),
+            {"header", "hiscore", "stats", "misc",  "apostles", "inventory",
+             "skills", "spells", "overview", "mutations", "messages",
+             "screenshot", "monlist", "kills", "notes", "screenshots", "vaults",
+             "skill_gains", "xp_by_form", "action_counts"}),
         new ListGameOption<text_pattern>(SIMPLE_NAME(confirm_action), {}, true),
         new MultipleChoiceGameOption<easy_confirm_type>(
             SIMPLE_NAME(easy_confirm),
@@ -681,8 +722,10 @@ const vector<GameOption*> game_options::build_options_list()
             {"message_colour", "message_color"}, {}, true),
         new ListGameOption<colour_mapping>(menu_colour_mappings,
             {"menu_colour", "menu_color"}, {}, true),
-        new ListGameOption<pair<text_pattern,string>, OPTFUN(_slot_mapping)>(auto_item_letters,
-            {"item_slot"}, {}, true),
+        new ListGameOption<pair<text_pattern,string>, OPTFUN(_slot_mapping)>(auto_gear_letters,
+            {"gear_slot"}, {}, true),
+        new ListGameOption<pair<string, char>, OPTFUN(_consumable_mapping)>(auto_consumable_letters,
+            {"consumable_shortcut"}, {}, true, {[this]() { update_consumable_shortcuts(); }}),
         new ListGameOption<pair<text_pattern,string>, OPTFUN(_slot_mapping)>(auto_spell_letters,
             {"spell_slot"}, {}, true),
         new ListGameOption<pair<text_pattern,string>, OPTFUN(_slot_mapping)>(auto_ability_letters,
@@ -732,6 +775,8 @@ const vector<GameOption*> game_options::build_options_list()
              {"open", travel_open_doors_type::open},
              {"false", travel_open_doors_type::_false},
              {"true", travel_open_doors_type::_true}}),
+        new StringGameOption(ON_SET_NAME(longwalk_range), "15", false,
+            [this]() { set_longwalk_range(longwalk_range_option); }),
 
         new MultipleChoiceGameOption<level_gen_type>(
             SIMPLE_NAME(pregen_dungeon),
@@ -830,7 +875,7 @@ const vector<GameOption*> game_options::build_options_list()
         new IntGameOption(SIMPLE_NAME(tile_tooltip_ms), 0, 0, INT_MAX),
 #endif
         new IntGameOption(SIMPLE_NAME(tile_update_rate), 1000, 50, INT_MAX),
-        new IntGameOption(SIMPLE_NAME(tile_runrest_rate), 100, 0, INT_MAX),
+        new IntGameOption(SIMPLE_NAME(tile_runrest_rate), 17, 0, INT_MAX),
         // minimap colours
         new TileColGameOption(SIMPLE_NAME(tile_branchstairs_col), "#ff7788"),
         new TileColGameOption(SIMPLE_NAME(tile_deep_water_col), "#001122"),
@@ -867,6 +912,9 @@ const vector<GameOption*> game_options::build_options_list()
         new ListGameOption<string>(SIMPLE_NAME(tile_layout_priority),
             split_string(",", "minimap, inventory, command, "
                               "spell, ability, monster")),
+        new ListGameOption<string>(SIMPLE_NAME(tile_player_status_icons),
+            split_string(",", "slow, fragile, constr, will/2, mark, conf")),
+        new ListGameOption<colour_remapping>(SIMPLE_NAME(custom_text_colours), {}, false),
 #endif
 #ifdef USE_TILE_LOCAL
 # ifndef __ANDROID__
@@ -886,6 +934,7 @@ const vector<GameOption*> game_options::build_options_list()
         new StringGameOption(SIMPLE_NAME(tile_font_stat_file), MONOSPACED_FONT, true),
         new StringGameOption(SIMPLE_NAME(tile_font_tip_file), MONOSPACED_FONT, true),
         new StringGameOption(SIMPLE_NAME(tile_font_lbl_file), PROPORTIONAL_FONT, true),
+        new IntGameOption(SIMPLE_NAME(tile_min_stat_width_characters), 42, 1, INT_MAX),
         new IntGameOption(SIMPLE_NAME(tile_sidebar_pixels), 32, 1, INT_MAX),
         new MultipleChoiceGameOption<screen_mode>(
             SIMPLE_NAME(tile_full_screen),
@@ -902,7 +951,7 @@ const vector<GameOption*> game_options::build_options_list()
         // it'd be a pain to maintain without further macros
 #ifdef USE_TILE_WEB
         new BoolGameOption(SIMPLE_NAME(tile_realtime_anim), false),
-        new BoolGameOption(SIMPLE_NAME(tile_level_map_hide_messages), true),
+        new BoolGameOption(SIMPLE_NAME(tile_level_map_hide_messages), false),
         new BoolGameOption(SIMPLE_NAME(tile_level_map_hide_sidebar), false),
         new BoolGameOption(SIMPLE_NAME(tile_web_mouse_control), true),
         new MultipleChoiceGameOption<string>(
@@ -1031,7 +1080,11 @@ object_class_type item_class_by_sym(char32_t c)
         return OBJ_RODS;
 #endif
     case U'\x2666': // ♦
+    case 'G':
         return OBJ_GEMS;
+    case U'\x2022': // •
+    case 'B':
+        return OBJ_BAUBLES;
     default:
         return NUM_OBJECT_CLASSES;
     }
@@ -1067,7 +1120,7 @@ static const string message_channel_names[] =
     "friend_enchant", "monster_damage", "monster_target", "banishment",
     "equipment", "floor", "multiturn", "examine", "examine_filter", "diagnostic",
     "error", "tutorial", "orb", "timed_portal", "hell_effect", "monster_warning",
-    "dgl_message", "decor_flavour",
+    "dgl_message", "decor_flavour", "monster_timeout"
 };
 
 // returns -1 if unmatched else returns 0--(NUM_MESSAGE_CHANNELS-1)
@@ -1347,14 +1400,8 @@ void game_options::update_enemy_hp_colour()
 
 static string _correct_spelling(const string& str)
 {
-    if (str == "armor_on")
-        return "armour_on";
-    if (str == "armor_off")
-        return "armour_off";
     if (str == "memorize")
         return "memorise";
-    if (str == "jewelry_on")
-        return "jewellery_on";
     return str;
 }
 
@@ -1362,30 +1409,18 @@ void game_options::set_default_activity_interrupts()
 {
     const char *default_activity_interrupts[] =
     {
-        "interrupt_armour_on = hp_loss, monster_attack, monster, mimic",
-        "interrupt_armour_off = interrupt_armour_on",
-        "interrupt_drop_item = interrupt_armour_on",
-        "interrupt_jewellery_on = interrupt_armour_on",
-        "interrupt_transform = interrupt_armour_on",
-        "interrupt_memorise = hp_loss, monster_attack, stat",
-        "interrupt_butcher = interrupt_armour_on, teleport, stat",
-        "interrupt_exsanguinate = interrupt_butcher",
-        "interrupt_revivify = interrupt_butcher",
-        "interrupt_multidrop = hp_loss, monster_attack, teleport, stat",
+        "interrupt_equip_on = hp_loss, monster_attack, monster, mimic",
+        "interrupt_equip_off = interrupt_equip_on",
+        "interrupt_drop_item = interrupt_equip_on",
+        "interrupt_transform = interrupt_equip_on",
+        "interrupt_memorise = hp_loss, monster_attack",
+        "interrupt_imbue_servitor = interrupt_equip_on",
+        "interrupt_imprint_weapon = interrupt_imbue_servitor",
+        "interrupt_multidrop = hp_loss, monster_attack",
         "interrupt_macro = interrupt_multidrop",
-        "interrupt_travel = interrupt_butcher, hit_monster, sense_monster, ally_attacked, abyss_exit_spawned",
+        "interrupt_travel = interrupt_equip_on, hit_monster, sense_monster, ally_attacked, abyss_exit_spawned",
         "interrupt_run = interrupt_travel, message",
         "interrupt_rest = interrupt_run, full_hp, full_mp, ancestor_hp",
-
-        // Stair ascents/descents cannot be interrupted except by
-        // teleportation. Attempts to interrupt the delay will just
-        // trash all queued delays, including travel.
-        "interrupt_ascending_stairs = teleport",
-        "interrupt_descending_stairs = teleport",
-        // These are totally uninterruptible by default, since it's
-        // impossible for them to be interrupted anyway.
-        "interrupt_drop_item = ",
-        "interrupt_jewellery_off =",
     };
 
     for (const char* line : default_activity_interrupts)
@@ -1592,7 +1627,6 @@ void game_options::reset_options()
 
     flush_input[ FLUSH_ON_FAILURE ]     = true;
     flush_input[ FLUSH_BEFORE_COMMAND ] = false;
-    flush_input[ FLUSH_ON_MESSAGE ]     = false;
     flush_input[ FLUSH_LUA ]            = true;
 
     fire_items_start       = 0;           // start at slot 'a'
@@ -1604,7 +1638,6 @@ void game_options::reset_options()
     set_fire_order_ability("all", false, false);
 
     fire_order_ability.erase(ABIL_TROG_BERSERK);
-    fire_order_ability.erase(ABIL_REVIVIFY);
     fire_order_ability.erase(ABIL_IGNIS_FIERY_ARMOUR);
     fire_order_ability.erase(ABIL_IGNIS_FOXFIRE);
     fire_order_ability.erase(ABIL_IGNIS_RISING_FLAME);
@@ -1619,18 +1652,24 @@ void game_options::reset_options()
         { SPELL_HAILSTORM, SPELL_STARBURST, SPELL_FROZEN_RAMPARTS,
           SPELL_IGNITION, SPELL_NOXIOUS_BOG, SPELL_ANGUISH,
           SPELL_CAUSE_FEAR, SPELL_INTOXICATE, SPELL_DISCORD, SPELL_DISPERSAL,
-          SPELL_ENGLACIATION, SPELL_DAZZLING_FLASH, SPELL_FLAME_WAVE,
-          SPELL_PLASMA_BEAM, SPELL_PILEDRIVER };
+          SPELL_ENGLACIATION, SPELL_GLOOM, SPELL_FLAME_WAVE,
+          SPELL_PLASMA_BEAM, SPELL_PILEDRIVER, SPELL_DIAMOND_SAWBLADES,
+          SPELL_FORTRESS_BLAST };
     always_use_static_spell_targeters = false;
 
     force_ability_targeter =
         { ABIL_ZIN_SANCTUARY, ABIL_TSO_CLEANSING_FLAME, ABIL_WORD_OF_CHAOS,
           ABIL_ZIN_RECITE, ABIL_QAZLAL_ELEMENTAL_FORCE, ABIL_JIYVA_OOZEMANCY,
-          ABIL_GALVANIC_BREATH, ABIL_KIKU_TORMENT, ABIL_YRED_FATHOMLESS_SHACKLES,
+          ABIL_GALVANIC_BREATH, ABIL_YRED_FATHOMLESS_SHACKLES,
           ABIL_CHEIBRIADOS_SLOUCH, ABIL_QAZLAL_DISASTER_AREA,
           ABIL_RU_APOCALYPSE, ABIL_LUGONU_CORRUPT, ABIL_IGNIS_FOXFIRE,
-          ABIL_SIPHON_ESSENCE };
+          ABIL_SIPHON_ESSENCE, ABIL_DITHMENOS_SHADOWSLIP,
+          ABIL_WATERY_GRAVE, ABIL_MAKHLEB_VESSEL_OF_SLAUGHTER };
     always_use_static_ability_targeters = false;
+
+    force_scroll_targeter =
+        { SCR_FEAR, SCR_SILENCE, SCR_VULNERABILITY, SCR_IMMOLATION, SCR_TORMENT };
+    always_use_static_scroll_targeters = false;
 
 #ifdef DGAMELAUNCH
     // not settable via rc on DGL, so no Options object to initialize them
@@ -1658,7 +1697,11 @@ void game_options::reset_options()
 
     // Currently enabled by default for testing in trunk.
     if (Version::ReleaseType == VER_ALPHA)
+    {
         dump_order.push_back("turns_by_place");
+        dump_order.push_back("dlua_errors");
+        dump_order.push_back("piety_info");
+    }
 
     use_animations = (UA_BEAM | UA_RANGE | UA_HP | UA_MONSTER_IN_SIGHT
                       | UA_PICKUP | UA_MONSTER | UA_PLAYER | UA_BRANCH_ENTRY
@@ -1903,9 +1946,65 @@ void game_options::remove_force_ability_targeter(const string &s)
         force_ability_targeter.erase(abil);
 }
 
+void game_options::add_force_scroll_targeter(const string &s, bool)
+{
+    if (lowercase_string(s) == "all")
+    {
+        always_use_static_scroll_targeters = true;
+        return;
+    }
+
+    string name;
+    if (starts_with(s, "scroll of"))
+        name = s;
+    else
+        name = "scroll of " + s;
+    item_kind kind = item_kind_by_name(name);
+
+    if (kind.base_type == OBJ_SCROLLS)
+        force_scroll_targeter.insert(kind.sub_type);
+    else
+        report_error("Unknown scroll '%s'\n", s.c_str());
+}
+
+void game_options::remove_force_scroll_targeter(const string &s)
+{
+    if (lowercase_string(s) == "all")
+    {
+        always_use_static_scroll_targeters = false;
+        return;
+    }
+
+    string name;
+    if (starts_with(s, "scroll of"))
+        name = s;
+    else
+        name = "scroll of " + s;
+    item_kind kind = item_kind_by_name(name);
+
+    if (kind.base_type == OBJ_SCROLLS)
+        force_scroll_targeter.erase(kind.sub_type);
+    else
+        report_error("Unknown scroll '%s'\n", s.c_str());
+}
+
 static monster_type _mons_class_by_string(const string &name)
 {
     const string match = lowercase_string(name);
+
+    // These are cases of multiple enums sharing the same in-game name, and must
+    // be handled separately
+    if (match == "bai suzhen (dragon)")
+        return MONS_BAI_SUZHEN_DRAGON;
+    else if (match == "serpent of hell (geh)")
+        return MONS_SERPENT_OF_HELL;
+    else if (match == "serpent of hell (coc)")
+        return MONS_SERPENT_OF_HELL_COCYTUS;
+    else if (match == "serpent of hell (tar)")
+        return MONS_SERPENT_OF_HELL_TARTARUS;
+    else if (match == "serpent of hell (dis)")
+        return MONS_SERPENT_OF_HELL_DIS;
+
     for (monster_type i = MONS_0; i < NUM_MONSTERS; ++i)
     {
         const monsterentry *me = get_monster_data(i);
@@ -1918,7 +2017,7 @@ static monster_type _mons_class_by_string(const string &name)
     return MONS_0;
 }
 
-static set<monster_type> _mons_classes_by_glyph(const char letter)
+static set<monster_type> _mons_classes_by_glyph(const char32_t letter)
 {
     set<monster_type> matches;
     for (monster_type i = MONS_0; i < NUM_MONSTERS; ++i)
@@ -1940,7 +2039,7 @@ cglyph_t game_options::parse_mon_glyph(const string &s) const
     vector<string> phrases = split_string(" ", s);
     for (const string &p : phrases)
     {
-        const int col = str_to_colour(p, -1, false);
+        const int col = str_to_colour(p, -1, false, true);
         if (col != -1)
             md.col = col;
         else
@@ -2181,6 +2280,7 @@ static const char* config_defaults[] =
     "defaults/glyph_colours.txt",
     "defaults/messages.txt",
     "defaults/misc.txt",
+    "defaults/consumable_shortcuts.txt",
 };
 
 void base_game_options::reset_loaded_state()
@@ -2243,7 +2343,7 @@ void read_init_file(bool runscripts)
     for (const string &extra : SysEnv.extra_opts_first)
     {
         Options.line_num++;
-        Options.read_option_line(extra, true);
+        Options.read_option_line(extra, runscripts);
     }
 
     // Load init.txt.
@@ -2301,7 +2401,7 @@ void read_init_file(bool runscripts)
     for (const string &extra : SysEnv.extra_opts_last)
     {
         Options.line_num++;
-        Options.read_option_line(extra, true);
+        Options.read_option_line(extra, runscripts);
     }
 
     Options.filename     = init_file_name;
@@ -2538,12 +2638,6 @@ void base_game_options::reset_options()
 base_game_options::base_game_options(base_game_options const& other)
 {
     *this = other;
-}
-
-base_game_options::base_game_options(base_game_options &&other) noexcept
-    : base_game_options()
-{
-    swap(*this, other);
 }
 
 base_game_options& base_game_options::operator=(base_game_options const& other)
@@ -3064,28 +3158,114 @@ void game_options::update_travel_terrain()
     }
 }
 
+void game_options::update_consumable_shortcuts()
+{
+    potion_shortcuts.init(0);
+    scroll_shortcuts.init(0);
+    evokable_shortcuts.init(0);
+
+    for (const auto& entry : auto_consumable_letters)
+    {
+        item_kind kind = item_kind_by_name(entry.first);
+        if (kind.base_type == OBJ_UNASSIGNED)
+        {
+            report_error("Unknown consumable type: %s\n", entry.first.c_str());
+            continue;
+        }
+
+        if (kind.base_type == OBJ_POTIONS)
+            potion_shortcuts[kind.sub_type] = entry.second;
+        else if (kind.base_type == OBJ_SCROLLS)
+            scroll_shortcuts[kind.sub_type] = entry.second;
+        else if (kind.base_type == OBJ_WANDS)
+            evokable_shortcuts[kind.sub_type] = entry.second;
+        else if (kind.base_type == OBJ_MISCELLANY)
+            evokable_shortcuts[kind.sub_type + NUM_WANDS] = entry.second;
+        else if (kind.base_type == OBJ_BAUBLES)
+            evokable_shortcuts[kind.sub_type + NUM_WANDS + NUM_MISCELLANY] = entry.second;
+    }
+}
+
+// Extract 'vulnerable brand' options from unusual_monster_items
+void game_options::process_unusual_items()
+{
+    for (int i = (int)unusual_monster_items.size() - 1; i >= 0; --i)
+    {
+        text_pattern& pattern = unusual_monster_items[i];
+        string str = pattern.tostring();
+
+        if (!starts_with(str, "vulnerable:"))
+            continue;
+
+        vector<string> splits = split_string(":", str, true, true, -1, true);
+
+        if (splits.size() >= 2)
+        {
+            int brand = str_to_ego(OBJ_WEAPONS, splits[1]);
+            if (brand <= 0)
+                continue;
+
+            int xl = 27;
+            if (splits.size() >= 3)
+                parse_int(splits[2].c_str(), xl);
+
+            vulnerable_brand_warning.push_back({static_cast<brand_type>(brand), xl});
+        }
+
+        unusual_monster_items.erase(unusual_monster_items.begin() + i);
+    }
+}
+
+void game_options::update_monster_alerts()
+{
+    monster_alert.init(false);
+    monster_alert_uniques = false;
+    monster_alert_unusual = false;
+    monster_alert_min_threat = MTHRT_UNDEF;
+
+    for (string& str : monster_alert_option)
+    {
+        if (str == "uniques")
+            monster_alert_uniques = true;
+        else if (str == "nasty")
+            monster_alert_min_threat = min(MTHRT_NASTY, monster_alert_min_threat);
+        else if (str == "tough")
+            monster_alert_min_threat = min(MTHRT_TOUGH, monster_alert_min_threat);
+        else if (str == "easy")
+            monster_alert_min_threat = min(MTHRT_EASY, monster_alert_min_threat);
+        else if (str == "trivial")
+            monster_alert_min_threat = min(MTHRT_TRIVIAL, monster_alert_min_threat);
+        else if (str == "unusual")
+            monster_alert_unusual = true;
+        else
+        {
+            monster_type type = get_monster_by_name(str);
+            if (type != MONS_PROGRAM_BUG)
+                monster_alert[type] = true;
+        }
+    }
+}
+
 void game_options::update_use_animations()
 {
+    static const std::map<const string, use_animation_type> ANIMATION_TYPES =
+    {
+        {  "beam", UA_BEAM },
+        {  "range", UA_RANGE },
+        {  "hp", UA_HP },
+        {  "monster_in_sight", UA_MONSTER_IN_SIGHT },
+        {  "pickup", UA_PICKUP },
+        {  "monster", UA_MONSTER },
+        {  "player", UA_PLAYER },
+        {  "branch_entry", UA_BRANCH_ENTRY }
+    };
+
     use_animations_type animations = UA_ALWAYS_ON; // not 0!
     for (const string &type : use_animations_option)
     {
-        // TODO: dataify into a map
-        if (type == "beam")
-            animations |= UA_BEAM;
-        else if (type == "range")
-            animations |= UA_RANGE;
-        else if (type == "hp")
-            animations |= UA_HP;
-        else if (type == "monster_in_sight")
-            animations |= UA_MONSTER_IN_SIGHT;
-        else if (type == "pickup")
-            animations |= UA_PICKUP;
-        else if (type == "monster")
-            animations |= UA_MONSTER;
-        else if (type == "player")
-            animations |= UA_PLAYER;
-        else if (type == "branch_entry")
-            animations |= UA_BRANCH_ENTRY;
+        const auto search = ANIMATION_TYPES.find(type);
+        if (search != ANIMATION_TYPES.end())
+            animations |= search->second;
         else
             report_error("Unknown animation type '%s'", type.c_str());
     }
@@ -3095,50 +3275,40 @@ void game_options::update_use_animations()
 
 void game_options::update_explore_stop_conditions()
 {
+    // Note: if altering these, make sure the same alternative spellings appear
+    // in update_explore_greedy_visit_conditions if relevant.
+    static const std::map<const string, explore_stop_options> STOP_CONDITIONS =
+    {
+        { "item", ES_ITEM }, { "items", ES_ITEM },
+        { "greedy_pickup", ES_GREEDY_PICKUP },
+        { "greedy_pickup_gold", ES_GREEDY_PICKUP_GOLD },
+        { "greedy_pickup_smart", ES_GREEDY_PICKUP_SMART },
+        { "greedy_pickup_thrown", ES_GREEDY_PICKUP_THROWN },
+        { "shop" , ES_SHOP }, { "shops", ES_SHOP },
+        { "stair", ES_STAIR }, { "stairs", ES_STAIR },
+        { "branch" , ES_BRANCH }, { "branches", ES_BRANCH },
+        { "portal", ES_PORTAL }, { "portals", ES_PORTAL },
+        { "altar", ES_ALTAR }, { "altars", ES_ALTAR },
+        { "runed_door", ES_RUNED_DOOR }, { "runed_doors", ES_RUNED_DOOR },
+        { "transporter", ES_TRANSPORTER }, { "transporters", ES_TRANSPORTER },
+        { "greedy_item", ES_GREEDY_ITEM }, { "greedy_items", ES_GREEDY_ITEM },
+        { "greedy_visited_item_stack", ES_GREEDY_VISITED_ITEM_STACK },
+        { "glowing" , ES_GLOWING_ITEM }, { "glowing_item", ES_GLOWING_ITEM },
+        { "glowing_items", ES_GLOWING_ITEM },
+        { "artefact", ES_ARTEFACT }, { "artefacts", ES_ARTEFACT },
+        { "artifact", ES_ARTEFACT }, { "artifacts", ES_ARTEFACT },
+        { "rune", ES_RUNE }, { "runes", ES_RUNE },
+    };
     // convert the options list into a bitfield, and save it by side-effect
     // into game_options::explore_stop. List processing is handled by the
     // option update code, and we can ignore it here.
     int conditions = ES_NONE;
     for (const string &stop : explore_stop_option)
     {
-        // TODO: dataify into a map
         const string c = replace_all_of(stop, " ", "_");
-        if (c == "item" || c == "items")
-            conditions |= ES_ITEM;
-        else if (c == "greedy_pickup")
-            conditions |= ES_GREEDY_PICKUP;
-        else if (c == "greedy_pickup_gold")
-            conditions |= ES_GREEDY_PICKUP_GOLD;
-        else if (c == "greedy_pickup_smart")
-            conditions |= ES_GREEDY_PICKUP_SMART;
-        else if (c == "greedy_pickup_thrown")
-            conditions |= ES_GREEDY_PICKUP_THROWN;
-        else if (c == "shop" || c == "shops")
-            conditions |= ES_SHOP;
-        else if (c == "stair" || c == "stairs")
-            conditions |= ES_STAIR;
-        else if (c == "branch" || c == "branches")
-            conditions |= ES_BRANCH;
-        else if (c == "portal" || c == "portals")
-            conditions |= ES_PORTAL;
-        else if (c == "altar" || c == "altars")
-            conditions |= ES_ALTAR;
-        else if (c == "runed_door" || c == "runed_doors")
-            conditions |= ES_RUNED_DOOR;
-        else if (c == "transporter" || c == "transporters")
-            conditions |= ES_TRANSPORTER;
-        else if (c == "greedy_item" || c == "greedy_items")
-            conditions |= ES_GREEDY_ITEM;
-        else if (c == "greedy_visited_item_stack")
-            conditions |= ES_GREEDY_VISITED_ITEM_STACK;
-        else if (c == "glowing" || c == "glowing_item"
-                 || c == "glowing_items")
-            conditions |= ES_GLOWING_ITEM;
-        else if (c == "artefact" || c == "artefacts"
-                 || c == "artifact" || c == "artifacts")
-            conditions |= ES_ARTEFACT;
-        else if (c == "rune" || c == "runes")
-            conditions |= ES_RUNE;
+        const auto search = STOP_CONDITIONS.find(c);
+        if (search != STOP_CONDITIONS.end())
+            conditions |= search->second;
         else
             report_error("Unknown explore stop condition '%s'", c.c_str());
     }
@@ -3147,26 +3317,79 @@ void game_options::update_explore_stop_conditions()
 
 void game_options::update_explore_greedy_visit_conditions()
 {
+    // Note: if altering these, make sure the same alternative spellings appear
+    // in update_explore_stop_conditions if relevant.
+    static const std::map<const string, explore_greedy_options> GREEDY_CONDITIONS =
+    {
+        { "glowing", EG_GLOWING },{ "glowing_item", EG_GLOWING },
+        { "glowing_items", EG_GLOWING },
+        { "artefact", EG_ARTEFACT }, { "artefacts", EG_ARTEFACT },
+        { "artifact", EG_ARTEFACT }, { "artifacts", EG_ARTEFACT },
+        { "stack", EG_STACK }, { "stacks", EG_STACK },
+        { "pile", EG_STACK }, { "piles", EG_STACK },
+    };
     int conditions = EG_NONE;
     for (const string &stop : explore_greedy_visit_option)
     {
-        // TODO: dataify into a map
         const string c = replace_all_of(stop, " ", "_");
-        if (c == "glowing" || c == "glowing_item"
-                 || c == "glowing_items")
-        {
-            conditions |= EG_GLOWING;
-        }
-        else if (c == "artefact" || c == "artefacts"
-                 || c == "artifact" || c == "artifacts")
-            conditions |= EG_ARTEFACT;
-        else if (c == "stack" || c == "stacks"
-                 || c == "pile" || c == "piles")
-            conditions |= EG_STACK;
+        const auto search = GREEDY_CONDITIONS.find(c);
+        if (search != GREEDY_CONDITIONS.end())
+            conditions |= search->second;
         else
             report_error("Unknown greedy visit condition '%s'", c.c_str());
     }
     explore_greedy_visit = conditions;
+}
+
+void game_options::update_explore_auto_rest_status()
+{
+    set<duration_type> durs;
+    explore_auto_rest_contam = false;
+
+    for (const auto& str : explore_auto_rest_status_option)
+    {
+        if (str == "all_negative")
+        {
+            const vector<duration_type> neg = all_duration_with_flag(D_NEGATIVE);
+            durs.insert(neg.begin(), neg.end());
+        }
+        else if (str == "all_cooldown")
+        {
+            const vector<duration_type> cooldown = all_duration_with_flag(D_COOLDOWN);
+            durs.insert(cooldown.begin(), cooldown.end());
+        }
+        else if (str == "contam")
+            explore_auto_rest_contam = true;
+        else
+        {
+            string str_nospace = lowercase_string(str);
+            remove_whitespace(str_nospace);
+
+            bool invert = false;
+            if (!str_nospace.empty() && str_nospace[0] == '*')
+            {
+                invert = true;
+                str_nospace = str_nospace.substr(1);
+            }
+
+            duration_type dur = duration_by_name(str_nospace);
+
+            if (dur == NUM_DURATIONS)
+                continue;
+
+            if (invert)
+                durs.erase(dur);
+            else
+                durs.insert(dur);
+        }
+    }
+
+    // Erase effects that do not expire with time in general.
+    durs.erase(DUR_HORROR);
+    durs.erase(DUR_MESMERISED);
+    durs.erase(DUR_AFRAID);
+
+    explore_auto_rest_status.assign(durs.begin(), durs.end());
 }
 
 message_filter::message_filter(const string &filter)
@@ -3270,7 +3493,7 @@ sound_mapping::sound_mapping(const string &s)
         mprf(MSGCH_ERROR, "Options error: invalid sound mapping '%s'", s.c_str());
         return;
     }
-#if !defined(USE_SOUND) || !defined(WINMM_PLAY_SOUNDS) || !defined(SOUND_PLAY_COMMAND) || !defined(USE_SDL)
+#if !(defined(USE_SOUND) && (defined(WINMM_PLAY_SOUNDS) || defined(SOUND_PLAY_COMMAND) || defined(USE_SDL)))
     static bool _sound_warning_issued = false;
     if (!_sound_warning_issued)
     {
@@ -3299,6 +3522,18 @@ static pair<text_pattern,string> _slot_mapping(const string &s)
     return make_pair(text_pattern(thesplit[0], true), thesplit[1]);
 }
 
+static pair<string, char> _consumable_mapping(const string &s)
+{
+    vector<string> thesplit = split_string(":", s, true, false, 1);
+    if (thesplit.size() != 2)
+    {
+        mprf(MSGCH_ERROR, "Error parsing consumable mapping: '%s'\n",
+                            s.c_str());
+        return make_pair("", '-'); // pattern is marked as invalid
+    }
+    return make_pair(thesplit[0], thesplit[1][0]);
+}
+
 // Option syntax is:
 // sort_menu = [menu_type:]yes|no|auto:n[:sort_conditions]
 void game_options::set_menu_sort(const string &field)
@@ -3310,7 +3545,8 @@ void game_options::set_menu_sort(const string &field)
     {
         sort_menus.clear();
         set_menu_sort("pickup: true");
-        set_menu_sort("inv: true : equipped, charged");
+        set_menu_sort("inv: true : equipped, charged, identified, usefulness, slot");
+        set_menu_sort("drop: true : equipped, charged, identified, usefulness, slot");
         return;
     }
 
@@ -3332,7 +3568,34 @@ void game_options::set_menu_sort(const string &field)
     sort_menus.push_back(cond);
 }
 
-void base_game_options::set_option_fragment(const string &s, bool /*prepend*/)
+// Option syntax is:
+// longwalk_range = los | visible | unlimited | <positive integer>
+// A bare number sets a constant maximum distance.
+void game_options::set_longwalk_range(const string &field)
+{
+    const string f = lowercase_string(trimmed_string(field));
+
+    if (f == "los")
+        longwalk_range = LWR_LOS;
+    else if (f == "visible")
+        longwalk_range = LWR_VISIBLE;
+    else if (f == "unlimited")
+        longwalk_range = LWR_UNLIMITED;
+    else
+    {
+        int dist;
+        if (!parse_int(f.c_str(), dist) || dist < 1)
+        {
+            report_error("Bad longwalk_range: \"%s\" (expected los, visible, "
+                         "unlimited, or a positive number)", field.c_str());
+            return;
+        }
+        longwalk_range = LWR_CONSTANT;
+        longwalk_range_constant = dist;
+    }
+}
+
+void base_game_options::set_option_fragment(const string &s, bool runscripts)
 {
     if (s.empty())
         return;
@@ -3342,14 +3605,15 @@ void base_game_options::set_option_fragment(const string &s, bool /*prepend*/)
     {
         // Boolean option.
         if (s[0] == '!')
-            read_option_line(s.substr(1) + " = false", true);
+            read_option_line(s.substr(1) + " = false", runscripts);
         else
-            read_option_line(s + " = true", true);
+            read_option_line(s + " = true", runscripts);
     }
     else
     {
         // key:val option.
-        read_option_line(s.substr(0, st) + " = " + s.substr(st + 1), true);
+        read_option_line(s.substr(0, st) + " = " + s.substr(st + 1),
+                         runscripts);
     }
 }
 
@@ -3636,7 +3900,10 @@ void base_game_options::read_option_line(const string &str, bool runscripts)
     {
         // does this need the ability to escape `,` for some reason?
         _base_split_parse(state.raw_field, ",",
-                [this](const string & s, bool b) { set_option_fragment(s, b); });
+                [this, runscripts](const string & s, bool /*prepend*/)
+                {
+                    set_option_fragment(s, runscripts);
+                });
         return;
     }
     else if (state.key == "lua_max_memory")
@@ -3906,11 +4173,6 @@ bool game_options::read_custom_option(opt_parse_state &state, bool runscripts)
             flush_input[FLUSH_BEFORE_COMMAND]
                 = read_bool(state.field, flush_input[FLUSH_BEFORE_COMMAND]);
         }
-        else if (state.subkey == "message")
-        {
-            flush_input[FLUSH_ON_MESSAGE]
-                = read_bool(state.field, flush_input[FLUSH_ON_MESSAGE]);
-        }
         else if (state.subkey == "lua")
         {
             flush_input[FLUSH_LUA]
@@ -3968,12 +4230,7 @@ bool game_options::read_custom_option(opt_parse_state &state, bool runscripts)
         merge_lists(force_autopickup, new_entries, state.caret_equal());
         return true;
     }
-#ifndef _MSC_VER
-    // break if-else chain on broken Microsoft compilers with stupid nesting limits
-    else
-#endif
-
-    if (key == "autoinscribe")
+    else if (key == "autoinscribe")
     {
         if (state.plain())
             autoinscriptions.clear();
@@ -4071,6 +4328,21 @@ bool game_options::read_custom_option(opt_parse_state &state, bool runscripts)
         split_parse(state, ",",
             &game_options::add_force_ability_targeter,
             &game_options::remove_force_ability_targeter,
+            false);
+        return true;
+    }
+    else if (key == "force_scroll_targeter")
+    {
+        if (state.plain())
+        {
+            always_use_static_scroll_targeters = false;
+            force_scroll_targeter.clear();
+        }
+
+        state.ignore_prepend();
+        split_parse(state, ",",
+            &game_options::add_force_scroll_targeter,
+            &game_options::remove_force_scroll_targeter,
             false);
         return true;
     }
@@ -4552,6 +4824,7 @@ enum commandline_option_type
     CLO_MACRO,
     CLO_MAPSTAT,
     CLO_MAPSTAT_DUMP_DISCONNECT,
+    CLO_MAPSTAT_VETO_CLOSETS,
     CLO_OBJSTAT,
     CLO_ITERATIONS,
     CLO_FORCE_MAP,
@@ -4614,6 +4887,7 @@ static set<commandline_option_type> clo_headless_ok = {
     CLO_EDIT_BONES,
     CLO_MAPSTAT,
     CLO_MAPSTAT_DUMP_DISCONNECT,
+    CLO_MAPSTAT_VETO_CLOSETS,
     CLO_OBJSTAT,
 #ifndef USE_TILE_LOCAL
 // TODO: still too crashy in local tiles to enable
@@ -4636,8 +4910,9 @@ static const char *cmd_ops[] =
 {
     "scores", "name", "species", "background", "dir", "rc", "rcdir", "tscores",
     "vscores", "scorefile", "morgue", "macro", "mapstat", "dump-disconnect",
-    "objstat", "iters", "force-map", "arena", "dump-maps", "test", "script",
-    "builddb", "help", "version", "seed", "pregen", "save-version", "sprint",
+    "veto-closets", "objstat", "iters", "force-map", "arena", "dump-maps",
+    "test", "script", "builddb", "help", "version", "seed", "pregen",
+    "save-version", "sprint",
     "extra-opt-first", "extra-opt-last", "sprint-map", "edit-save",
     "print-charset", "tutorial", "wizard", "explore", "no-save",
     "no-player-bones", "gdb", "no-gdb", "nogdb", "throttle", "no-throttle",
@@ -5234,6 +5509,21 @@ static void _write_vcolour(const string &name, VColour colour)
     tiles.json_close_object();
 }
 
+static void _write_custom_colours(const string &name, const vector<colour_remapping> colours)
+{
+    tiles.json_open_array(name);
+    for (const auto &entry : colours)
+    {
+        tiles.json_open_object();
+        tiles.json_write_int("index", entry.colour_index);
+        tiles.json_write_int("r", entry.colour_def.r);
+        tiles.json_write_int("g", entry.colour_def.g);
+        tiles.json_write_int("b", entry.colour_def.b);
+        tiles.json_close_object();
+    }
+    tiles.json_close_array();
+}
+
 static void _write_minimap_colours()
 {
     _write_vcolour("tile_unseen_col", Options.tile_unseen_col);
@@ -5271,6 +5561,8 @@ void game_options::write_webtiles_options(const string& name)
     _write_colour_list(hp_colour, "hp_colour");
     _write_colour_list(mp_colour, "mp_colour");
     _write_colour_list(stat_colour, "stat_colour");
+
+    _write_custom_colours("custom_text_colours", custom_text_colours);
 
     tiles.json_write_bool("tile_show_minihealthbar",
                           tile_show_minihealthbar);
@@ -5316,6 +5608,7 @@ void game_options::write_webtiles_options(const string& name)
     tiles.json_write_int("glyph_mode_font_size", glyph_mode_font_size);
 
     tiles.json_write_bool("show_game_time", show_game_time);
+    tiles.json_write_bool("always_show_doom_contam", always_show_doom_contam);
 
     // TODO: convert action_panel_show into a yes/no/never option. It would be
     // better to have a more straightforward way of disabling the panel
@@ -5333,6 +5626,8 @@ void game_options::write_webtiles_options(const string& name)
     tiles.json_write_int("action_panel_font_size",
             action_panel_font_size);
     tiles.json_write_bool("action_panel_glyphs", action_panel_glyphs);
+
+    tiles.json_write_bool("show_newturn_mark", show_newturn_mark);
 
     _write_minimap_colours();
 
@@ -5607,9 +5902,18 @@ bool parse_args(int argc, char **argv, bool rc_only)
 #else
             end(1, false, "%s", dbg_stat_err);
 #endif
+        case CLO_MAPSTAT_VETO_CLOSETS:
+#ifdef DEBUG_STATISTICS
+            crawl_state.map_stat_veto_closets = true;
+            break;
+#else
+            end(1, false, "%s", dbg_stat_err);
+#endif
+
         case CLO_MAPSTAT_DUMP_DISCONNECT:
 #ifdef DEBUG_STATISTICS
             crawl_state.map_stat_dump_disconnect = true;
+            break;
 #else
             end(1, false, "%s", dbg_stat_err);
 #endif
@@ -5624,6 +5928,13 @@ bool parse_args(int argc, char **argv, bool rc_only)
                     SysEnv.map_gen_iters = 1;
                 else if (SysEnv.map_gen_iters > 10000)
                     SysEnv.map_gen_iters = 10000;
+
+                if (Options.seed_from_rc && SysEnv.map_gen_iters > 1)
+                {
+                    end(1, false, "Can't run more than one mapstat/objstat "
+                        "iterations with a custom seed\n");
+                }
+
                 nextUsed = true;
             }
 #else
@@ -6104,5 +6415,5 @@ void menu_sort_condition::set_comparators(string &s)
 {
     init_item_sort_comparators(
         cmp,
-        s.empty()? "equipped, basename, qualname, curse, qty" : s);
+        s.empty()? "equipped, basename, qualname, qty" : s);
 }

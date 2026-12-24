@@ -180,7 +180,6 @@ w:30
 
 佐姆把你拉回到类似地牢的宁静之中。
 %%%%
-%%%%
 Xom revert other banishment
 
 “给我回来！”
@@ -548,10 +547,6 @@ Cheibriados welcome
 Cheibriados death
 
 切布理亚多欣赏死亡的静止。
-%%%%
-Dithmenos penance
-
-迪斯姆诺说：回到黑暗之中！
 %%%%
 Dithmenos welcome
 

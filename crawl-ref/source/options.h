@@ -9,20 +9,26 @@
 #include "activity-interrupt-type.h"
 #include "char-set-type.h"
 #include "confirm-prompt-type.h"
+#include "duration-type.h"
 #include "easy-confirm-type.h"
 #include "explore-greedy-options.h"
+#include "explore-stop-options.h"
 #include "feature.h"
 #include "fixedp.h"
 #include "flang-t.h"
 #include "flush-reason-type.h"
+#include "item-prop-enum.h"
 #include "kill-dump-options-type.h"
 #include "lang-t.h"
 #include "level-gen-type.h"
+#include "longwalk-range-mode.h"
 #include "maybe-bool.h"
 #include "mon-dam-level-type.h"
+#include "mon-util.h"
 #include "mpr.h"
 #include "newgame-def.h"
 #include "pattern.h"
+#include "potion-type.h"
 #include "rc-line-type.h"
 #include "screen-mode.h"
 #include "skill-focus-mode.h"
@@ -181,6 +187,36 @@ struct mlc_mapping
     int colour;
 };
 
+#ifdef USE_TILE
+struct colour_remapping
+{
+    colour_remapping()
+        : colour_index(NUM_TERM_COLOURS), colour_def(0, 0, 0)
+    {
+    }
+
+    colour_remapping(int c, VColour col)
+        : colour_index(c), colour_def(col)
+    {
+    }
+
+    colour_remapping(const string &s);
+
+    bool operator== (const colour_remapping &o) const
+    {
+        return colour_index == o.colour_index
+                && colour_def.r == o.colour_def.r
+                && colour_def.g == o.colour_def.g
+                && colour_def.b == o.colour_def.b;
+    }
+
+    bool valid() const { return colour_index >= 0 && colour_index < NUM_TERM_COLOURS; }
+
+    int colour_index;
+    VColour colour_def;
+};
+#endif
+
 struct flang_entry
 {
     flang_t lang_id;
@@ -290,7 +326,7 @@ struct base_game_options
     virtual void reset_options();
 
     base_game_options(base_game_options const& other);
-    base_game_options(base_game_options &&other) noexcept;
+    base_game_options(base_game_options &&other) noexcept = delete;
     base_game_options& operator=(base_game_options const& other);
 
     void read_options(LineInput &, bool runscripts,
@@ -365,7 +401,7 @@ protected:
     string unalias(const string &key) const;
     string expand_vars(const string &field) const;
     void add_alias(const string &alias, const string &name);
-    void set_option_fragment(const string &s, bool prepend);
+    void set_option_fragment(const string &s, bool runscripts);
 };
 
 /// This class implements most of crawl's options as well as their state.
@@ -464,7 +500,7 @@ public:
     // Whether exclusions and exclusion radius are visible in the viewport.
     bool        always_show_exclusions;
 
-    int         autopickup_on; // can be -1, 0, or 1. XX refactor as enum
+    bool        autopickup_on;
     bool        autopickup_starting_ammo;
     bool        default_manual_training;
     bool        default_show_all_skills;
@@ -477,17 +513,24 @@ public:
     FixedBitVector<NUM_OBJECT_CLASSES> autopickups; // items to autopickup
     bool        auto_switch;     // switch melee&ranged weapons according to enemy range
     travel_open_doors_type travel_open_doors; // open doors while exploring
+    longwalk_range_mode longwalk_range; // Maximum distance type for longwalking.
+    int         longwalk_range_constant; // Distance used when longwalk_range is constant.
+    string      longwalk_range_option; // Raw longwalk_range string, parsed on set.
     bool        easy_unequip;    // allow auto-removing of armour / jewellery
     bool        equip_unequip;   // Make 'W' = 'T', and 'P' = 'R'.
     bool        jewellery_prompt; // Always prompt for slot when changing jewellery.
     bool        easy_door;       // 'O', 'C' don't prompt with just one door.
     bool        warn_hatches;    // offer a y/n prompt when the player uses an escape hatch
+    bool        warn_contam_cost; // Prompt when casting a spell like Irradiate, with dangerous contam.
+    bool        show_resist_percent; // Show resist percentages on the % screen
+    bool        always_show_doom_contam; // Always show doom/contam meters, even without doom/contam
     bool        enable_recast_spell; // Allow recasting spells with 'z' Enter.
     skill_focus_mode skill_focus; // is the focus skills available
     bool        auto_hide_spells; // hide new spells
 
     bool        note_all_skill_levels;  // take note for all skill levels (1-27)
     bool        note_skill_max;   // take note when skills reach new max
+    bool        note_starting_skills; // take note of starting skill levels
     string      user_note_prefix; // Prefix for user notes
     int         note_hp_percent;  // percentage hp for notetaking
     bool        note_xom_effects; // take note of all Xom effects
@@ -500,6 +543,8 @@ public:
                                                    // static spell targeters
     bool        always_use_static_ability_targeters; // whether to always use
                                                      // static ability targeters
+    bool        always_use_static_scroll_targeters; // whether to always use
+                                                    // static targets for scrolls
 
     int         colour[16];      // macro fg colours to other colours
     unsigned    background_colour; // select default background colour
@@ -508,13 +553,18 @@ public:
     msg_colour_type channels[NUM_MESSAGE_CHANNELS];  // msg channel colouring
     vector<string> use_animations_option;
     use_animations_type use_animations; // which animations to show
+    bool        alt_shatter_animation; // whether to use shockwave or screenshake
     bool        darken_beyond_range; // whether to darken squares out of range
     bool        show_blood; // whether to show blood or not
+    int         food_snacking_frequency; // how often walking on food makes one eat
+    int         fountain_line_frequency; // how often walking on fountains causes commentary
     bool        reduce_animations;   // if true, don't show interim steps for animations
     bool        drop_disables_autopickup;   // if true, automatically remove drops from autopickup
 
     vector<text_pattern> unusual_monster_items; // which monster items to
                                                 // highlight as unusual
+    vector<pair<brand_type, int>> vulnerable_brand_warning; // Monster brands to hilight the monster
+                                                // as having, below a given XL, while vulnerable
 
     int         hp_warning;      // percentage hp for danger warning
     int         magic_point_warning;    // percentage mp for danger warning
@@ -562,6 +612,9 @@ public:
                                              // targeter for
     unordered_set<int> force_ability_targeter; // ability types to always use a
                                                // targeter for
+    unordered_set<int> force_scroll_targeter; // scroll types to always use a
+                                              // targeter for
+    bool        show_invis_targeter;  // Whether to show a targeter for going invisible
 
     bool        flush_input[NUM_FLUSH_REASONS]; // when to flush input buff
 
@@ -596,8 +649,19 @@ public:
     // Skill levels to note
     FixedBitVector<MAX_SKILL_LEVEL + 1> note_skill_levels;
     vector<pair<text_pattern, string>> auto_spell_letters;
-    vector<pair<text_pattern, string>> auto_item_letters;
+    vector<pair<text_pattern, string>> auto_gear_letters;
     vector<pair<text_pattern, string>> auto_ability_letters;
+
+    vector<pair<string, char>> auto_consumable_letters;
+    FixedVector<char, NUM_POTIONS> potion_shortcuts;
+    FixedVector<char, NUM_SCROLLS> scroll_shortcuts;
+    FixedVector<char, NUM_WANDS + NUM_MISCELLANY + NUM_BAUBLES> evokable_shortcuts;
+
+    vector<string> monster_alert_option;
+    FixedVector<bool, NUM_MONSTERS> monster_alert;    // Whether to force_more on first seeing each monster type
+    bool monster_alert_uniques;                       // Whether to force_more on first seeing any unique
+    bool monster_alert_unusual;                       // Whether to force_more on first seeing any monster it unusual items
+    mon_threat_level_type monster_alert_min_threat;   // What is the minimum threat level to warn on?
 
     bool        pickup_thrown;  // Pickup thrown missiles
     int         travel_delay;   // How long to pause between travel moves
@@ -676,6 +740,12 @@ public:
     // Wait for rest wait percent HP and MP before exploring.
     bool        explore_auto_rest;
 
+    // Which temporary statuses and cooldowns to wait for before exploring.
+    vector<string> explore_auto_rest_status_option;
+    // Processed into these automatically:
+    vector<duration_type> explore_auto_rest_status;
+    bool        explore_auto_rest_contam;
+
     bool        travel_key_stop;   // Travel stops on keypress.
 
     bool        travel_one_unsafe_move; // Allow one unsafe move of auto travel
@@ -709,6 +779,8 @@ public:
     bool        spell_menu;         // 'z' starts with a full-screen menu
     bool        easy_floor_use;     // , selects the floor item if there's 1
     bool        bad_item_prompt;    // Confirm before using a bad consumable
+    bool        show_paged_inventory;   // If true, use pages for the 'i' menu
+                                        // (just like the 'd'rop menu does).
 
     slot_select_mode assign_item_slot;   // How free slots are assigned
     maybe_bool  show_god_gift;      // Show {god gift} in item names
@@ -757,6 +829,9 @@ public:
 
     bool        rest_wait_ancestor;// Stop resting only if the ancestor's HP
                                    // is fully restored.
+
+    bool        rest_wait_ignore_mp; // Completely disregard depleted MP when
+                                     // resting
 
     int         rest_wait_percent; // Stop resting after restoring this
                                    // fraction of HP or MP
@@ -822,6 +897,8 @@ public:
     VColour     tile_transporter_landing_col;
     VColour     tile_explore_horizon_col;
 
+    vector<colour_remapping> custom_text_colours;
+
     string      tile_display_mode;
 
     bool tile_show_player_species;
@@ -869,6 +946,7 @@ public:
     bool        tile_window_limit_size;
     maybe_bool  tile_use_small_layout;
 #endif
+    int         tile_min_stat_width_characters;
     int         tile_sidebar_pixels;
     int         tile_cell_pixels;
     fixedp<>    tile_viewport_scale;
@@ -894,6 +972,7 @@ public:
     vector<string> tile_layout_priority;
     monster_type tile_use_monster;
     bool        tile_grinch;
+    vector<string> tile_player_status_icons;
 #ifdef USE_TILE_WEB
     bool        tile_realtime_anim;
     bool        tile_level_map_hide_messages;
@@ -927,6 +1006,7 @@ private:
     void set_fire_order_spell(const string &s, bool append, bool remove);
     void set_fire_order_ability(const string &s, bool append, bool remove);
     void set_menu_sort(const string &field);
+    void set_longwalk_range(const string &field);
     void update_enemy_hp_colour();
     void new_dump_fields(const string &text, bool add = true,
                          bool prepend = false);
@@ -934,6 +1014,7 @@ private:
 
     void update_explore_stop_conditions();
     void update_explore_greedy_visit_conditions();
+    void update_explore_auto_rest_status();
     void update_use_animations();
     void update_travel_terrain();
 
@@ -950,6 +1031,12 @@ private:
     void remove_force_spell_targeter(const string &s);
     void add_force_ability_targeter(const string &s, bool prepend);
     void remove_force_ability_targeter(const string &s);
+    void add_force_scroll_targeter(const string &s, bool prepend);
+    void remove_force_scroll_targeter(const string &s);
+
+    void update_consumable_shortcuts();
+    void process_unusual_items();
+    void update_monster_alerts();
 
     static const string interrupt_prefix;
 

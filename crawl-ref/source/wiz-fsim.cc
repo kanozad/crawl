@@ -16,6 +16,7 @@
 #include "directn.h"
 #include "env.h"
 #include "fight.h"
+#include "fineff.h"
 #include "item-prop.h"
 #include "items.h"
 #include "item-use.h"
@@ -89,15 +90,14 @@ string fight_data::summary(const string prefix, bool tsv)
 
 static skill_type _equipped_skill()
 {
-    const int weapon = you.equip[EQ_WEAPON];
-    const item_def * iweap = weapon != -1 ? &you.inv[weapon] : nullptr;
+    const item_def* weapon = you.weapon();
     const int missile = quiver::get_secondary_action()->get_item();
 
-    if (iweap && is_weapon(*iweap))
-        return item_attack_skill(*iweap);
+    if (weapon)
+        return item_attack_skill(*weapon);
 
     // TODO: could generalize this to handle non-ammo actions in fsim?
-    if (!iweap && missile >= 0 && you.inv[missile].base_type == OBJ_MISSILES)
+    if (!weapon && missile >= 0 && you.inv[missile].base_type == OBJ_MISSILES)
         return SK_THROWING;
 
     return SK_UNARMED_COMBAT;
@@ -105,8 +105,7 @@ static skill_type _equipped_skill()
 
 static string _equipped_weapon_name(bool show_prefix)
 {
-    const int weapon = you.equip[EQ_WEAPON];
-    const item_def * iweap = weapon != -1 ? &you.inv[weapon] : nullptr;
+    const item_def * iweap = you.weapon();
     const int missile = quiver::get_secondary_action()->get_item();
 
     if (iweap)
@@ -191,18 +190,18 @@ static void _write_mon(FILE * o, monster &mon)
 
 static bool _equip_weapon(const string &weapon, bool &abort)
 {
-    for (int i = 0; i < ENDOFPACK; ++i)
+    for (int i = 0; i < MAX_GEAR; ++i)
     {
         if (!you.inv[i].defined())
             continue;
 
         if (you.inv[i].name(DESC_PLAIN).find(weapon) != string::npos)
         {
-            if (i != you.equip[EQ_WEAPON])
+            if (you.weapon() != &you.inv[i])
             {
                 unwind_var<int> reset_speed(you.time_taken, you.time_taken);
-                wield_weapon(i);
-                if (i != you.equip[EQ_WEAPON])
+                equip_item(SLOT_WEAPON, i, false);
+                if (you.weapon() != &you.inv[i])
                 {
                     abort = true;
                     return true;
@@ -247,14 +246,14 @@ static bool _fsim_kit_equip(const string &kit, string &error)
             return false;
         }
     }
-    else if (const item_def *wpn = you.weapon())
-        unwield_item(*wpn, false);
+    else if (item_def *wpn = you.weapon())
+        unequip_item(*wpn, false);
 
     you.wield_change = true;
 
     if (!missile.empty())
     {
-        for (int i = 0; i < ENDOFPACK; ++i)
+        for (int i = 0; i < MAX_GEAR; ++i)
         {
             if (!you.inv[i].defined())
                 continue;
@@ -331,13 +330,13 @@ static monster* _init_fsim()
     if (!adjacent(mon->pos(), you.pos()))
     {
         for (adjacent_iterator ai(you.pos()); ai; ++ai)
-            if (mon->move_to_pos(*ai))
+            if (mon->move_to(*ai, MV_INTERNAL))
                 break;
     }
 
     if (!adjacent(mon->pos(), you.pos()))
     {
-        monster_die(*mon, KILL_DISMISSED, NON_MONSTER);
+        monster_die(*mon, KILL_RESET, NON_MONSTER);
         mpr("Could not put monster adjacent to player.");
         return 0;
     }
@@ -356,7 +355,7 @@ static monster* _init_fsim()
 
 static void _uninit_fsim(monster *mon)
 {
-    monster_die(*mon, KILL_DISMISSED, NON_MONSTER);
+    monster_die(*mon, KILL_RESET, NON_MONSTER, true, false, /*reset=*/true);
     reset_training();
 }
 
@@ -379,8 +378,7 @@ static void _do_one_fsim_round(monster &mon, fight_data &fd, bool defend)
     unwind_var<int> hp_override(you.hp, you.hp_max);
     bool did_hit = false;
 
-    const int weapon = you.equip[EQ_WEAPON];
-    const item_def *iweap = weapon != -1 ? &you.inv[weapon] : nullptr;
+    const item_def *iweap = you.weapon();
     const int missile = quiver::get_secondary_action()->get_item();
 
     mon.shield_blocks = 0;
@@ -395,7 +393,7 @@ static void _do_one_fsim_round(monster &mon, fight_data &fd, bool defend)
         if (missile != -1 && you.inv[missile].base_type == OBJ_MISSILES
             && !iweap)
         {
-            ranged_attack attk(&you, &mon, nullptr, &you.inv[missile], false);
+            ranged_attack attk(&you, &mon, &you.inv[missile]);
             attk.simu = true;
             attk.attack();
             if (attk.ev_margin >= 0)
@@ -409,9 +407,7 @@ static void _do_one_fsim_round(monster &mon, fight_data &fd, bool defend)
         else if (iweap && iweap->base_type == OBJ_WEAPONS
                 && is_range_weapon(*iweap))
         {
-            item_def fake_proj;
-            populate_fake_projectile(*iweap, fake_proj);
-            ranged_attack attk(&you, &mon, iweap, &fake_proj, false);
+            ranged_attack attk(&you, &mon, iweap);
             attk.simu = true;
             attk.attack();
             if (attk.ev_margin >= 0)
@@ -419,11 +415,11 @@ static void _do_one_fsim_round(monster &mon, fight_data &fd, bool defend)
                 did_hit = true;
                 fd.player.hits++;
             }
-            you.time_taken = you.attack_delay(&fake_proj).roll();
+            you.time_taken = you.attack_delay(iweap).roll();
         }
         else // otherwise, melee combat
         {
-            fight_melee(&you, &mon, &did_hit, true);
+            player_fight(&mon, false, &did_hit, true);
             if (did_hit)
                 fd.player.hits++;
         }
@@ -436,7 +432,7 @@ static void _do_one_fsim_round(monster &mon, fight_data &fd, bool defend)
     }
     else
     {
-        fight_melee(&mon, &you, &did_hit, true);
+        mons_fight(&mon, &you, &did_hit, true);
         int time_taken = 1000 / (mon.speed ? mon.speed : 10);
         fd.monster.time_taken += time_taken;
         fd.player.time_taken += time_taken;
@@ -448,6 +444,8 @@ static void _do_one_fsim_round(monster &mon, fight_data &fd, bool defend)
             fd.player.hits++;
     }
 
+    fire_final_effects();
+
     fd.player.damage(mon.max_hit_points - mon.hit_points);
     fd.monster.damage(you.hp_max - you.hp);
 
@@ -456,8 +454,8 @@ static void _do_one_fsim_round(monster &mon, fight_data &fd, bool defend)
     you.stop_constricting_all(true, true);
     mon.stop_constricting_all(true, true);
 
-    mon.move_to_pos(start_pos);
-    you.move_to_pos(you_start_pos);
+    mon.move_to(start_pos, MV_INTERNAL);
+    you.move_to(you_start_pos, MV_INTERNAL);
 }
 
 static fight_data _get_fight_data(monster &mon, int iter_limit, bool defend)
@@ -467,7 +465,7 @@ static fight_data _get_fight_data(monster &mon, int iter_limit, bool defend)
     fdata.monster.iterations = fdata.player.iterations = iter_limit;
 
     // now make sure the player is ready
-    unwind_var<int> exp_available(you.exp_available, 0);
+    unwind_var<int> exp_available(you.experience_pool, 0);
 
     // disable death and delay, but make sure that these values
     // get reset when the function call ends
@@ -476,6 +474,10 @@ static fight_data _get_fight_data(monster &mon, int iter_limit, bool defend)
     crawl_state.disables.set(DIS_DEATH);
     crawl_state.disables.set(DIS_DELAY);
     crawl_state.disables.set(DIS_AFFLICTIONS);
+
+    // Disable animations (there's no screen redraw, so the player can't see
+    // them, but they will often still delay for significant lengths of time).
+    unwind_var<use_animations_type> unwind_anim(Options.use_animations, UA_NONE);
 
     {
         msg::suppress mx;
@@ -576,6 +578,9 @@ static string _init_scale(skill_map &scale, bool &xl_mode)
         else
             sk = skill_from_name(sk_str.c_str());
 
+        if (is_useless_skill(sk))
+            continue;
+
         scale[sk] = divider;
         if (divider == 1 && ret.empty())
             ret = skill_name(sk);
@@ -600,8 +605,11 @@ static void _fsim_simple_scale(FILE * o, monster* mon, bool defense)
     if (Options.fsim_scale.empty())
     {
         skill_type sk = defense ? SK_ARMOUR : _equipped_skill();
-        scale[sk] = 1;
-        col_name = skill_name(sk);
+        if (!is_useless_skill(sk))
+        {
+            scale[sk] = 1;
+            col_name = skill_name(sk);
+        }
     }
     else
         col_name = _init_scale(scale, xl_mode);
@@ -626,8 +634,8 @@ static void _fsim_simple_scale(FILE * o, monster* mon, bool defense)
             set_xl(i, true);
         else
         {
-            for (const auto &entry : scale)
-                set_skill_level(entry.first, i / entry.second);
+            for (const auto& entry : scale)
+                preview_skill_level(entry.first, i / entry.second * 10);
         }
 
         fight_data fdata = _get_fight_data(*mon, iter_limit, defense);
@@ -697,8 +705,8 @@ static void _fsim_double_scale(FILE * o, monster* mon, bool defense)
         for (int x = 1; x <= 27; x += 2)
         {
             clear_messages();
-            set_skill_level(skx, x);
-            set_skill_level(sky, y);
+            preview_skill_level(skx, x * 10);
+            preview_skill_level(sky, y * 10);
             fight_data fdata = _get_fight_data(*mon, iter_limit, defense);
             fight_damage_stats &fstats = defense ? fdata.monster : fdata.player;
             mprf("%s %d, %s %d: %d", skill_name(skx), x, skill_name(sky), y,

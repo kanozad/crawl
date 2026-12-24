@@ -4,6 +4,10 @@ function ($, comm, map_knowledge, view_data, monster_list, minimap,
           dungeon_renderer) {
     "use strict";
 
+    // Message indicating any invisible monsters nearby whose location was
+    // never known to the player.
+    var inv_mons_msg;
+
     function invalidate(minimap_too)
     {
         var b = map_knowledge.bounds();
@@ -31,14 +35,7 @@ function ($, comm, map_knowledge, view_data, monster_list, minimap,
         var t1 = new Date();
 
         if (map_knowledge.reset_bounds_changed())
-        {
             minimap.center();
-        }
-
-        if (view_data.flash_changed())
-        {
-            invalidate();
-        }
 
         var dirty_locs = map_knowledge.dirty();
         for (var i = 0; i < dirty_locs.length; i++)
@@ -54,7 +51,7 @@ function ($, comm, map_knowledge, view_data, monster_list, minimap,
 
         dungeon_renderer.animate();
 
-        monster_list.update();
+        monster_list.update(inv_mons_msg);
 
         var render_time = (new Date() - t1);
         if (!window.render_times)
@@ -73,6 +70,8 @@ function ($, comm, map_knowledge, view_data, monster_list, minimap,
         minimap.clear();
 
         monster_list.clear();
+
+        inv_mons_msg = "";
     }
 
     // Message handlers
@@ -90,6 +89,9 @@ function ($, comm, map_knowledge, view_data, monster_list, minimap,
         if (data.cells)
             map_knowledge.merge(data.cells);
 
+        if ("invis_mon_desc" in data)
+            inv_mons_msg = data.invis_mon_desc;
+
         // Mark cells overlapped by dirty cells as dirty
         $.each(map_knowledge.dirty().slice(), function (i, loc) {
             var cell = map_knowledge.get(loc.x, loc.y);
@@ -98,7 +100,13 @@ function ($, comm, map_knowledge, view_data, monster_list, minimap,
                 map_knowledge.touch(loc.x, loc.y - 1);
             // left overlap
             if (cell.t && cell.t.left_overlap && cell.t.left_overlap < 0)
+            {
                 map_knowledge.touch(loc.x - 1, loc.y);
+                // If we overlap at both top *and* left, we may additionally
+                // overlap diagonally.
+                if (cell.t.sy && cell.t.sy < 0)
+                    map_knowledge.touch(loc.x - 1, loc.y - 1);
+            }
         });
 
         display();

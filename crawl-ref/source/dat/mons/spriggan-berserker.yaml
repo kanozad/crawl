@@ -1,6 +1,7 @@
 name: "spriggan berserker"
 glyph: {char: "i", colour: lightred}
 flags: [fighter, see_invis, speaks, warm_blood]
+exp: 792
 species: spriggan
 will: 120
 attacks:
@@ -17,3 +18,4 @@ energy: {move: 6}
 uses: weapons_armour
 size: little
 shape: humanoid
+god: Trog

@@ -4,24 +4,35 @@
 **/
 
 #pragma once
+#include <cstdint>
+#include <string>
 
 #include "artefact-prop-type.h"
+#include "defines.h"
+#include "item-prop-enum.h"
 #include "unique-item-status-type.h"
+#include "object-class-type.h"
+#include "killer-type.h"
+#include "fixedvector.h"
+
 
 #define ART_PROPERTIES ARTP_NUM_PROPERTIES
 
-#define KNOWN_PROPS_KEY     "artefact_known_props"
 #define ARTEFACT_PROPS_KEY  "artefact_props"
 #define ARTEFACT_NAME_KEY   "artefact_name"
 #define ARTEFACT_APPEAR_KEY "artefact_appearance"
 #define FIXED_PROPS_KEY     "artefact_fixed_props"
 
-#define DAMNATION_BOLT_KEY "damnation_bolt"
 #define EMBRACE_ARMOUR_KEY "embrace_armour"
 #define VICTORY_STAT_KEY    "victory_stat"
 #define VICTORY_CONDUCT_KEY "victory_conduct"
 
 struct bolt;
+struct item_def;
+class actor;
+class CrawlVector;
+class monster;
+class melee_attack;
 
 enum unrand_flag_type
 {
@@ -37,6 +48,7 @@ enum unrand_flag_type
                               // =0x100,  // was UNRAND_FLAG_RANDAPP
     UNRAND_FLAG_UNIDED           =0x200,
     UNRAND_FLAG_SKIP_EGO         =0x400,
+    UNRAND_FLAG_DELETED          =0x800,
     // Please make sure it fits in unrandart_entry.flags (currently 16 bits).
 };
 
@@ -48,6 +60,8 @@ struct unrandart_entry
     const char *inscrip;     // extra inscription
     const char *dbrand;      // description of extra brand
     const char *descrip;     // description of extra power
+
+    int pref_max_level;
 
     object_class_type base_type;
     uint8_t           sub_type;
@@ -67,17 +81,15 @@ struct unrandart_entry
     void (*unequip_func)(item_def* item, bool* show_msgs);
     void (*world_reacts_func)(item_def* item);
     void (*melee_effects)(item_def* item, actor* attacker,
-                          actor* defender, bool mondied, int damage);
+                          actor* defender, int damage, melee_attack* atk);
     void (*launch)(bolt* beam);
     void (*death_effects)(item_def* item, monster* mons, killer_type killer);
 };
 
-bool is_known_artefact(const item_def &item);
 bool is_artefact(const item_def &item);
 bool is_random_artefact(const item_def &item);
 bool is_unrandom_artefact(const item_def &item, int which = 0);
 bool is_special_unrandom_artefact(const item_def &item);
-void autoid_unrand(item_def &item);
 
 void artefact_fixup_props(item_def &item);
 
@@ -94,29 +106,22 @@ string make_artefact_name(const item_def &item, bool appearance = false);
 string replace_name_parts(const string &name_in, const item_def& item);
 
 int find_okay_unrandart(uint8_t aclass, uint8_t atype, int item_level,
-                        bool in_abyss);
+                        bool in_abyss, bool acquirement,
+                        monster *mons);
 
 typedef FixedVector< int, ART_PROPERTIES >  artefact_properties_t;
-typedef FixedVector< bool, ART_PROPERTIES > artefact_known_props_t;
 
 void artefact_desc_properties(const item_def         &item,
-                              artefact_properties_t  &proprt,
-                              artefact_known_props_t &known);
-
-void artefact_known_properties(const item_def        &item,
-                              artefact_known_props_t &known);
+                              artefact_properties_t  &proprt);
 
 void artefact_properties(const item_def &item,
                               artefact_properties_t  &proprt);
+void populate_armour_intrinsic_artps(const armour_type arm,
+                                     artefact_properties_t &proprt);
 
 int artefact_property(const item_def &item, artefact_prop_type prop);
 
-bool artefact_property_known(const item_def &item, artefact_prop_type prop);
-int artefact_known_property(const item_def &item, artefact_prop_type prop);
-
-void artefact_learn_prop(item_def &item, artefact_prop_type prop);
-
-bool make_item_randart(item_def &item, bool force_mundane = false);
+bool make_item_randart(item_def &item, bool ignore_mundane = false);
 void make_ashenzari_randart(item_def &item);
 bool make_item_unrandart(item_def &item, int unrand_index);
 void setup_unrandart(item_def &item, bool creating = true);
@@ -150,6 +155,7 @@ const char *artp_name(artefact_prop_type prop);
 artefact_prop_type artp_type_from_name(const string &name);
 bool artp_potentially_good(artefact_prop_type prop);
 bool artp_potentially_bad(artefact_prop_type prop);
+artefact_prop_type ego_to_artprop(special_armour_type type);
 
 int get_unrandart_num(const char *name);
 int extant_unrandart_by_exact_name(string name);
@@ -158,3 +164,5 @@ void unrand_reacts();
 void unrand_death_effects(monster* mons, killer_type killer);
 
 bool item_type_can_be_artefact(object_class_type typ);
+
+bool are_fixed_props_ok(item_def& item);

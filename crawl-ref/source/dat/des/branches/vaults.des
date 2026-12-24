@@ -4,28 +4,35 @@
 # Vaults are scattered according to purpose across the rest of dat/des.
 ###############################################################################
 
+: crawl_require('dlua/vault.lua')
+
 {{
--- Vaults:$ common loot substitutions.
+-- Vaults:$ common loot substitutions and wall setting.
 function vaults_end_loot(e)
-    e.subst("? = | * .:43")
-    e.subst("| = | *:2")
-    e.subst("* = * |:2")
+  if (dgn.persist.vaults_end_crystal) then
+    e.subst("x = b")
+  else
+    e.subst("x = v")
+  end
+  e.subst("? = | * .:43")
+  e.subst("| = | *:2")
+  e.subst("* = * |:2")
+  e.nsubst("*| = 1:$")
 end
 
 -- Vaults:$ cross-vault rune substitution. Turn 'O' into a rune (if it doesn't
 -- exist yet) or a good item. Note that this assumes that only one "prize"
 -- subvault is ever picked, and that it is the first subvault of the four.
 function vaults_end_rune(e)
-    if dgn.map_by_tag("vaults_end_rune")
-       and (e.has_tag("vaults_end_quadrant_prize") and crawl.one_chance_in(4)
-            or e.has_tag("vaults_end_quadrant"))
-    then
+  if dgn.map_by_tag("vaults_end_rune") and
+     (e.has_tag("vaults_end_quadrant_prize") and crawl.one_chance_in(4) or
+      e.has_tag("vaults_end_quadrant")) then
         e.subvault("k : vaults_end_gem")
         e.subvault("O : vaults_end_rune")
-    else
+  else
         e.subvault("O : vaults_end_norune")
         e.subst("k = *")
-    end
+  end
 end
 }}
 
@@ -39,7 +46,7 @@ end
 NAME:    david_vaults_1
 TAGS:    vaults_entry transparent
 MONS:    troll / two-headed ogre / orc knight w:5
-MONS:    necromancer / arcanist / \
+MONS:    draugr w:4 / arcanist / \
          deep elf pyromancer w:4 / deep elf zephyrmancer w:4
 SHUFFLE: !-
 SUBST:   ! = x, - = +, c : cxv
@@ -111,7 +118,7 @@ MONS:    fire dragon / ice dragon / hydra / lindwurm
 MONS:    freezing wraith / shadow wraith / phantasmal warrior
 MONS:    deep troll / troll
 MONS:    two-headed ogre / cyclops / ettin
-MONS:    necromancer / glowing shapeshifter / vault guard / arcanist
+MONS:    glowing shapeshifter / vault guard w:15 / arcanist w:15
 MONS:    shapeshifter
 NSUBST:  1 = 1:1 / 1:2 / 1:3. / 1 : 4 .:30 / 1:5 .:70
 SHUFFLE: 12345
@@ -199,7 +206,6 @@ ENDMAP
 #
 NAME:    hangedman_vaults_entry_quadrant_bands
 TAGS:    vaults_entry no_monster_gen no_item_gen patrolling transparent
-ORIENT:  float
 MONS:    centaur warrior, centaur / nothing w:5
 MONS:    ogre mage, two-headed ogre / ogre w:15
 MONS:    orc knight, orc priest / orc warrior / orc wizard
@@ -210,7 +216,7 @@ KMONS:   0 = deep elf pyromancer / deep elf zephyrmancer w:5 / nothing
 KMONS:   A = boggart / kobold demonologist
 KMONS:   B = kobold brigand / kobold w:2
 KMONS:   C = skeletal warrior
-KMONS:   D = skeleton
+KMONS:   D = yaktaur draugr
 KMASK:   @` = !no_item_gen
 KFEAT:   O = enter_vaults
 SHUFFLE: 12 / 34 / 56 / 78 / 90 / AB / CD, O%*|
@@ -238,9 +244,9 @@ ENDMAP
 # Tiered entry
 #
 NAME:   grunt_vaults_entry_tiered
-TAGS:   vaults_entry no_monster_gen no_tele_into transparent
+TAGS:   vaults_entry no_monster_gen transparent
 MONS:   human w:29 / orc warrior w:1
-MONS:   necromancer / arcanist / yaktaur w:2
+MONS:   draugr w:2 / arcanist / yaktaur w:4
 MONS:   vault guard w:58 / deep elf knight w:1 / deep elf archer w:1
 SUBST:  x : xcv
 NSUBST: 2 = 2:2 / * = 12, 3 = 2:3 / * = 113, % = 2:. / *:%
@@ -268,7 +274,6 @@ ENDMAP
 #
 NAME:   grunt_vaults_entry_fortified
 TAGS:   vaults_entry no_pool_fixup no_monster_gen patrolling transparent
-ORIENT: north
 MONS:   human ; arbalest . short sword | dagger . \
                 leather armour w:5 | ring mail | scale mail / \
         orc warrior ; orcbow . short sword | dagger . \
@@ -279,6 +284,8 @@ MONS:   arcanist / tengu conjurer / orc sorcerer / ogre mage
 NSUBST: T = 1:U / *:T
 KFEAT: O = enter_vaults
 MAP
+xxxxxxxxxxxxxxxxxxx
+xxxxxxxxxxxxxxxxxxx
 xxxxxxxxxxxxxxxxxxx
 xxxxxxxvvvvvxxxxxxx
 xxxxxxxvT.Tvxxxxxxx
@@ -329,7 +336,6 @@ ENDMAP
 
 NAME:     skrybe_vaults_entry_preservation
 TAGS:     vaults_entry transparent
-ORIENT:   float
 SHUFFLE:  AI , BJ , CK , DL
 SUBST:    A = v , B = v , C = v , D = v
 SUBST:    I = + , J = + , K = + , L = +
@@ -367,9 +373,7 @@ ITEM:   plate armour w:30 / broad axe w:7 / glaive / kite shield / \
 KFEAT:  O = enter_vaults
 KFEAT:  Z = shallow_water
 NSUBST: 1 = 2:2 / 2 = 12 / * = 1112
-MARKER: Z = lua:fog_machine { cloud_type = "rain", \
-                pow_min = 10, pow_max = 10, delay = 10, \
-                size = 1, walk_dist = 0, start_clouds = 1, excl_rad = 0 }
+: single_cloud(_G, "Z", "rain", true)
 MAP
 vvvvvvvvvvvvv
 vZ1.ZZ.1..ZZv
@@ -384,27 +388,18 @@ ENDMAP
 
 NAME:   hellmonk_vaults_keyhole
 TAGS:   vaults_entry no_monster_gen
-ORIENT: north
 MONS:   human, vault guard, ironbound thunderhulk / ironbound frostheart
+KFEAT:  O = enter_vaults
 SUBST:  v : v:90 b
 NSUBST: 2 = 1:3 / *=2., - = 8=10.. / *:.
-KFEAT: O = enter_vaults
 MAP
-  vvv
- vv2vv
-vv...vv
-v2.O.2v
-vv...vv
- vv2vv
-  v-v
-  v-v
- vv-vv
- v---v
-vv---vv
-v-----v
-v-----v
-vv+++vv
-  @@@
+xxxxxvvv     vvvv
+xxxxvv2vv  vvv--v
+xxxvv...vvvv----+@
+xxxv2.O.2-------+@
+xxxvv...vvvv----+@
+xxxxvv2vv  vvv--v
+xxxxxvvv     vvvv
 ENDMAP
 
 NAME:    hellmonk_vaults_order_and_chaos
@@ -412,18 +407,14 @@ TAGS:    vaults_entry transparent no_monster_gen
 MONS:    entropy weaver / glowing orange brain / great orb of eyes w:1
 MONS:    ironbound preserver / vault guard / peacekeeper w:1
 KFEAT:   AO = enter_vaults
-KFEAT:   g = metal_statue
 KITEM:   B = any armour good_item / gold good_item w:50
 KITEM:   C = any weapon good_item ego:chaos / any wand w:50
 SHUFFLE: AB / CO, gG / "' / "' / "'
 NSUBST:  -" = 1:1 / *:-, .' = 1:2 / *:.
 FTILE:   .BO2g = floor_hall
 FTILE:   -AC1G = floor_nerves
-COLOUR:   G = mountain, g = silver
-TILE:     G = dngn_scintillating_statue
-TILE:     g = dngn_silver_statue
-: set_feature_name("granite_statue", "scintillating statue")
-: set_feature_name("metal_statue", "silver statue")
+: vault_granite_statue_setup(_G, "G", "scintillating statue")
+: vault_metal_statue_setup(_G, "g", "silver statue")
 MAP
     vvv
    vv.vv
@@ -482,7 +473,22 @@ NAME:     vaults_vault
 PLACE:    Vaults:$
 ORIENT:   encompass
 TAGS:     no_rotate no_dump
+MONS:     vault guard
 SHUFFLE:  ABCD
+: if not dgn.persist.vaults_end_crystal then
+:   dgn.persist.vaults_end_crystal = false
+: end
+: if crawl.one_chance_in(10) then
+:   dgn.persist.vaults_end_crystal = true
+SUBST:      x = b
+LFLOORTILE: floor_crystal
+:   set_border_fill_type('crystal_wall')
+: else
+:   dgn.persist.vaults_end_crystal = false
+SUBST:      x = v
+LFLOORTILE: floor_metal_silver
+:   set_border_fill_type('metal_wall')
+: end
 : if crawl.one_chance_in(36) then
 SUBVAULT: A : vaults_end_quadrant_prize_mall
 SUBVAULT: B : vaults_end_quadrant_mall
@@ -495,10 +501,13 @@ SUBVAULT: C : vaults_end_quadrant
 SUBVAULT: D : vaults_end_quadrant
 :end
 SUBST:    ABCD = .
-MONS: vault guard
+FTILE:    .([{<109 = floor_vault
 {{
   set_feature_name("metal_wall", "heavily etched metal wall")
   set_feature_name("crystal_wall", "heavily etched crystal wall")
+  set_feature_name("stone_stairs_up_i", "metal staircase leading up")
+  set_feature_name("stone_stairs_up_ii", "metal staircase leading up")
+  set_feature_name("stone_stairs_up_iii", "metal staircase leading up")
 }}
 MAP
 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
@@ -2286,9 +2295,9 @@ TAGS:   vaults_end_quadrant_prize unrand
 NSUBST: ; = 3=D / 3=E / 3=F / .
 SUBST:  9 = 8 9
 SUBST:  $ = | * $
-KFEAT:  D = teleport trap / dispersal trap
-KFEAT:  E = zot trap
-KFEAT:  F = alarm trap
+KFEAT:  D = trap_teleport / trap_dispersal
+KFEAT:  E = trap_zot
+KFEAT:  F = trap_alarm
 SUBST:  s = x:250 +:1
 SUBST:  a = x.
 : vaults_end_loot(_G)
@@ -2906,6 +2915,11 @@ SUBVAULT: X : vaults_end_room
 SUBVAULT: Y : vaults_end_room
 SUBVAULT: Z : vaults_end_room
 SUBST:    VXYZ = .
+: if (dgn.persist.vaults_end_crystal) then
+SUBST:    x = b
+: else
+SUBST:    x = v
+: end
 MAP
   axxxxxxxxxxxxxxxxxxxxxa
  ............99...........

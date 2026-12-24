@@ -19,6 +19,7 @@
 #include "areas.h"
 #include "artefact.h"
 #include "attitude-change.h"
+#include "branch.h"
 #include "cloud.h"
 #include "colour.h"
 #include "command.h"
@@ -28,7 +29,6 @@
 #include "dungeon.h"
 #include "english.h"
 #include "externs.h" // INVALID_COORD
-#include "fight.h" // melee_confuse_chance
 #include "god-abil.h"
 #include "hints.h"
 #include "invent.h"
@@ -46,6 +46,7 @@
 #include "nearby-danger.h"
 #include "output.h"
 #include "prompt.h"
+#include "religion.h"
 #include "showsymb.h"
 #include "spl-damage.h"
 #include "spl-goditem.h"
@@ -59,6 +60,7 @@
  #include "tileview.h"
  #include "tile-flags.h"
 #endif
+#include "throw.h"
 #include "transform.h"
 #include "traps.h"
 #include "travel.h"
@@ -68,65 +70,23 @@
 #include "wiz-dgn.h"
 #include "wiz-mon.h"
 
-enum LOSSelect
-{
-    LS_ANY      = 0x00,
-
-    // Check only visible squares
-    LS_VISIBLE  = 0x01,
-
-    // Check only hidden squares
-    LS_HIDDEN   = 0x02,
-
-    LS_VISMASK  = 0x03,
-
-    // Flip from visible to hidden when going forward,
-    // or hidden to visible when going backwards.
-    LS_FLIPVH   = 0x20,
-
-    // Flip from hidden to visible when going forward,
-    // or visible to hidden when going backwards.
-    LS_FLIPHV   = 0x40,
-
-    LS_NONE     = 0xFFFF,
-};
-
 #ifdef WIZARD
 static void _wizard_make_friendly(monster* m);
 #endif
 static dist _look_around_target(const coord_def &whence);
 static void _describe_oos_feature(const coord_def& where);
-static void _describe_cell(const coord_def& where, bool in_range = true);
-static bool _print_cloud_desc(const coord_def where);
-static bool _print_item_desc(const coord_def where);
+static string _get_cloud_desc(const coord_def& where);
 
 static bool _blocked_ray(const coord_def &where);
 static bool _want_target_monster(const monster *mon, targ_mode_type mode,
                                  targeter* hitfunc);
-static bool _find_monster(const coord_def& where, targ_mode_type mode,
-                          bool need_path, int range, targeter *hitfunc,
-                          bool find_preferred = false);
-static bool _find_monster_expl(const coord_def& where, targ_mode_type mode,
-                               bool need_path, int range, targeter *hitfunc,
-                               aff_type mon_aff, aff_type allowed_self_aff);
-static bool _find_shadow_step_mons(const coord_def& where, targ_mode_type mode,
-                                   bool need_path, int range,
-                                   targeter *hitfunc, bool find_preferred = false);
-static bool _find_object(const coord_def& where, bool need_path, int range,
-                         targeter *hitfunc);
-static bool _find_autopickup_object(const coord_def& where, bool need_path,
-                                    int range, targeter *hitfunc);
 
 typedef function<bool (const coord_def& where)> target_checker;
-static bool _find_square_wrapper(coord_def &mfp, int direction,
-                                 target_checker find_targ, targeter *hitfunc,
-                                 LOSSelect los = LS_ANY);
 
 static int  _targeting_cmd_to_compass(command_type command);
 static void _describe_oos_square(const coord_def& where);
 static void _extend_move_to_edge(dist &moves);
 static vector<string> _get_monster_desc_vector(const monster_info& mi);
-static string _get_monster_desc(const monster_info& mi);
 
 #ifdef DEBUG_DIAGNOSTICS
 static void _debug_describe_feature_at(const coord_def &where);
@@ -138,7 +98,10 @@ static void _wizard_make_friendly(monster* m)
     if (m == nullptr)
         return;
 
-    mon_attitude_type att = m->attitude;
+    mon_attitude_type att = m->base_attitude;
+
+    // Propogate attitude change up to the ultimate head, if this is a tentacle.
+    m = &get_tentacle_head(*m);
 
     // During arena mode, skip directly from friendly to hostile.
     if (crawl_state.arena_suspended && att == ATT_FRIENDLY)
@@ -147,7 +110,7 @@ static void _wizard_make_friendly(monster* m)
     switch (att)
     {
     case ATT_FRIENDLY:
-        m->attitude = ATT_GOOD_NEUTRAL;
+        m->base_attitude = ATT_GOOD_NEUTRAL;
         m->flags &= ~MF_NO_REWARD;
         m->flags |= MF_WAS_NEUTRAL;
         break;
@@ -155,15 +118,18 @@ static void _wizard_make_friendly(monster* m)
 #if TAG_MAJOR_VERSION == 34
     case ATT_OLD_STRICT_NEUTRAL:
 #endif
-        m->attitude = ATT_NEUTRAL;
+        m->base_attitude = ATT_NEUTRAL;
         break;
     case ATT_NEUTRAL:
-        m->attitude = ATT_HOSTILE;
+        m->base_attitude = ATT_HOSTILE;
         m->flags &= ~MF_WAS_NEUTRAL;
         break;
     case ATT_HOSTILE:
-        m->attitude = ATT_FRIENDLY;
+        m->base_attitude = ATT_FRIENDLY;
         m->flags |= MF_NO_REWARD;
+        break;
+    // This attitude is transient, so this should be impossible.
+    case ATT_MARIONETTE:
         break;
     }
     mons_att_changed(m);
@@ -252,7 +218,7 @@ actor* direction_chooser::targeted_actor() const
 monster* direction_chooser::targeted_monster() const
 {
     monster* m = monster_at(target());
-    if (m && you.can_see(*m))
+    if (m && you.aware_of(*m))
         return m;
     else
         return nullptr;
@@ -261,39 +227,11 @@ monster* direction_chooser::targeted_monster() const
 // Return your target, if it still exists and is visible to you.
 static monster* _get_current_target()
 {
-    if (invalid_monster_index(you.prev_targ))
-        return nullptr;
-
-    monster* mon = &env.mons[you.prev_targ];
-    ASSERT(mon);
-    if (mon->alive() && you.can_see(*mon))
+    monster* mon = monster_by_mid(you.prev_targ);
+    if (mon && mon->alive() && you.aware_of(*mon))
         return mon;
     else
         return nullptr;
-}
-
-string direction_chooser::build_targeting_hint_string() const
-{
-    string hint_string;
-
-    // Hint for 'p' - previous target, and for 'f' - current cell, if
-    // applicable.
-    // TODO: currently 'f' works for non-actor targets (features, apport) but
-    // shows nothing here
-    const actor*   f_target = targeted_actor();
-    const monster* p_target = _get_current_target();
-
-    if (f_target && f_target == p_target)
-        hint_string = ", f/p - " + f_target->name(DESC_PLAIN);
-    else
-    {
-        if (f_target)
-            hint_string += ", f - " + f_target->name(DESC_PLAIN);
-        if (p_target)
-            hint_string += ", p - " + p_target->name(DESC_PLAIN);
-    }
-
-    return hint_string;
 }
 
 void direction_chooser::print_top_prompt() const
@@ -340,7 +278,6 @@ void direction_chooser::print_key_hints() const
                 direction_hint = "Shift-Dir - straight line";
                 break;
             case DIR_TARGET:
-            case DIR_SHADOW_STEP:
             case DIR_ENFORCE_RANGE:
                 direction_hint = "Dir - move target";
                 break;
@@ -353,8 +290,6 @@ void direction_chooser::print_key_hints() const
                 prompt += ", ";
             prompt += direction_hint;
         }
-        if (behaviour->targeted())
-            prompt += build_targeting_hint_string();
     }
 
     // Display the prompt.
@@ -369,14 +304,19 @@ bool direction_chooser::targets_objects() const
 /// Are we looking for enemies?
 bool direction_chooser::targets_enemies() const
 {
-    return mode == TARG_HOSTILE;
+    return mode == TARG_HOSTILE || mode == TARG_HOSTILE_OR_EMPTY;
 }
 
 void direction_chooser::describe_cell() const
 {
     print_top_prompt();
     print_key_hints();
-
+    if (Options.monster_item_view_coordinates)
+    {
+        const coord_def relpos = target() - you.pos();
+        string location_str = make_stringf("Location (%d, %d)", relpos.x, -relpos.y);
+        mprf(MSGCH_PLAIN, "%s", location_str.c_str());
+    }
     if (!you.see_cell(target()))
     {
         // FIXME: make this better integrated.
@@ -392,7 +332,11 @@ void direction_chooser::describe_cell() const
         {
             print_floor_description(show_boring_feats);
             if (!did_cloud)
-                _print_cloud_desc(target());
+            {
+                string str = _get_cloud_desc(target());
+                if (!str.empty())
+                    mprf(MSGCH_EXAMINE, "%s", str.c_str());
+            }
         }
     }
 
@@ -416,41 +360,13 @@ static cglyph_t _get_ray_glyph(const coord_def& pos, int colour, int glych,
         colour = mcol;
     }
     return {static_cast<char32_t>(glych),
-            static_cast<unsigned short>(real_colour(colour))};
+            static_cast<unsigned short>(real_colour(colour, pos))};
 }
 
-// Unseen monsters in shallow water show a "strange disturbance".
-// (Unless flying!)
-// These should match tests in show.cc's _update_monster
-static bool _mon_exposed_in_water(const monster* mon)
-{
-    return env.grid(mon->pos()) == DNGN_SHALLOW_WATER && !mon->airborne()
-           && !cloud_at(mon->pos());
-}
-
-static bool _mon_exposed_in_cloud(const monster* mon)
-{
-    return cloud_at(mon->pos())
-           && is_opaque_cloud(cloud_at(mon->pos())->type)
-           && !mon->is_insubstantial();
-}
-
-static bool _mon_exposed(const monster* mon)
-{
-    if (!mon || !you.see_cell(mon->pos()) || mon->visible_to(&you))
-        return false;
-
-    return _mon_exposed_in_water(mon) || _mon_exposed_in_cloud(mon);
-}
-
-static bool _is_target_in_range(const coord_def& where, int range,
-                                targeter *hitfunc, bool find_preferred = false)
+static bool _is_target_in_range(const coord_def& where, int range, targeter *hitfunc)
 {
     if (hitfunc)
-    {
-        return find_preferred ? hitfunc->preferred_aim(where)
-                              : hitfunc->valid_aim(where);
-    }
+        return hitfunc->valid_aim(where);
     // range == -1 means that range doesn't matter.
     return range == -1 || grid_distance(you.pos(), where) <= range;
 }
@@ -477,6 +393,7 @@ direction_chooser::direction_chooser(dist& moves_,
     range(args.range),
     just_looking(args.just_looking),
     prefer_farthest(args.prefer_farthest),
+    try_multizap(args.try_multizap),
     allow_shift_dir(args.allow_shift_dir),
     self(args.self),
     target_prefix(args.target_prefix),
@@ -485,7 +402,11 @@ direction_chooser::direction_chooser(dist& moves_,
     show_floor_desc(args.show_floor_desc),
     show_boring_feats(args.show_boring_feats),
     hitfunc(args.hitfunc),
+    is_ranged_attack(args.is_ranged_attack),
+    is_piercing(args.is_piercing),
+    is_autotargeting(false),
     default_place(args.default_place),
+    player_changed_target(false),
     renderer(*this),
     unrestricted(args.unrestricted),
     force_cancel(false),
@@ -557,7 +478,7 @@ namespace
     public:
         DescMenu()
             : InvMenu(MF_SINGLESELECT | MF_ANYPRINTABLE
-                            | MF_ALLOW_FORMATTING | MF_SELECT_BY_PAGE
+                            | MF_ALLOW_FORMATTING
                             | MF_INIT_HOVER)
         { }
 
@@ -648,12 +569,6 @@ static coord_def _full_describe_menu(vector<monster_info> const &list_mons,
                      << (g.ch == '<' ? "<<" : stringize_glyph(g.ch))
                      << "</" << col_string << ">) ";
 #endif
-            if (Options.monster_item_view_coordinates)
-            {
-                const coord_def relpos = mi.pos - you.pos();
-                prefix << "(" << relpos.x << ", " << -relpos.y << ") ";
-            }
-
             string str = get_monster_equipment_desc(mi, DESC_FULL, DESC_A, true);
             if (mi.dam != MDAM_OKAY)
                 str += ", " + mi.damage_desc();
@@ -661,6 +576,13 @@ static coord_def _full_describe_menu(vector<monster_info> const &list_mons,
             string consinfo = mi.constriction_description();
             if (!consinfo.empty())
                 str += ", " + consinfo;
+
+            if (Options.monster_item_view_coordinates)
+            {
+                const coord_def relpos = mi.pos - you.pos();
+                str = make_stringf("(%d, %d) %s", relpos.x, -relpos.y,
+                                   str.c_str());
+            }
 
 #ifndef USE_TILE_LOCAL
             // Wraparound if the description is longer than allowed.
@@ -773,13 +695,13 @@ static coord_def _full_describe_menu(vector<monster_info> const &list_mons,
             // Highlight selected monster on the screen.
             const coord_def gc(m->pos);
             tiles.place_cursor(CURSOR_TUTORIAL, gc);
-            const string &desc = get_terse_square_desc(gc);
+            const string &desc = get_cell_mouseover_tag(gc);
             tiles.clear_text_tags(TAG_TUTORIAL);
             tiles.add_text_tag(TAG_TUTORIAL, desc, gc);
 #endif
 
             // View database entry.
-            describe_monsters(*m);
+            describe_monster(*m);
             redraw_screen();
             update_screen();
             clear_messages();
@@ -825,7 +747,7 @@ static coord_def _full_describe_menu(vector<monster_info> const &list_mons,
             // Highlight selected monster on the screen.
             const coord_def gc(m->pos);
             tiles.place_cursor(CURSOR_TUTORIAL, gc);
-            const string &desc = get_terse_square_desc(gc);
+            const string &desc = get_cell_mouseover_tag(gc);
             tiles.clear_text_tags(TAG_TUTORIAL);
             tiles.add_text_tag(TAG_TUTORIAL, desc, gc);
 #endif
@@ -893,10 +815,28 @@ static void _get_nearby_items(vector<item_def *> &list_items,
     }
 }
 
+bool is_terrain_interesting(dungeon_feature_type feat)
+{
+    vector <text_pattern> &filters = Options.monster_item_view_features;
+    if (filters.empty())
+        return true;
+    for (const text_pattern &pattern : filters)
+    {
+        if (pattern.matches(feature_description(feat))
+            || feat_stair_direction(feat) != CMD_NO_CMD
+               && pattern.matches("stair")
+            || feat_is_trap(feat)
+               && pattern.matches("trap"))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 static void _get_nearby_features(vector<coord_def> &list_features,
                           bool need_path, int range, targeter *hitfunc)
 {
-    vector <text_pattern> &filters = Options.monster_item_view_features;
     for (vision_iterator ri(you); ri; ++ri)
     {
         if (!_is_target_in_range(*ri, range, hitfunc))
@@ -912,24 +852,8 @@ static void _get_nearby_features(vector<coord_def> &list_features,
         if (hitfunc && !monster_at(*ri))
             list_features.push_back(*ri);
         // Not using a targeter, list features according to user preferences.
-        else if (!hitfunc)
-        {
-            if (!filters.empty())
-            {
-                for (const text_pattern &pattern : filters)
-                {
-                    if (pattern.matches(feature_description(env.grid(*ri)))
-                        || feat_stair_direction(env.grid(*ri)) != CMD_NO_CMD
-                           && pattern.matches("stair")
-                        || feat_is_trap(env.grid(*ri))
-                           && pattern.matches("trap"))
-                    {
-                        list_features.push_back(*ri);
-                        break;
-                    }
-                }
-            }
-        }
+        else if (!hitfunc && is_terrain_interesting(env.grid(*ri)))
+            list_features.push_back(*ri);
     }
 }
 
@@ -941,7 +865,7 @@ void full_describe_view()
     vector<item_def *> list_items;
     vector<coord_def> list_features;
     // Get monsters via the monster_info, sorted by difficulty.
-    get_monster_info(list_mons);
+    get_nearby_monster_info(list_mons);
     _get_nearby_items(list_items, false, get_los_radius(), nullptr);
     _get_nearby_features(list_features, false, get_los_radius(), nullptr);
 
@@ -1004,7 +928,7 @@ range_view_annotator::~range_view_annotator()
     crawl_state.darken_range = nullptr;
 }
 
-monster_view_annotator::monster_view_annotator(vector<monster *> *monsters)
+monster_view_annotator::monster_view_annotator(vector<coord_def> *monsters)
 {
     if ((Options.use_animations & UA_MONSTER_IN_SIGHT) && monsters->size())
     {
@@ -1037,6 +961,14 @@ bool direction_chooser::move_is_ok() const
                 return true; // is this too broad?
             if (you.see_cell(target()))
                 mprf(MSGCH_EXAMINE_FILTER, "There's something in the way.");
+            // XXX: Hack to let bump attack with a ranged weapon still work
+            //      when Primordial Nightfall is active. Hopefully doesn't
+            //      affect anything else?
+            else if (you.current_vision == 0 && !moves.interactive
+                     && grid_distance(you.pos(), target()) == 1)
+            {
+                return true;
+            }
             else
                 mprf(MSGCH_EXAMINE_FILTER, "You can't see that place.");
             return false;
@@ -1052,7 +984,12 @@ bool direction_chooser::move_is_ok() const
                               == confirm_prompt_type::cancel)
                 {
                     if (moves.interactive)
-                        mprf(MSGCH_EXAMINE_FILTER, "That would be overly suicidal.");
+                    {
+                        if (harmful_to_player)
+                            mprf(MSGCH_EXAMINE_FILTER, "That would be overly suicidal.");
+                        else
+                            mprf(MSGCH_EXAMINE_FILTER, "That would be pointless.");
+                    }
                     return false;
                 }
                 else if (self != confirm_prompt_type::none
@@ -1092,177 +1029,310 @@ static bool _blocked_ray(const coord_def &where)
     return !exists_ray(you.pos(), where, opc_solid_see);
 }
 
-// Try to find an enemy monster to target
-bool direction_chooser::find_default_monster_target(coord_def& result) const
+// Attempts to find a spot to aim our current action so that it affects the
+// target monster, while remaining in range and minimizing collatoral damage to
+// the player (and any friendly monsters, as a secondary consideration).
+//
+// Returns the closest position to the monster's own that meets all desired
+// criteria (ie: in range, affects the monster, doesn't harm the player or any
+// allies). If that is not possible, returns the 'best' position found,
+// priotizing (in order): can affect the monster, doesn't harm the player, and
+// finally doesn't harm allies.
+//
+// If no aim can be found that affects the monster at all, return (0, 0).
+coord_def direction_chooser::find_acceptable_aim(const monster* focus)
 {
-    // First try to pick our previous monster target.
-    const monster* mons_target = _get_current_target();
-    if (mons_target != nullptr
-        && _want_target_monster(mons_target, mode, hitfunc)
-        && in_range(mons_target->pos())
-        && (!hitfunc || hitfunc->preferred_aim(mons_target->pos()))
-        && !prefer_farthest)
-    {
-        result = mons_target->pos();
-        return true;
-    }
-    // If the previous targeted position is at all useful, use it.
-    if (!Options.simple_targeting && hitfunc && !prefer_farthest
-        && _find_monster_expl(you.prev_grd_targ, mode, needs_path,
-                              range, hitfunc, AFF_YES, AFF_MULTIPLE))
-    {
-        result = you.prev_grd_targ;
-        return true;
-    }
-    // The previous target is no good. Try to find one from scratch.
-    bool success = false;
+    if (is_ranged_attack)
+        return best_ranged_aim(focus->pos(), is_piercing);
 
-    // Start our search from the player's position most of the time, unless we're
-    // looking for the farthest target, in which case start from max LoS away
-    // from the player, since we will be spiraling inward.
-    // (_find_square already defaulted to starting at the player's left)
-    result = prefer_farthest ? clamp_in_bounds(you.pos() - coord_def(LOS_RADIUS, 0))
-                             : you.pos();
-
-    if (Options.simple_targeting)
+    // Without a targeter, we can't refine this any better.
+    if (!hitfunc || !behaviour->targeted())
     {
-        success = _find_square_wrapper(result, prefer_farthest ? -1 : 1,
-                                       bind(_find_monster, placeholders::_1,
-                                            mode, needs_path, range, hitfunc,
-                                            false),
-                                       hitfunc);
+        if (cell_see_cell(you.pos(), focus->pos(), LOS_NO_TRANS))
+            return focus->pos();
+        else
+            return coord_def();
     }
+
+
+    const aff_type desired_aff = try_multizap ? AFF_MULTIPLE : AFF_YES;
+
+    // When using manual targeting, it's okay to present the player paths to
+    // an intended target that are blocked by plants, but autofight should never
+    // use these.
+    const aff_type min_acceptable_aff = is_autotargeting ? AFF_MAYBE : AFF_BAD;
+
+    coord_def best_pos;
+    aff_type best_player_aff = harmful_to_player ? AFF_NO : AFF_YES;
+    aff_type best_target_aff = AFF_NO;
+    aff_type best_friend_aff = valid_friends.empty() ? AFF_NO : AFF_YES;
+    for (radius_iterator ri(focus->pos(), LOS_NONE); ri; ++ri)
+    {
+        if (!you.see_cell_no_trans(*ri)
+            && grid_distance(you.pos(), *ri) > range)
+        {
+            continue;
+        }
+
+        if (!hitfunc->valid_aim(*ri))
+            continue;
+
+        hitfunc->set_aim(*ri);
+        // Has to at least hit the target in question to consider.
+        aff_type target_aff = hitfunc->is_affected(focus->pos());
+        if (target_aff < min_acceptable_aff)
+            continue;
+
+        // If this affects the player worse than a previously found position,
+        // ignore it.
+        aff_type player_aff = AFF_NO;
+        if (harmful_to_player)
+        {
+            player_aff = hitfunc->is_affected(you.pos());
+            if (player_aff > best_player_aff)
+                continue;
+        }
+
+        // For all friends that could be affected by this spell, determine if
+        // any will be hit from this position.
+        aff_type friend_aff = AFF_NO;
+        for (monster* mon : valid_friends)
+        {
+            aff_type ret = hitfunc->is_affected(mon->pos());
+            if (ret > friend_aff)
+                friend_aff = ret;
+        }
+
+        // If this position is ideal (ie: hits foe and hits no friendlies),
+        // accept it immediately. Otherwise, save it if it's the best we've
+        // found and keep looking.
+        if (target_aff >= desired_aff && player_aff == AFF_NO && friend_aff == AFF_NO)
+            return *ri;
+
+        // Consider this position improved by *first* considering the player's
+        // safety, then the target's certainty to hit, and finally how little
+        // collatoral damage is done.
+        if (player_aff < best_player_aff
+            || target_aff > best_target_aff && player_aff == best_player_aff
+            || target_aff == best_target_aff && player_aff == best_player_aff
+               && friend_aff < best_friend_aff)
+        {
+            best_pos = *ri;
+            best_player_aff = player_aff;
+            best_target_aff = target_aff;
+            best_friend_aff = friend_aff;
+        }
+    }
+
+    // Return the best positon we found, assuming any of them were any good.
+    if (!best_pos.origin())
+        return best_pos;
     else
-    {
-        // Search for a new default target, first looking for a 'preferred' target,
-        // if applicable, and then falling back to any valid target if none are preferred.
-        success = hitfunc && _find_square_wrapper(result, prefer_farthest ? -1 : 1,
-                                                  bind(_find_monster_expl,
-                                                       placeholders::_1, mode,
-                                                       needs_path, range,
-                                                       hitfunc,
-                                                       // First try to bizap
-                                                       AFF_MULTIPLE, AFF_YES),
-                                                  hitfunc)
-                  || _find_square_wrapper(result, prefer_farthest ? -1 : 1,
-                                          bind(restricts == DIR_SHADOW_STEP ?
-                                               _find_shadow_step_mons :
-                                               _find_monster,
-                                               placeholders::_1, mode,
-                                               needs_path, range, hitfunc,
-                                               true),
-                                          hitfunc)
-                  || _find_square_wrapper(result, prefer_farthest ? -1 : 1,
-                                          bind(restricts == DIR_SHADOW_STEP ?
-                                               _find_shadow_step_mons :
-                                               _find_monster,
-                                               placeholders::_1, mode,
-                                               needs_path, range, hitfunc,
-                                               false),
-                                          hitfunc);
-    }
-
-    // This is used for three things:
-    // * For all LRD targeting
-    // * To aim explosions so they try to miss you
-    // * To hit monsters in LOS that are outside of normal range, but
-    //   inside explosion/cloud range
-    if (!Options.simple_targeting && hitfunc
-        && hitfunc->can_affect_outside_range()
-        && (!hitfunc->set_aim(result)
-            || hitfunc->is_affected(result) < AFF_YES
-            || hitfunc->is_affected(you.pos()) > AFF_NO))
-    {
-        coord_def old_result;
-        if (success)
-            old_result = result;
-        for (aff_type mon_aff : { AFF_YES, AFF_MAYBE })
-        {
-            for (aff_type allowed_self_aff : { AFF_NO, AFF_MAYBE, AFF_YES })
-            {
-                success = _find_square_wrapper(result, 1,
-                                       bind(_find_monster_expl,
-                                            placeholders::_1, mode,
-                                            needs_path, range, hitfunc,
-                                            mon_aff, allowed_self_aff),
-                                       hitfunc);
-                if (success)
-                {
-                    // If we're hitting ourselves anyway, just target the
-                    // monster's position (this looks less strange).
-                    if (allowed_self_aff == AFF_YES && !old_result.origin())
-                        result = old_result;
-                    break;
-                }
-            }
-            if (success)
-                break;
-        }
-    }
-    if (success)
-        return true;
-
-    // If we couldn't, maybe it was because of line-of-fire issues.
-    // Check if that's happening, and inform the user (because it's
-    // pretty confusing.)
-    if (needs_path
-        && _find_square_wrapper(result, 1,
-                                bind(restricts == DIR_SHADOW_STEP ?
-                                     _find_shadow_step_mons : _find_monster,
-                                     placeholders::_1, mode, false,
-                                     range, hitfunc, false),
-                               hitfunc))
-    {
-        // Special colouring in tutorial or hints mode.
-        const bool need_hint = Hints.hints_events[HINT_TARGET_NO_FOE];
-        // TODO: this seems to trigger when there are no monsters in range
-        // of the hitfunc, regardless of what's in the way, and it shouldn't.
-        mprf(need_hint ? MSGCH_TUTORIAL : MSGCH_PROMPT,
-            "All monsters which could be auto-targeted are covered by "
-            "a wall or statue which interrupts your line of fire, even "
-            "though it doesn't interrupt your line of sight.");
-
-        if (need_hint)
-        {
-            mprf(MSGCH_TUTORIAL, "To return to the main mode, press <w>Escape</w>.");
-            Hints.hints_events[HINT_TARGET_NO_FOE] = false;
-        }
-    }
-    return false;
+        return coord_def();
 }
 
-// Find a good square to start targeting from.
-coord_def direction_chooser::find_default_target() const
+// Find all items on the ground nearby that the player should be able to
+// cycle through with +/- (for Apportation).
+void direction_chooser::fill_object_cycle_points()
 {
-    coord_def result = you.pos();
-    bool success = false;
+    for (radius_iterator ri(you.pos(), LOS_NO_TRANS); ri; ++ri)
+    {
+        if (grid_distance(*ri, you.pos()) > range)
+            continue;
 
-    if (targets_objects())
-    {
-        // First, try to find a particularly relevant item (autopickup).
-        // Barring that, just try anything.
-        success = _find_square_wrapper(result, 1,
-                                       bind(_find_autopickup_object,
-                                            placeholders::_1,
-                                            needs_path, range, hitfunc),
-                                       hitfunc,
-                                       LS_FLIPVH)
-               || _find_square_wrapper(result, 1,
-                                       bind(_find_object, placeholders::_1,
-                                            needs_path, range, hitfunc),
-                                       hitfunc,
-                                       LS_FLIPVH);
-    }
-    else if ((mode != TARG_ANY && mode != TARG_FRIEND)
-             || self == confirm_prompt_type::cancel)
-    {
-        success = find_default_monster_target(result);
+        if (needs_path && _blocked_ray(*ri))
+            continue;
+
+        const item_def * const item = top_item_at(*ri);
+        if (item && !item_is_stationary(*item))
+            cycle_pos.push_back(*ri);
     }
 
-    if (!success)
-        result = you.pos();
+    sort(cycle_pos.begin(), cycle_pos.end(), [](const coord_def& a, const coord_def& b)
+    {
+        return grid_distance(a, you.pos())
+               < grid_distance(b, you.pos());
+    });
+}
 
-    return result;
+// When we initialize target, first gather information on all visible targets
+// (and nearby friends), optionally refine these with find_acceptable_aim(), and
+// use them to determine what points +/- should cycle through (as well as the
+// information used to determine default target).
+void direction_chooser::calculate_target_info()
+{
+    // No cycle points make sense for Dig/Passage.
+    if (mode == TARG_NON_ACTOR)
+        return;
+
+    // Apportation uses a different model.
+    if (mode == TARG_MOVABLE_OBJECT)
+    {
+        fill_object_cycle_points();
+        return;
+    }
+
+    harmful_to_player = hitfunc ? hitfunc->harmful_to_player() : true;
+
+    for (monster_near_iterator mi(you.pos(), LOS_DEFAULT); mi; ++mi)
+    {
+        if (!you.aware_of(**mi))
+            continue;
+
+        // We may be able to hit monsters we can't target directly, but only if
+        // we have a hitfunc.
+        if (!hitfunc && !cell_see_cell(you.pos(), mi->pos(), LOS_NO_TRANS))
+            continue;
+
+        if (_want_target_monster(*mi, mode, hitfunc))
+        {
+            valid_targs.push_back(*mi);
+            if (hitfunc && hitfunc->valid_aim(mi->pos())
+                        && hitfunc->preferred_aim(mi->pos()))
+            {
+                preferred_targs.push_back(mi->pos());
+            }
+        }
+        if (mi->friendly() && could_harm(&you, *mi)
+            && (!hitfunc || hitfunc->affects_monster(monster_info(*mi))))
+        {
+            valid_friends.push_back(*mi);
+        }
+    }
+
+    // Find all foes that could be affected by what we're aiming. For those we
+    // can aim at directly, put their coordinates into the list. For those we
+    // can't, try to find a nearby square that can hit them, if one exists.
+    for (monster* foe : valid_targs)
+    {
+        const bool in_range = range > -1 ? grid_distance(foe->pos(), you.pos()) <= range : true;
+        const bool can_aim = (!hitfunc || hitfunc->valid_aim(foe->pos()))
+                              && (!needs_path || !_blocked_ray(foe->pos()));
+        if (Options.simple_targeting && !is_autotargeting && in_range && can_aim)
+            cycle_pos.push_back(foe->pos());
+        else
+        {
+            coord_def pos = find_acceptable_aim(foe);
+
+            // Don't include duplicate positions or we won't cycle properly.
+            if (!pos.origin() && find(cycle_pos.begin(), cycle_pos.end(), pos) == cycle_pos.end())
+                cycle_pos.push_back(pos);
+        }
+    }
+
+    // Sort found targets from near to far (from the player).
+    sort(cycle_pos.begin(), cycle_pos.end(), [](const coord_def& a, const coord_def& b)
+    {
+        return grid_distance(a, you.pos())
+               < grid_distance(b, you.pos());
+    });
+    sort(preferred_targs.begin(), preferred_targs.end(), [](const coord_def& a, const coord_def& b)
+    {
+        return grid_distance(a, you.pos())
+               < grid_distance(b, you.pos());
+    });
+
+    cycle_index = -1;
+}
+
+coord_def direction_chooser::find_default_target()
+{
+    if (mode == TARG_NON_ACTOR || just_looking
+        || (cycle_pos.empty() && mode != TARG_HOSTILE_OR_EMPTY))
+    {
+        // Default to the player's position if there are no other valid targets,
+        // but don't *select* the player when autotargeting.
+        if (is_autotargeting)
+            return coord_def();
+        else
+            return you.pos();
+    }
+
+    if (mode == TARG_MOVABLE_OBJECT)
+        return find_default_object_target();
+
+    return find_default_monster_target();
+}
+
+coord_def direction_chooser::find_default_monster_target()
+{
+    // If there are preferred targets, pick one of those.
+    if (!preferred_targs.empty())
+    {
+        if (prefer_farthest)
+            return preferred_targs[preferred_targs.size() - 1];
+        else
+            return preferred_targs[0];
+    }
+
+    // If there was a previous target that is still in range, try to use that.
+    if (monster* targ = _get_current_target())
+    {
+        // Our previous target may not be valid for whatever we're aiming now,
+        // so verify it first.
+        if (_want_target_monster(targ, mode, hitfunc))
+        {
+            // If we shouldn't refine our target, just return it.
+            if (Options.simple_targeting)
+                return targ->pos();
+
+            // Possibly adjust our aim at this monster to avoid hitting
+            // ourselves (or to try to double-zap it).
+            coord_def pos = find_acceptable_aim(targ);
+            if (!pos.origin())
+                return pos;
+
+            // If we get here, this means that there was no 'good' shot and also
+            // it wasn't even possible to aim at the monster directly, so let's
+            // try a different target.
+        }
+    }
+
+    // Otherwise, try aiming at the nearest target position found for this action.
+    coord_def pos;
+    if (!cycle_pos.empty())
+        pos = cycle_pos[0];
+
+    // If we shouldn't refine our target (or can't, because we don't have a
+    // hitfunc), just return it as-is.
+    if (Options.simple_targeting || !hitfunc)
+        return pos;
+
+    // If we're targeting some monster directly, see if we need to adjust our
+    // aim to avoid hitting the player or nearby allies.
+    if (monster* mon = monster_at(pos))
+        pos = find_acceptable_aim(mon);
+
+    // If we've found no enemy target, but this can fall back on empty space,
+    // pick an acceptable one in sight.
+    if (pos.origin() && mode == TARG_HOSTILE_OR_EMPTY)
+    {
+        for (radius_iterator ri(you.pos(), LOS_NO_TRANS, true); ri; ++ri)
+            if (hitfunc->valid_aim(*ri))
+                return *ri;
+    }
+
+    // If we can find literally nowhere else useful to aim, fall back to the player.
+    if (!pos.origin())
+        return pos;
+    else if (is_autotargeting)
+        return coord_def();
+    else
+        return you.pos();
+}
+
+coord_def direction_chooser::find_default_object_target()
+{
+    // Prefer an item that is marked for autopicked over other objects, but
+    // fall back on the nearest object if there aren't any.
+    for (coord_def pos : cycle_pos)
+    {
+        const item_def * const item = top_item_at(pos);
+        if (item_needs_autopickup(*item))
+            return pos;
+    }
+
+    return cycle_pos[0];
 }
 
 const coord_def& direction_chooser::target() const
@@ -1273,6 +1343,7 @@ const coord_def& direction_chooser::target() const
 void direction_chooser::set_target(const coord_def& new_target)
 {
     moves.target = new_target;
+    player_changed_target = true;
 }
 
 #ifdef USE_TILE
@@ -1312,8 +1383,7 @@ static void _draw_ray_cell(screen_cell_t& cell, coord_def p, bool on_target,
 {
 #ifdef USE_TILE
     UNUSED(on_target, p);
-    cell.tile.dngn_overlay[cell.tile.num_dngn_overlay++] =
-        _tileidx_aff_type(aff);
+    cell.tile.add_overlay(_tileidx_aff_type(aff));
 #endif
     const auto bcol = _colour_aff_type(aff, on_target);
     const auto mbcol = on_target ? bcol : bcol | COLFLAG_REVERSE;
@@ -1346,7 +1416,8 @@ void direction_chooser::draw_beam(crawl_view_buffer &vbuf)
         {
             aff_type aff = hitfunc->is_affected(*ri);
             if (aff
-                && (!feat_is_solid(env.grid(*ri)) || hitfunc->can_affect_walls()))
+                && (!feat_is_solid(env.grid(*ri)) || hitfunc->can_affect_walls()
+                        || monster_at(*ri)))
             {
                 auto& cell = vbuf(grid2view(*ri) - 1);
                 _draw_ray_cell(cell, *ri, *ri == target(), aff);
@@ -1379,8 +1450,7 @@ void direction_chooser::draw_beam(crawl_view_buffer &vbuf)
         const bool inrange = in_range(p);
         auto& cell = vbuf(grid2view(p) - 1);
 #ifdef USE_TILE
-        cell.tile.dngn_overlay[cell.tile.num_dngn_overlay++] =
-            inrange ? TILE_RAY : TILE_RAY_OUT_OF_RANGE;
+        cell.tile.add_overlay(inrange ? TILE_RAY : TILE_RAY_OUT_OF_RANGE);
 #endif
         const auto bcol = inrange ? MAGENTA : DARKGREY;
         const auto cglyph = _get_ray_glyph(p, bcol, '*', bcol| COLFLAG_REVERSE);
@@ -1392,8 +1462,8 @@ void direction_chooser::draw_beam(crawl_view_buffer &vbuf)
     // Only draw the ray over the target on tiles.
 #ifdef USE_TILE
     auto& cell = vbuf(grid2view(target()) - 1);
-    cell.tile.dngn_overlay[cell.tile.num_dngn_overlay++] =
-        in_range(ray.pos()) ? TILE_RAY : TILE_RAY_OUT_OF_RANGE;
+    cell.tile.add_overlay(in_range(ray.pos()) ? TILE_RAY :
+                                                TILE_RAY_OUT_OF_RANGE);
 #endif
 }
 
@@ -1406,90 +1476,182 @@ bool direction_chooser::in_range(const coord_def& p) const
     return range < 0 || grid_distance(p, you.pos()) <= range;
 }
 
-// Cycle to either the next (dir == 1) or previous (dir == -1) object
-// and update output accordingly if successful.
-void direction_chooser::object_cycle(int dir)
+// Cycle backwards or forwards through primary targets for our current actions.
+// (When just looking around, this is typically any monster. For specific
+// spells, it will be restricted to those in range which can be affected by the
+// spell in question.)
+void direction_chooser::cycle_target(int dir)
 {
-    if (_find_square_wrapper(objfind_pos, dir,
-                             bind(_find_object, placeholders::_1, needs_path,
-                                  range, hitfunc),
-                             hitfunc,
-                             dir > 0 ? LS_FLIPVH : LS_FLIPHV))
+    if (cycle_pos.empty())
+        return;
+
+    // Check to see if our current position matches a location on the cycle
+    // point list and set our index to that first, if so. (This avoids making
+    // no apparent movement after pressing a cycle button, if the player has
+    // manually moved the cursor over the next point on the cycle list before
+    // pressing it.)
+    for (size_t i = 0; i < cycle_pos.size(); ++i)
     {
-        set_target(objfind_pos);
+        if (target() == cycle_pos[i])
+        {
+            cycle_index = i;
+            break;
+        }
     }
-    else
-        flush_input_buffer(FLUSH_ON_FAILURE);
+
+    cycle_index += dir;
+    if (cycle_index >= (int)cycle_pos.size())
+        cycle_index = 0;
+    else if (cycle_index < 0)
+        cycle_index = cycle_pos.size() - 1;
+
+    set_target(cycle_pos[cycle_index]);
 }
 
-void direction_chooser::monster_cycle(int dir)
+
+void direction_chooser::cycle_feature(char feature_class)
 {
-    if (_find_square_wrapper(monsfind_pos, dir,
-                             bind(_find_monster, placeholders::_1, mode,
-                                  needs_path, range, hitfunc, false),
-                             hitfunc))
+    // If we haven't calculated eligable features of the corresponding type,
+    // do so now.
+    if (feature_cache_type != feature_class)
     {
-        set_target(monsfind_pos);
+        fill_feature_cycle_points(feature_class);
+        if (!feature_cycle_pos.empty())
+        {
+            cycle_index = 0;
+            set_target(feature_cycle_pos[0]);
+        }
+        return;
     }
-    else
-        flush_input_buffer(FLUSH_ON_FAILURE);
+
+    if (feature_cycle_pos.empty())
+        return;
+
+    // Otherwise, go to the next one on the list.
+    ++cycle_index;
+    if (cycle_index >= (int)feature_cycle_pos.size())
+        cycle_index = 0;
+
+    set_target(feature_cycle_pos[cycle_index]);
 }
 
-void direction_chooser::feature_cycle_forward(int feature)
+void direction_chooser::fill_feature_cycle_points(char feature_class)
 {
-    if (_find_square_wrapper(objfind_pos, 1,
-                             [feature](const coord_def& where)
-                             {
-                                 return map_bounds(where)
-                                        && (you.see_cell(where)
-                                            || env.map_knowledge(where).seen())
-                                        && is_feature(feature, where);
-                             },
-                             hitfunc,
-                             LS_FLIPVH))
+    // Find all seen features of a given class in the visible window.
+    // XXX: Unlike target cycling, this cares about the viewport and *not* the
+    //      player's line of sight. This behavior is preserved partially for
+    //      legacy reasons, but also because it works more smoothly for choosing
+    //      nearby stairs in console than X> does.
+    feature_cycle_pos.clear();
+    for (int iy = 0; iy < crawl_view.viewsz.y; ++iy)
     {
-        set_target(objfind_pos);
+        for (int ix = 0; ix < crawl_view.viewsz.x; ++ix)
+        {
+            const coord_def p = view2grid(coord_def(ix, iy));
+
+            if (map_bounds(p)
+                &&  (you.see_cell(p) || env.map_knowledge(p).seen())
+                && is_feature(feature_class, p))
+            {
+                feature_cycle_pos.push_back(p);
+            }
+        }
     }
-    else
-        flush_input_buffer(FLUSH_ON_FAILURE);
+
+    // Sort from near to far.
+    sort(feature_cycle_pos.begin(), feature_cycle_pos.end(), [](const coord_def& a, const coord_def& b)
+    {
+        return grid_distance(a, you.pos())
+               < grid_distance(b, you.pos());
+    });
+
+    feature_cache_type = feature_class;
 }
 
+static bool _is_affected(coord_def where, targeter* hitfunc)
+{
+    if (!hitfunc)
+        return cell_see_cell(you.pos(), where, LOS_NO_TRANS);
+    return hitfunc->is_affected(where);
+}
+
+// Determine what monster or position to remember for the next time the player
+// brings up the targeting interface.
 void direction_chooser::update_previous_target() const
 {
-    you.prev_targ = MHITNOT;
-    you.prev_grd_targ.reset();
+    // If we're aiming something that doesn't take a monster target (ie: Dig),
+    // don't bother to save one.
+    if (mode == TARG_NON_ACTOR)
+        return;
 
-    // Maybe we should except just_looking here?
-    const monster* m = monster_at(target());
-    if (m && you.can_see(*m))
-        you.prev_targ = m->mindex();
-    else if (looking_at_you())
-        you.prev_targ = MHITYOU;
+    const monster* old_m = _get_current_target();
+
+    // Reset memory.
+    you.prev_targ = MID_NOBODY;
+
+    // You can't target outside the map
+    if (!map_bounds(target()))
+        return;
+
+    // Ranged attack auto-adjustment can place the cursor on a monster that isn't
+    // the player's primary target. Remember the initial target instead, unless
+    // the player adjusted direction manually.
+    if (is_ranged_attack && !player_changed_target && old_m && you.aware_of(*old_m))
+        you.prev_targ = old_m->mid;
+    // Otherwise, if directly targeting a monster, remember that monster
     else
-        you.prev_grd_targ = target();
+    {
+        const monster* m = monster_at(target());
+        if (m && you.aware_of(*m))
+            you.prev_targ = m->mid;
+        else if (looking_at_you())
+            you.prev_targ = MID_PLAYER;
+        // Otherwise, find a monster near to our target and remember *that*.
+        else if (!Options.simple_targeting)
+        {
+            if (hitfunc)
+                hitfunc->set_aim(target());
+
+            // If our previous monster target is among affected targets, prefer that
+            // one for consistency's sake.
+            if (old_m && _want_target_monster(old_m, mode, hitfunc)
+                && _is_affected(old_m->pos(), hitfunc))
+            {
+                you.prev_targ = old_m->mid;
+                return;
+            }
+
+            // Otherwise, pick the closest one to the center of our aim.
+            for (radius_iterator ri(target(), LOS_DEFAULT); ri; ++ri)
+            {
+                if (!you.see_cell(*ri))
+                    continue;
+
+                if (monster* mon = monster_at(*ri))
+                {
+                    if (you.aware_of(*mon)
+                        && _want_target_monster(mon, mode, hitfunc)
+                        && _is_affected(mon->pos(), hitfunc))
+                    {
+                        you.prev_targ = mon->mid;
+                        return;
+                    }
+                }
+            }
+        }
+    }
 }
 
 bool direction_chooser::select(bool allow_out_of_range, bool endpoint)
 {
-    const monster* mons = monster_at(target());
-
-    if (restricts == DIR_SHADOW_STEP)
-    {
-        targeter_shadow_step &tgt =
-            *static_cast<targeter_shadow_step*>(hitfunc);
-        if (!tgt.has_additional_sites(target()))
-            return false;
-    }
-
-    // leap and shadow step never allow selecting from past the target point
+    // leap never allows selecting from past the target point
     if ((restricts == DIR_ENFORCE_RANGE
-         || restricts == DIR_SHADOW_STEP
          || !allow_out_of_range)
         && !in_range(target()))
     {
         return false;
     }
-    moves.isEndpoint = endpoint || (mons && _mon_exposed(mons));
+    moves.isEndpoint = endpoint;
     moves.isValid  = true;
     moves.isTarget = true;
     update_previous_target();
@@ -1586,9 +1748,9 @@ void direction_chooser::print_target_description(bool &did_cloud) const
     }
 }
 
-string direction_chooser::target_interesting_terrain_description() const
+static string _cell_interesting_terrain_description(const coord_def& pos)
 {
-    const dungeon_feature_type feature = env.grid(target());
+    const dungeon_feature_type feature = env.grid(pos);
 
     // Only features which can make you lose the item are interesting.
     // FIXME: extract the naming logic from here and use
@@ -1601,9 +1763,9 @@ string direction_chooser::target_interesting_terrain_description() const
     }
 }
 
-string direction_chooser::target_cloud_description() const
+static string _cell_cloud_description(const coord_def& pos)
 {
-    if (cloud_struct* cloud = cloud_at(target()))
+    if (cloud_struct* cloud = cloud_at(pos))
         return cloud->cloud_name(true);
     else
         return "";
@@ -1616,14 +1778,14 @@ static void _append_container(C1& container_base, const C2& container_append)
                           container_append.begin(), container_append.end());
 }
 
-string direction_chooser::target_sanctuary_description() const
+static string _cell_sanctuary_description(const coord_def& pos)
 {
-    return is_sanctuary(target()) ? "sanctuary" : "";
+    return is_sanctuary(pos) ? "sanctuary" : "";
 }
 
-string direction_chooser::target_silence_description() const
+static string _cell_silence_description(const coord_def& pos)
 {
-    return silenced(target()) ? "silenced" : "";
+    return silenced(pos) ? "silenced" : "";
 }
 
 static void _push_back_if_nonempty(const string& str, vector<string>* vec)
@@ -1634,39 +1796,7 @@ static void _push_back_if_nonempty(const string& str, vector<string>* vec)
 
 string direction_chooser::target_description() const
 {
-    // Do we see anything?
-    const monster* mon = monster_at(target());
-    if (!mon)
-        return "";
-
-    const bool visible = you.can_see(*mon);
-    const bool exposed = _mon_exposed(mon);
-    if (!visible && !exposed)
-        return "";
-
-    // OK, now we know that we have something to describe.
-    vector<string> suffixes;
-    string text;
-    // Cell features go first.
-    _append_container(suffixes, target_cell_description_suffixes());
-    if (visible)
-    {
-        monster_info mi(mon);
-        // Only describe the monster if you can actually see it.
-        _append_container(suffixes, monster_description_suffixes(mi));
-        text = get_monster_equipment_desc(mi);
-    }
-    else
-        text = "Disturbance";
-
-    // Build the final description string.
-    if (!suffixes.empty())
-    {
-        text += " ("
-            + comma_separated_line(suffixes.begin(), suffixes.end(), ", ")
-            + ")";
-    }
-    return text;
+    return cell_monster_description(target(), true, behaviour);
 }
 
 void direction_chooser::print_target_monster_description(bool &did_cloud) const
@@ -1682,21 +1812,20 @@ void direction_chooser::print_target_monster_description(bool &did_cloud) const
     }
 }
 
-// FIXME: this should really take a cell as argument.
-vector<string> direction_chooser::target_cell_description_suffixes() const
+static vector<string> _cell_description_suffixes(const coord_def& pos)
 {
     vector<string> suffixes;
     // Things which describe the cell.
-    _push_back_if_nonempty(target_cloud_description(), &suffixes);
-    _push_back_if_nonempty(target_sanctuary_description(), &suffixes);
-    _push_back_if_nonempty(target_silence_description(), &suffixes);
-    _push_back_if_nonempty(target_interesting_terrain_description(), &suffixes);
+    _push_back_if_nonempty(_cell_cloud_description(pos), &suffixes);
+    _push_back_if_nonempty(_cell_sanctuary_description(pos), &suffixes);
+    _push_back_if_nonempty(_cell_silence_description(pos), &suffixes);
+    _push_back_if_nonempty(_cell_interesting_terrain_description(pos), &suffixes);
 
     return suffixes;
 }
 
-vector<string> direction_chooser::monster_description_suffixes(
-    const monster_info& mi) const
+static vector<string> _monster_description_suffixes(const monster_info& mi,
+                                                    targeting_behaviour* behavior = nullptr)
 {
     vector<string> suffixes;
 
@@ -1704,9 +1833,53 @@ vector<string> direction_chooser::monster_description_suffixes(
     _push_back_if_nonempty(mi.constriction_description(), &suffixes);
     _append_container(suffixes, mi.attributes());
     _append_container(suffixes, _get_monster_desc_vector(mi));
-    _append_container(suffixes, behaviour->get_monster_desc(mi));
+
+    if (mi.is(MB_REMEMBERED_INVIS))
+        suffixes.push_back("no longer here");
+
+    if (behavior)
+        _append_container(suffixes, behavior->get_monster_desc(mi));
 
     return suffixes;
+}
+
+// Returns the list of all descriptors that would be appended to the monster's
+// name if viewed with x. (eg: "strong, inner flame")
+vector<string> get_monster_status_descriptors(const monster_info& mi)
+{
+    vector<string> suffixes;
+    _append_container(suffixes, _cell_description_suffixes(mi.pos));
+    _append_container(suffixes, _monster_description_suffixes(mi));
+    return suffixes;
+}
+
+string cell_monster_description(const coord_def& pos, bool include_areas, targeting_behaviour* behavior)
+{
+    const monster_info* mi = env.map_knowledge(pos).monsterinfo();
+    if (!mi)
+        return "";
+
+    // OK, now we know that we have something to describe.
+    vector<string> suffixes;
+    string text;
+    // Cell features go first.
+    if (include_areas)
+        _append_container(suffixes, _cell_description_suffixes(pos));
+
+    const bool can_see = (!mi->is(MB_KNOWN_INVIS) && !mi->is(MB_REMEMBERED_INVIS));
+
+    // Only describe the monster if you can actually see it.
+    _append_container(suffixes, _monster_description_suffixes(*mi, behavior));
+    text = get_monster_equipment_desc(*mi, can_see ? DESC_FULL : DESC_NO_EQUIPMENT);
+
+    // Build the final description string.
+    if (!suffixes.empty())
+    {
+        text += " ("
+            + comma_separated_line(suffixes.begin(), suffixes.end(), ", ")
+            + ")";
+    }
+    return text;
 }
 
 void direction_chooser::print_target_object_description() const
@@ -1724,29 +1897,53 @@ void direction_chooser::print_target_object_description() const
          menu_colour_item_name(*item, DESC_A).c_str());
 }
 
+string cell_items_description(const coord_def& pos)
+{
+    if (!in_bounds(pos))
+        return "";
+
+    vector<item_def> remembered;
+    vector<const item_def *> items;
+    if (env.map_knowledge(pos).visible())
+        items = const_item_list_on_square(you.visible_igrd(pos));
+    else
+    {
+        remembered = item_list_in_stash(pos);
+        for (const item_def &item : remembered)
+            items.push_back(&item);
+    }
+
+    if (items.empty())
+        return "";
+
+    return make_stringf("<cyan>Item%s here:</cyan> %s.",
+                        items.size() > 1 ? "s" : "",
+                        item_message(items).c_str());
+}
+
 void direction_chooser::print_items_description() const
 {
-    if (!in_bounds(target()))
-        return;
-
-    auto items = const_item_list_on_square(you.visible_igrd(target()));
+    string items = cell_items_description(target());
 
     if (items.empty())
         return;
 
-    if (items.size() == 1)
-    {
-        mprf(MSGCH_FLOOR_ITEMS, "<cyan>Item here:</cyan> %s.",
-             menu_colour_item_name(*items[0], DESC_A).c_str());
-    }
-    else
-        mprf(MSGCH_FLOOR_ITEMS, "<cyan>Items here: </cyan> %s.", item_message(items).c_str());
+    mprf(MSGCH_FLOOR_ITEMS, "%s", items.c_str());
+}
+
+string cell_floor_description(const coord_def& pos, bool boring_too)
+{
+    const dungeon_feature_type feat = env.grid(pos);
+    if (!boring_too && feat == DNGN_FLOOR)
+        return "";
+
+    return feature_description_at(pos, true);
 }
 
 void direction_chooser::print_floor_description(bool boring_too) const
 {
-    const dungeon_feature_type feat = env.grid(target());
-    if (!boring_too && feat == DNGN_FLOOR)
+    string desc = cell_floor_description(target(), boring_too);
+    if (desc.empty())
         return;
 
 #ifdef DEBUG_DIAGNOSTICS
@@ -1755,8 +1952,39 @@ void direction_chooser::print_floor_description(bool boring_too) const
         _debug_describe_feature_at(target());
     else
 #endif
-    mprf(MSGCH_EXAMINE_FILTER, "%s.",
-         feature_description_at(target(), true).c_str());
+
+    mprf(MSGCH_EXAMINE_FILTER, "%s.", desc.c_str());
+}
+
+// Get a brief of monster, items, and features in a given cell.
+string get_square_desc(const coord_def &pos)
+{
+    ostringstream out;
+
+    string mon_desc = cell_monster_description(pos);
+    if (!mon_desc.empty())
+        out << "<cyan>Here:</cyan> " << mon_desc << "\n";
+
+    string desc = cell_items_description(pos);
+    if (!desc.empty())
+        out << desc << "\n";
+
+    desc = cell_floor_description(pos, false);
+    if (!desc.empty())
+    {
+        if (mon_desc.empty())
+            out << "<cyan>Here:</cyan> ";
+        out << desc << "\n";
+    }
+
+    desc = _get_cloud_desc(pos);
+    if (!desc.empty())
+        out << desc << "\n";
+
+    if (out.tellp() > 0)
+        out << "\n(Right-click to examine)";
+
+    return out.str();
 }
 
 void direction_chooser::reinitialize_move_flags()
@@ -1808,27 +2036,6 @@ void direction_chooser::toggle_beam()
     {
         have_beam = find_ray(you.pos(), target(), beam,
                              opc_solid_see, you.current_vision);
-    }
-}
-
-bool direction_chooser::select_previous_target()
-{
-    if (const monster* mon_target = _get_current_target())
-    {
-        // We have all the information we need.
-        moves.isValid  = true;
-        moves.isTarget = true;
-        set_target(mon_target->pos());
-        if (!just_looking)
-            have_beam = false;
-
-        return !just_looking;
-    }
-    else
-    {
-        mprf(MSGCH_EXAMINE_FILTER, "Your target is gone.");
-        flush_prev_message();
-        return false;
     }
 }
 
@@ -1939,10 +2146,6 @@ void direction_chooser::handle_wizard_command(command_type key_command,
     case CMD_TARGET_WIZARD_GIVE_ITEM:  wizard_give_monster_item(m); break;
     case CMD_TARGET_WIZARD_POLYMORPH:  wizard_polymorph_monster(m); break;
 
-    case CMD_TARGET_WIZARD_BLESS_MONSTER:
-        wizard_apply_monster_blessing(m);
-        break;
-
     case CMD_TARGET_WIZARD_MAKE_SUMMONED:
         wizard_make_monster_summoned(m);
         break;
@@ -1962,7 +2165,7 @@ void direction_chooser::handle_wizard_command(command_type key_command,
         break;
 
     case CMD_TARGET_WIZARD_BANISH_MONSTER:
-        m->banish(&you, "", 0, true);
+        m->banish(&you, "", true);
         break;
 
     case CMD_TARGET_WIZARD_KILL_MONSTER:
@@ -2025,17 +2228,12 @@ void direction_chooser::do_redraws()
 
 coord_def direction_chooser::find_summoner()
 {
-    const monster* mon = monster_at(target());
-
-    if (mon && mon->is_summoned()
-        // Don't leak information about rakshasa mirrored illusions.
-        && !mon->has_ench(ENCH_PHANTOM_MIRROR)
-        // Don't leak information about invisible or out-of-los summons.
-        && you.can_see(*mon))
+    const auto *mon = monster_at(target());
+    if (mon && mon->is_summoned() && you.aware_of(*mon))
     {
-        const monster *summ = monster_by_mid(mon->summoner);
-        // Don't leak information about invisible summoners.
-        if (summ && you.can_see(*summ))
+        monster_info mi(mon);
+        const monster *summ = mi.get_known_summoner();
+        if (summ)
             return summ->pos();
     }
     return INVALID_COORD;
@@ -2044,8 +2242,7 @@ coord_def direction_chooser::find_summoner()
 void direction_chooser::highlight_summoner(crawl_view_buffer &vbuf)
 {
     const coord_def summ_loc = find_summoner();
-
-    if (summ_loc == INVALID_COORD || !you.see_cell(summ_loc))
+    if (summ_loc == INVALID_COORD)
         return;
 
     auto& cell = vbuf(grid2view(summ_loc) - 1);
@@ -2089,7 +2286,7 @@ void direction_chooser::full_describe()
                                                          range);
     for (auto m : nearby_mons)
         if (_want_target_monster(m, mode, hitfunc))
-            list_mons.push_back(monster_info(m));
+            list_mons.push_back(*env.map_knowledge(m->pos()).monsterinfo());
 
     if (targets_objects() || just_looking)
         _get_nearby_items(list_items, needs_path, range, hitfunc);
@@ -2140,8 +2337,6 @@ bool direction_chooser::process_command(command_type command)
 
     switch (command)
     {
-    case CMD_TARGET_SHOW_PROMPT: describe_cell(); break;
-
     case CMD_TARGET_TOGGLE_BEAM:
         if (!just_looking)
             toggle_beam();
@@ -2171,18 +2366,11 @@ bool direction_chooser::process_command(command_type command)
         break;
 
     case CMD_TARGET_FIND_YOU:       move_to_you(); break;
-    case CMD_TARGET_FIND_TRAP:      feature_cycle_forward('^');  break;
-    case CMD_TARGET_FIND_PORTAL:    feature_cycle_forward('\\'); break;
-    case CMD_TARGET_FIND_ALTAR:     feature_cycle_forward('_');  break;
-    case CMD_TARGET_FIND_UPSTAIR:   feature_cycle_forward('<');  break;
-    case CMD_TARGET_FIND_DOWNSTAIR: feature_cycle_forward('>');  break;
-
-    case CMD_TARGET_MAYBE_PREV_TARGET:
-        loop_done = looking_at_you() ? select_previous_target()
-                                     : select(false, false);
-        break;
-
-    case CMD_TARGET_PREV_TARGET: loop_done = select_previous_target(); break;
+    case CMD_TARGET_FIND_TRAP:      cycle_feature('^');  break;
+    case CMD_TARGET_FIND_PORTAL:    cycle_feature('\\'); break;
+    case CMD_TARGET_FIND_ALTAR:     cycle_feature('_');  break;
+    case CMD_TARGET_FIND_UPSTAIR:   cycle_feature('<');  break;
+    case CMD_TARGET_FIND_DOWNSTAIR: cycle_feature('>');  break;
 
     // some modifiers to the basic selection command
     case CMD_TARGET_SELECT:          loop_done = select(false, false); break;
@@ -2202,25 +2390,11 @@ bool direction_chooser::process_command(command_type command)
     case CMD_TARGET_GET:             loop_done = pickup_item(); break;
 
     case CMD_TARGET_CYCLE_BACK:
-        if (!targets_objects())
-            monster_cycle(-1);
-        else
-            object_cycle(-1);
-        break;
-
-    case CMD_TARGET_OBJ_CYCLE_BACK:
-        object_cycle(-1);
+        cycle_target(-1);
         break;
 
     case CMD_TARGET_CYCLE_FORWARD:
-        if (!targets_objects())
-            monster_cycle(1);
-        else
-            object_cycle(1);
-        break;
-
-    case CMD_TARGET_OBJ_CYCLE_FORWARD:
-        object_cycle(1);
+        cycle_target(1);
         break;
 
     case CMD_TARGET_CANCEL:
@@ -2489,8 +2663,17 @@ bool direction_chooser::noninteractive()
     // if target is unset, this will find previous or closest target; if
     // target is set this will adjust targeting depending on custom
     // behavior
+    is_autotargeting = true;
+    calculate_target_info();
     if (moves.find_target)
+    {
         set_target(find_default_target());
+        if (moves.target.origin())
+        {
+            moves.isValid = false;
+            mpr("No reachable target in view!");
+        }
+    }
 
     update_validity();
     finalize_moves();
@@ -2513,18 +2696,19 @@ bool direction_chooser::choose_direction()
 
     mouse_control mc(needs_path && !just_looking ? MOUSE_MODE_TARGET_PATH
                                                  : MOUSE_MODE_TARGET);
-    targeter_smite legacy_range(&you, range, 0, 0, true);
+    targeter_smite legacy_range(&you, range, 0, 0, false, true);
     range_view_annotator rva(hitfunc ? hitfunc :
                              (range >= 0) ? &legacy_range : nullptr);
 
     // init
     moves.delta.reset();
 
+    calculate_target_info();
+
     // Find a default target.
     set_target(!default_place.origin() ? default_place
                                        : find_default_target());
-
-    objfind_pos = monsfind_pos = target();
+    player_changed_target = false;
 
     // If requested, show the beam on startup.
     if (show_beam)
@@ -2566,7 +2750,8 @@ bool direction_chooser::choose_direction()
 }
 
 #ifdef USE_TILE
-string get_terse_square_desc(const coord_def &gc)
+// Get a short string to display over a hilighted cell when moving the mouse around.
+string get_cell_mouseover_tag(const coord_def &gc)
 {
     string desc = "";
     const char *unseen_desc = "[unseen terrain]";
@@ -2585,8 +2770,8 @@ string get_terse_square_desc(const coord_def &gc)
         else
             desc = unseen_desc;
     }
-    else if (monster_at(gc) && you.can_see(*monster_at(gc)))
-            desc = monster_at(gc)->full_name(DESC_PLAIN);
+    else if (monster_at(gc) && you.aware_of(*monster_at(gc)))
+        desc = monster_at(gc)->full_name(DESC_PLAIN);
     else if (you.visible_igrd(gc) != NON_ITEM)
     {
         if (env.item[you.visible_igrd(gc)].defined())
@@ -2596,55 +2781,6 @@ string get_terse_square_desc(const coord_def &gc)
         desc = feature_description_at(gc, false, DESC_PLAIN);
 
     return desc;
-}
-#endif
-
-void terse_describe_square(const coord_def &c, bool in_range)
-{
-    if (!you.see_cell(c))
-        _describe_oos_square(c);
-    else if (in_bounds(c))
-        _describe_cell(c, in_range);
-}
-
-#ifdef USE_TILE_LOCAL
-// Get description of the "top" thing in a square; for mouseover text.
-void get_square_desc(const coord_def &c, describe_info &inf)
-{
-    const dungeon_feature_type feat = env.map_knowledge(c).feat();
-    const cloud_type cloud = env.map_knowledge(c).cloud();
-
-    if (const monster_info *mi = env.map_knowledge(c).monsterinfo())
-    {
-        // First priority: monsters.
-        string desc = uppercase_first(get_monster_equipment_desc(*mi))
-                    + ".\n";
-        const string wounds = mi->wounds_description_sentence();
-        if (!wounds.empty())
-            desc += uppercase_first(wounds) + "\n";
-        const string constrictions = mi->constriction_description();
-        if (!constrictions.empty())
-            desc += "It is " + constrictions + ".\n";
-        desc += _get_monster_desc(*mi);
-
-        inf.title = desc;
-
-        bool temp = false;
-        get_monster_db_desc(*mi, inf, temp);
-    }
-    else if (const item_def *obj = env.map_knowledge(c).item())
-    {
-        // Second priority: objects.
-        get_item_desc(*obj, inf);
-    }
-    else if (feat != DNGN_UNSEEN && feat != DNGN_FLOOR
-             && !feat_is_wall(feat) && !feat_is_tree(feat))
-    {
-        // Third priority: features.
-        get_feature_desc(c, inf);
-    }
-    else // Fourth priority: clouds.
-        inf.body << get_cloud_desc(cloud);
 }
 #endif
 
@@ -2670,15 +2806,18 @@ bool full_describe_square(const coord_def &c, bool cleanup)
 
     // get the real items if we are describing the player's position, so that
     // actions can work.
-    if (c == you.pos() && you.visible_igrd(c) != NON_ITEM)
+    if (you.on_current_level && c == you.pos())
         list_items = item_list_on_square(you.visible_igrd(c));
-    else if (env.map_knowledge(c).item())
+    else if (auto it = env.map_knowledge(c).item())
     {
         // otherwise, use stash info. These are item copies, not the real
         // things.
         stash_items = item_list_in_stash(c);
         for (item_def &i: stash_items)
             list_items.push_back(&i);
+        // Not part of a stash - e.g. a detected item.
+        if (list_items.empty())
+            list_items.push_back(it);
     }
     quantity += list_items.size();
 
@@ -2688,9 +2827,9 @@ bool full_describe_square(const coord_def &c, bool cleanup)
         ++quantity;
     }
 
-    // I'm not sure if features should be included. But it seems reasonable to
-    // at least include what full_describe_view shows
-    if (feat_stair_direction(feat) != CMD_NO_CMD || feat_is_trap(feat))
+    // Allow more important (and less common) features to be examined even if
+    // there's an item on top of them.
+    if (show_terrain_before_item(feat) || feat == DNGN_DECORATIVE_FLOOR)
     {
         list_features.push_back(c);
         ++quantity;
@@ -2708,7 +2847,7 @@ bool full_describe_square(const coord_def &c, bool cleanup)
     else if (quantity == 1)
     {
         if (mi)
-            describe_monsters(*mi);
+            describe_monster(*mi);
         else if (list_items.size())
             action_taken = !describe_item(*list_items.back()); // should be size 1
         else
@@ -2765,7 +2904,7 @@ static void _describe_oos_square(const coord_def& where)
         if (!in_bounds(where))
             dprf("(out of bounds)");
         else
-            dprf("(map: %x)", env.map_knowledge(where).flags);
+            dprf("(map: 0x%" PRIx64 ")", env.map_knowledge(where).flags);
 #endif
         return;
     }
@@ -2777,29 +2916,12 @@ static void _describe_oos_square(const coord_def& where)
 #endif
 }
 
-static bool _mons_is_valid_target(const monster* mon, targ_mode_type mode,
-                                  int range)
-{
-    // Monsters that are no threat to you don't count as monsters.
-    if (!mons_is_threatening(*mon) && !mons_class_is_test(mon->type))
-        return false;
-
-    // Don't usually target unseen monsters...
-    if (!mon->visible_to(&you))
-    {
-        // ...unless it creates a "disturbance in the water".
-        // Since you can't see the monster, assume it's not a friend.
-        return mode != TARG_FRIEND
-               && _mon_exposed(mon)
-               && i_feel_safe(false, false, true, true, range);
-    }
-
-    return true;
-}
-
 static bool _want_target_monster(const monster *mon, targ_mode_type mode,
                                  targeter* hitfunc)
 {
+    if (!mons_is_threatening(*mon) && mode != TARG_FRIEND)
+        return false;
+
     if (hitfunc && !hitfunc->affects_monster(monster_info(mon)))
         return false;
     switch (mode)
@@ -2807,436 +2929,22 @@ static bool _want_target_monster(const monster *mon, targ_mode_type mode,
     case TARG_ANY:
         return true;
     case TARG_HOSTILE:
-        return mons_attitude(*mon) == ATT_HOSTILE
-            || mon->has_ench(ENCH_FRENZIED);
+    case TARG_HOSTILE_OR_EMPTY:
+        return mon->hostile() || mon->has_ench(ENCH_FRENZIED);
     case TARG_FRIEND:
         return mon->friendly();
-    case TARG_INJURED_FRIEND:
-        if (mon->friendly() && mons_get_damage_level(*mon) > MDAM_OKAY)
-            return true;
-        return !mon->wont_attack() && !mon->neutral()
-            && unpacifiable_reason(*mon).empty();
     case TARG_MOVABLE_OBJECT:
         return false;
     case TARG_MOBILE_MONSTER:
         return !(mons_is_tentacle_or_tentacle_segment(mon->type)
                  || mon->is_stationary());
+    case TARG_NON_ACTOR:
+        return false;
     case TARG_NUM_MODES:
         break;
     // intentionally no default
     }
     die("Unknown targeting mode!");
-}
-
-static bool _find_monster(const coord_def& where, targ_mode_type mode,
-                          bool need_path, int range, targeter *hitfunc,
-                          bool find_preferred)
-{
-    {
-        coord_def dp = grid2player(where);
-        // We could pass more info here.
-        maybe_bool x = clua.callmbooleanfn("ch_target_monster", "dd",
-                                           dp.x, dp.y);
-        if (x.is_bool())
-            return bool(x);
-    }
-
-    // Target the player for friendly and general spells.
-    if ((mode == TARG_FRIEND || mode == TARG_ANY) && where == you.pos())
-        return true;
-
-    // Don't target out of range
-    if (!_is_target_in_range(where, range, hitfunc, find_preferred))
-        return false;
-
-    const monster* mon = monster_at(where);
-
-    // No monster or outside LOS.
-    if (!mon || !cell_see_cell(you.pos(), where, LOS_DEFAULT))
-        return false;
-
-    // Monster in LOS but only via glass walls, so no direct path.
-    if (!you.see_cell_no_trans(where))
-        return false;
-
-    if (!_mons_is_valid_target(mon, mode, range))
-        return false;
-
-    if (need_path && _blocked_ray(mon->pos()))
-        return false;
-
-    return _want_target_monster(mon, mode, hitfunc);
-}
-
-static bool _find_shadow_step_mons(const coord_def& where, targ_mode_type mode,
-                                   bool need_path, int range,
-                                   targeter *hitfunc, bool find_preferred)
-{
-    {
-        coord_def dp = grid2player(where);
-        // We could pass more info here.
-        maybe_bool x = clua.callmbooleanfn("ch_target_shadow_step", "dd",
-                                           dp.x, dp.y);
-        if (x.is_bool())
-            return bool(x);
-    }
-
-    // Need a monster to attack; this checks that the monster is a valid target.
-    if (!_find_monster(where, mode, need_path, range, hitfunc, find_preferred))
-        return false;
-    // Can't step on yourself
-    if (where == you.pos())
-        return false;
-
-    targeter_shadow_step &tgt = *static_cast<targeter_shadow_step*>(hitfunc);
-    return tgt.has_additional_sites(where);
-}
-
-static bool _find_monster_expl(const coord_def& where, targ_mode_type mode,
-                               bool need_path, int range, targeter *hitfunc,
-                               aff_type mon_aff, aff_type allowed_self_aff)
-{
-    ASSERT(hitfunc);
-
-    {
-        coord_def dp = grid2player(where);
-        // We could pass more info here.
-        maybe_bool x = clua.callmbooleanfn("ch_target_monster_expl", "dd",
-                                           dp.x, dp.y);
-        if (x.is_bool())
-            return bool(x);
-    }
-
-    if (!hitfunc->valid_aim(where))
-        return false;
-
-    // Target is blocked by something
-    if (need_path && _blocked_ray(where))
-        return false;
-
-    if (hitfunc->set_aim(where))
-    {
-        if (hitfunc->is_affected(you.pos()) > allowed_self_aff)
-            return false;
-        for (monster_near_iterator mi(&you); mi; ++mi)
-        {
-            if (hitfunc->is_affected(mi->pos()) == mon_aff
-                && _mons_is_valid_target(*mi, mode, range)
-                && _want_target_monster(*mi, mode, hitfunc))
-            {
-                    return true;
-            }
-        }
-    }
-    return false;
-}
-
-static const item_def* _item_at(const coord_def &where)
-{
-    // XXX: are we ever interacting with unseen items, anyway?
-    return you.see_cell(where)
-            ? top_item_at(where)
-            : env.map_knowledge(where).item();
-}
-
-static bool _find_autopickup_object(const coord_def& where, bool need_path,
-                                    int range, targeter *hitfunc)
-{
-    if (!_find_object(where, need_path, range, hitfunc))
-        return false;
-
-    const item_def * const item = _item_at(where);
-    ASSERT(item);
-    return item_needs_autopickup(*item);
-}
-
-static bool _find_object(const coord_def& where, bool need_path, int range,
-                         targeter *hitfunc)
-{
-    // Don't target out of range.
-    if (!_is_target_in_range(where, range, hitfunc))
-        return false;
-
-    if (need_path && (!you.see_cell(where) || _blocked_ray(where)))
-        return false;
-
-    const item_def * const item = _item_at(where);
-    return item && !item_is_stationary(*item);
-}
-
-static int _next_los(int dir, int los, bool wrap)
-{
-    if (los == LS_ANY)
-        return wrap? los : LS_NONE;
-
-    bool vis    = los & LS_VISIBLE;
-    bool hidden = los & LS_HIDDEN;
-    bool flipvh = los & LS_FLIPVH;
-    bool fliphv = los & LS_FLIPHV;
-
-    if (!vis && !hidden)
-        vis = true;
-
-    if (wrap)
-    {
-        if (!flipvh && !fliphv)
-            return los;
-
-        // We have to invert flipvh and fliphv if we're wrapping. Here's
-        // why:
-        //
-        //  * Say the cursor is on the last item in LOS, there are no
-        //    items outside LOS, and wrap == true. flipvh is true.
-        //  * We set wrap false and flip from visible to hidden, but there
-        //    are no hidden items. So now we need to flip back to visible
-        //    so we can go back to the first item in LOS. Unless we set
-        //    fliphv, we can't flip from hidden to visible.
-        //
-        los = flipvh ? LS_FLIPHV : LS_FLIPVH;
-    }
-    else
-    {
-        if (!flipvh && !fliphv)
-            return LS_NONE;
-
-        if (flipvh && vis != (dir == 1))
-            return LS_NONE;
-
-        if (fliphv && vis == (dir == 1))
-            return LS_NONE;
-    }
-
-    return (los & ~LS_VISMASK) | (vis ? LS_HIDDEN : LS_VISIBLE);
-}
-
-//---------------------------------------------------------------
-//
-// find_square
-//
-// Finds the next monster/object/whatever (moving in a spiral
-// outwards from the player, so closer targets are chosen first;
-// starts to player's left) and puts its coordinates in mfp.
-// Returns 1 if it found something, zero otherwise. If direction
-// is -1, goes backwards.
-//
-//---------------------------------------------------------------
-static bool _find_square(coord_def &mfp, int direction,
-                         target_checker find_targ, targeter *hitfunc,
-                         bool wrap, int los)
-{
-    int temp_xps = mfp.x;
-    int temp_yps = mfp.y;
-    int x_change = 0;
-    int y_change = 0;
-
-    bool onlyVis = false, onlyHidden = false;
-
-    int i, j;
-
-    if (los == LS_NONE)
-        return false;
-
-    if (los == LS_FLIPVH || los == LS_FLIPHV)
-    {
-        if (in_los_bounds_v(mfp))
-        {
-            // We've been told to flip between visible/hidden, so we
-            // need to find what we're currently on.
-            const bool vis = you.see_cell(view2grid(mfp));
-
-            if (wrap && (vis != (los == LS_FLIPVH)) == (direction == 1))
-            {
-                // We've already flipped over into the other direction,
-                // so correct the flip direction if we're wrapping.
-                los = (los == LS_FLIPHV ? LS_FLIPVH : LS_FLIPHV);
-            }
-
-            los = (los & ~LS_VISMASK) | (vis ? LS_VISIBLE : LS_HIDDEN);
-        }
-        else
-        {
-            if (wrap)
-                los = LS_HIDDEN | (direction > 0 ? LS_FLIPHV : LS_FLIPVH);
-            else
-                los |= LS_HIDDEN;
-        }
-    }
-
-    onlyVis     = (los & LS_VISIBLE);
-    onlyHidden  = (los & LS_HIDDEN);
-
-    int radius = 0;
-    if (crawl_view.viewsz.x > crawl_view.viewsz.y)
-        radius = crawl_view.viewsz.x - LOS_RADIUS - 1;
-    else
-        radius = crawl_view.viewsz.y - LOS_RADIUS - 1;
-
-    const coord_def vyou = grid2view(you.pos());
-
-    const int minx = vyou.x - radius, maxx = vyou.x + radius,
-              miny = vyou.y - radius, maxy = vyou.y + radius,
-              ctrx = vyou.x, ctry = vyou.y;
-
-    while (temp_xps >= minx - 1 && temp_xps <= maxx
-           && temp_yps <= maxy && temp_yps >= miny - 1)
-    {
-        if (direction == 1 && temp_xps == minx && temp_yps == maxy)
-        {
-            mfp = vyou;
-            if (find_targ(you.pos()))
-                return true;
-            return _find_square(mfp, direction,
-                                find_targ, hitfunc,
-                                false, _next_los(direction, los, wrap));
-        }
-        if (direction == -1 && temp_xps == ctrx && temp_yps == ctry)
-        {
-            mfp = coord_def(minx, maxy);
-            return _find_square(mfp, direction,
-                                find_targ, hitfunc,
-                                false, _next_los(direction, los, wrap));
-        }
-
-        if (direction == 1)
-        {
-            if (temp_xps == minx - 1)
-            {
-                x_change = 0;
-                y_change = -1;
-            }
-            else if (temp_xps == ctrx && temp_yps == ctry)
-            {
-                x_change = -1;
-                y_change = 0;
-            }
-            else if (abs(temp_xps - ctrx) <= abs(temp_yps - ctry))
-            {
-                if (temp_xps - ctrx >= 0 && temp_yps - ctry <= 0)
-                {
-                    if (abs(temp_xps - ctrx) > abs(temp_yps - ctry + 1))
-                    {
-                        x_change = 0;
-                        y_change = -1;
-                        if (temp_xps - ctrx > 0)
-                            y_change = 1;
-                        goto finished_spiralling;
-                    }
-                }
-                x_change = -1;
-                if (temp_yps - ctry < 0)
-                    x_change = 1;
-                y_change = 0;
-            }
-            else
-            {
-                x_change = 0;
-                y_change = -1;
-                if (temp_xps - ctrx > 0)
-                    y_change = 1;
-            }
-        }                       // end if (direction == 1)
-        else
-        {
-            // This part checks all eight surrounding squares to find the
-            // one that leads on to the present square.
-            for (i = -1; i < 2; ++i)
-                for (j = -1; j < 2; ++j)
-                {
-                    if (i == 0 && j == 0)
-                        continue;
-
-                    if (temp_xps + i == minx - 1)
-                    {
-                        x_change = 0;
-                        y_change = -1;
-                    }
-                    else if (temp_xps + i - ctrx == 0
-                             && temp_yps + j - ctry == 0)
-                    {
-                        x_change = -1;
-                        y_change = 0;
-                    }
-                    else if (abs(temp_xps + i - ctrx) <= abs(temp_yps + j - ctry))
-                    {
-                        const int xi = temp_xps + i - ctrx;
-                        const int yj = temp_yps + j - ctry;
-
-                        if (xi >= 0 && yj <= 0
-                            && abs(xi) > abs(yj + 1))
-                        {
-                            x_change = 0;
-                            y_change = -1;
-                            if (xi > 0)
-                                y_change = 1;
-                            goto finished_spiralling;
-                        }
-
-                        x_change = -1;
-                        if (yj < 0)
-                            x_change = 1;
-                        y_change = 0;
-                    }
-                    else
-                    {
-                        x_change = 0;
-                        y_change = -1;
-                        if (temp_xps + i - ctrx > 0)
-                            y_change = 1;
-                    }
-
-                    if (temp_xps + i + x_change == temp_xps
-                        && temp_yps + j + y_change == temp_yps)
-                    {
-                        goto finished_spiralling;
-                    }
-                }
-        }                       // end else
-
-      finished_spiralling:
-        x_change *= direction;
-        y_change *= direction;
-
-        temp_xps += x_change;
-        if (temp_yps + y_change <= maxy)  // it can wrap, unfortunately
-            temp_yps += y_change;
-
-        const int targ_x = you.pos().x + temp_xps - ctrx;
-        const int targ_y = you.pos().y + temp_yps - ctry;
-        const coord_def targ(targ_x, targ_y);
-
-        if (!crawl_view.in_viewport_g(targ))
-            continue;
-
-        if (!map_bounds(targ))
-            continue;
-
-        if ((onlyVis || onlyHidden) && onlyVis != you.see_cell(targ))
-            continue;
-
-        if (find_targ(targ))
-        {
-            mfp.set(temp_xps, temp_yps);
-            return true;
-        }
-    }
-
-    mfp = (direction > 0 ? coord_def(ctrx, ctry) : coord_def(minx, maxy));
-    return _find_square(mfp, direction,
-                        find_targ, hitfunc,
-                        false, _next_los(direction, los, wrap));
-}
-
-// XXX Unbelievably hacky. And to think that my goal was to clean up the code.
-// Identical to _find_square, except that mfp is in grid coordinates
-// rather than view coordinates.
-static bool _find_square_wrapper(coord_def &mfp, int direction,
-                                 target_checker find_targ, targeter *hitfunc,
-                                 LOSSelect los)
-{
-    mfp = grid2view(mfp);
-    const bool r =  _find_square(mfp, direction, find_targ, hitfunc, true, los);
-    mfp = view2grid(mfp);
-    return r;
 }
 
 static void _describe_oos_feature(const coord_def& where)
@@ -3311,44 +3019,119 @@ void _walk_on_decor(dungeon_feature_type new_grid)
 {
     string messageLookup = "";
     string decorLine = "";
+    int frequency = 0;
+    bool peaceful = !there_are_monsters_nearby(true);
 
-    if (new_grid == DNGN_CACHE_OF_FRUIT)
-        messageLookup += "fruit cache";
-    else if (new_grid == DNGN_CACHE_OF_MEAT)
-        messageLookup += "meat cache";
-
-    if (messageLookup != "" && one_chance_in(3))
+    if (feat_is_food(new_grid))
     {
-        decorLine = getMiscString(get_form(you.form)->wiz_name + " " + messageLookup);
+        if (new_grid == DNGN_CACHE_OF_FRUIT)
+            messageLookup += "fruit cache";
+        else if (new_grid == DNGN_CACHE_OF_MEAT)
+            messageLookup += "meat cache";
+        else if (new_grid == DNGN_CACHE_OF_BAKED_GOODS)
+            messageLookup += "baked goods cache";
 
-        if (decorLine == "")
-            decorLine = getMiscString(species::name(you.species) + " " + messageLookup);
+        frequency = Options.food_snacking_frequency; // default 40%
+    }
+    else if (feat_is_fountain(new_grid))
+    {
+        messageLookup += dungeon_feature_name(new_grid);
+        frequency = Options.fountain_line_frequency; // default 40%
+    }
 
-        if (decorLine == "")
-            decorLine = getMiscString(messageLookup);
-        mprf(MSGCH_DECOR_FLAVOUR, "%s", decorLine.c_str());
+    // Reduce the odds of flooding the message log if there's any visible
+    // threats, unless extenuating circumstances make it funny
+    // or if the player clearly always wants to see it.
+    if (!peaceful && frequency != 100 && !(you.religion == GOD_XOM)
+        && !player_in_branch(BRANCH_ZIGGURAT) && !(you.confused() == false))
+    {
+        frequency /= 4;
+    }
+
+    if (messageLookup != "" && x_chance_in_y(frequency, 100))
+    {
+        if (feat_is_fountain(new_grid))
+        {
+            // Use god lines ~75% of the time, and regular lines ~25% of the
+            // time. They'll always fall through to regular lines if nothing's
+            // written for that particular god with that particular fountain.
+            // XXX: maybe different arrangements for "generic" versus "default"?
+            if (peaceful && x_chance_in_y(3, 4))
+                decorLine = getMiscString(god_name(you.religion) + " peaceful " + messageLookup);
+
+            if (decorLine == "" && x_chance_in_y(3, 4))
+                decorLine = getMiscString(god_name(you.religion) + " " + messageLookup);
+
+            if (decorLine == "" && peaceful)
+                decorLine = getMiscString("default peaceful " + messageLookup);
+
+            if (decorLine == "" && !(new_grid == DNGN_DRY_FOUNTAIN))
+                decorLine = getMiscString("default " + messageLookup);
+        }
+        else
+        {
+            decorLine = getMiscString(get_form(you.form)->wiz_name + " " + messageLookup);
+
+            if (decorLine == "")
+                decorLine = getMiscString(species::name(you.species) + " " + messageLookup);
+
+            if (decorLine == "")
+                decorLine = getMiscString(messageLookup);
+        }
+
+        // Needed for in-line randomization.
+        decorLine = maybe_pick_random_substring(decorLine);
+
+        // XXX: Ugly, but it'd take a lot of restructuring
+        //      to follow melee_attack's use of @your_weapon@.
+        string weap = "your " + (you.weapon() ? you.weapon()->name(DESC_DBNAME).c_str()
+                                              : you.hand_name(true));
+
+        decorLine = replace_all(decorLine, "@your_weapon@", weap);
+        decorLine = replace_all(decorLine, "@your_hands@", "your " + you.hand_name(true));
+
+        // For name-related bits in graffiti.
+        decorLine = do_mon_name_replacements(decorLine);
+
+        if (!(decorLine == "" || decorLine == "__NONE"))
+            mprf(MSGCH_DECOR_FLAVOUR, "%s", decorLine.c_str());
     }
 }
 
-static string _base_feature_desc(dungeon_feature_type grid, trap_type trap)
+static string _base_feature_desc(dungeon_feature_type grid,
+                                 level_id place = level_id::current())
 {
-    if (feat_is_trap(grid) && trap != NUM_TRAPS)
-        return full_trap_name(trap);
-
-    if (grid == DNGN_ROCK_WALL && player_in_branch(BRANCH_PANDEMONIUM))
+    if (grid == DNGN_ROCK_WALL && place.branch == BRANCH_PANDEMONIUM)
         return "wall of the weird stuff which makes up Pandemonium";
+    else if (feat_is_stone_stair_down(grid) && place.branch == BRANCH_VAULTS
+             && place.depth == branches[BRANCH_VAULTS].numlevels - 1)
+    {
+        return "metal staircase leading down";
+    }
+    else if (feat_is_stone_stair_down(grid) && place.branch == BRANCH_SLIME
+             && !you.royal_jelly_dead)
+    {
+        return "slimy stone staircase leading down";
+    }
+    else if (feat_is_stone_stair_up(grid) && place.branch == BRANCH_SLIME
+             && !you.royal_jelly_dead)
+    {
+        return "slimy stone staircase leading up";
+    }
+    else if (grid == DNGN_ZOT_STATUE && you.zot_orb_monster_known)
+        return make_stringf("statue of %s", mons_type_name(you.zot_orb_monster, DESC_A).c_str());
     else if (!is_valid_feature_type(grid))
         return "";
     else
         return get_feature_def(grid).name;
-
 }
 
-string feature_description(dungeon_feature_type grid, trap_type trap,
+string feature_description(dungeon_feature_type grid,
                            const string & cover_desc,
-                           description_level_type dtype)
+                           description_level_type dtype,
+                           level_id place)
 {
-    string desc = _base_feature_desc(grid, trap);
+    string desc = _base_feature_desc(grid, place);
     desc += cover_desc;
 
     if (grid == DNGN_FLOOR && dtype == DESC_A)
@@ -3376,24 +3159,13 @@ string raw_feature_description(const coord_def &where)
             return *rename;
     }
 
-    return _base_feature_desc(feat, get_trap_type(where));
+    return _base_feature_desc(feat);
 }
-
-#ifndef DEBUG_DIAGNOSTICS
-// Is a feature interesting enough to 'v'iew it, even if a player normally
-// doesn't care about descriptions, i.e. does the description hold important
-// information? (Yes, this is entirely subjective. --jpeg)
-static bool _interesting_feature(dungeon_feature_type feat)
-{
-    return get_feature_def(feat).flags & FFT_EXAMINE_HINT;
-}
-#endif
 
 string feature_description_at(const coord_def& where, bool covering,
                               description_level_type dtype)
 {
     dungeon_feature_type grid = env.map_knowledge(where).feat();
-    trap_type trap = env.map_knowledge(where).trap();
 
     string marker_desc = env.markers.property_at(where, MAT_ANY,
                                                  "feature_description");
@@ -3402,7 +3174,7 @@ string feature_description_at(const coord_def& where, bool covering,
 
     if (covering && you.see_cell(where))
     {
-        if (feat_is_tree(grid) && env.forest_awoken_until)
+        if (env.map_knowledge(where).flags & MAP_AWOKEN_FOREST)
         {
             covering_description += ", awoken";
             covering_description += env.forest_is_hostile ? " (hostile)" :
@@ -3412,8 +3184,13 @@ string feature_description_at(const coord_def& where, bool covering,
         if (is_icecovered(where))
             covering_description = ", covered with ice";
 
-        if (is_temp_terrain(where))
-            covering_description = ", summoned";
+        if (is_temp_terrain(where) && grid != DNGN_BINDING_SIGIL
+                                   && grid != DNGN_TRAP_DISPERSAL_INACTIVE
+                                   && grid != DNGN_ICE_THORNS
+                                   && !feat_is_dragon_vein(grid))
+        {
+            covering_description = ", temporary";
+        }
 
         if (is_bloodcovered(where))
             covering_description += ", spattered with blood";
@@ -3503,14 +3280,14 @@ string feature_description_at(const coord_def& where, bool covering,
     {
 #if TAG_MAJOR_VERSION == 34
     case DNGN_TRAP_MECHANICAL:
-        return feature_description(grid, trap, covering_description, dtype);
+        return feature_description(grid, covering_description, dtype);
 
     case DNGN_ENTER_PORTAL_VAULT:
         // Should have been handled at the top of the function.
         return thing_do_grammar(dtype, "UNAMED PORTAL VAULT ENTRY");
 #endif
     case DNGN_ENTER_SHOP:
-        return shop_name(*shop_at(where));
+        return shop_name(*shop_at(where, true));
 
     case DNGN_FLOOR:
         if (dtype == DESC_A)
@@ -3519,22 +3296,22 @@ string feature_description_at(const coord_def& where, bool covering,
     default:
         const string featdesc = grid == env.grid(where)
                               ? raw_feature_description(where)
-                              : _base_feature_desc(grid, trap);
+                              : _base_feature_desc(grid);
         return thing_do_grammar(dtype, featdesc + covering_description,
                 ignore_case);
     }
 }
 
-static string _describe_monster_weapon(const monster_info& mi, bool ident)
+static string _describe_monster_weapon(const monster_info& mi)
 {
     string desc = "";
     string name1, name2;
     const item_def *weap = mi.inv[MSLOT_WEAPON].get();
     const item_def *alt  = mi.inv[MSLOT_ALT_WEAPON].get();
 
-    if (weap && (!ident || item_type_known(*weap)))
+    if (weap)
         name1 = weap->name(DESC_A, false, false, true, false);
-    if (alt && (!ident || item_type_known(*alt)) && mi.wields_two_weapons())
+    if (alt && mi.wields_two_weapons())
         name2 = alt->name(DESC_A, false, false, true, false);
 
     if (name1.empty() && !name2.empty())
@@ -3592,24 +3369,6 @@ static string _stair_destination_description(const coord_def &pos)
 }
 #endif
 
-static string _mon_enchantments_string(const monster_info& mi)
-{
-    const vector<string> enchant_descriptors = mi.attributes();
-
-    if (!enchant_descriptors.empty())
-    {
-        return uppercase_first(mi.pronoun(PRONOUN_SUBJECTIVE))
-            + " "
-            + conjugate_verb("are", mi.pronoun_plurality())
-            + " "
-            + comma_separated_line(enchant_descriptors.begin(),
-                                   enchant_descriptors.end())
-            + ".";
-    }
-    else
-        return "";
-}
-
 static vector<string> _get_monster_behaviour_vector(const monster_info& mi)
 {
     vector<string> descs;
@@ -3637,8 +3396,7 @@ static vector<string> _get_monster_desc_vector(const monster_info& mi)
     if (you.duration[DUR_CONFUSING_TOUCH])
     {
         const int pow = you.props[CONFUSING_TOUCH_KEY].get_int();
-        const int wl  = you.wearing_ego(EQ_ALL_ARMOUR, SPARM_GUILE) ?
-            guile_adjust_willpower(mi.willpower()) : mi.willpower();
+        const int wl  = apply_willpower_bypass(you, mi.willpower());
         descs.emplace_back(make_stringf("chance to confuse on hit: %d%%",
                                         hex_success_chance(wl, pow, 100)));
     }
@@ -3646,16 +3404,21 @@ static vector<string> _get_monster_desc_vector(const monster_info& mi)
              && !mons_is_unbreathing(mi.type))
     {
         descs.emplace_back(make_stringf("chance to confuse on hit: %d%%",
-                                        melee_confuse_chance(mi.hd)));
+                                        fungus_confuse_chance(mi.hd)));
     }
 
     if (you.duration[DUR_JINXBITE])
     {
         const int pow = calc_spell_power(SPELL_JINXBITE);
-        const int wl = you.wearing_ego(EQ_ALL_ARMOUR, SPARM_GUILE) ?
-            guile_adjust_willpower(mi.willpower()) : mi.willpower();
+        const int wl = apply_willpower_bypass(you, mi.willpower());
         descs.emplace_back(make_stringf("chance to call a sprite on attack: %d%%",
             hex_success_chance(wl, pow, 100)));
+    }
+
+    if (mi.type == MONS_ASPIRING_FLESH && mi.props.exists(PROTEAN_TARGET_KEY))
+    {
+        const monster_type mtype = (monster_type)mi.props[PROTEAN_TARGET_KEY].get_int();
+        descs.emplace_back(make_stringf("becoming %s", mons_type_name(mtype, DESC_A).c_str()));
     }
 
     if (mi.attitude == ATT_FRIENDLY)
@@ -3679,154 +3442,14 @@ static vector<string> _get_monster_desc_vector(const monster_info& mi)
     if (mi.fire_blocker)
     {
         descs.push_back("fire blocked by " // FIXME, renamed features
-                        + feature_description(mi.fire_blocker, NUM_TRAPS, "",
-                                              DESC_A));
+                        + feature_description(mi.fire_blocker, "", DESC_A));
     }
 
     return descs;
 }
 
-// Returns the description string for a given monster, including attitude
-// and enchantments but not equipment or wounds.
-static string _get_monster_desc(const monster_info& mi)
-{
-    string text    = "";
-    string pronoun = uppercase_first(mi.pronoun(PRONOUN_SUBJECTIVE));
-
-    if (mi.is(MB_MESMERIZING))
-    {
-        text += string("You are mesmerised by ")
-                + mi.pronoun(PRONOUN_POSSESSIVE) + " song.\n";
-    }
-
-    if (mi.is(MB_SLEEPING) || mi.is(MB_DORMANT))
-    {
-        text += pronoun + " "
-                + conjugate_verb("appear", mi.pronoun_plurality()) + " to be "
-                + (mi.sleepwalking ? "sleepwalking" : "resting") + ".\n";
-    }
-    // Applies to both friendlies and hostiles
-    else if (mi.is(MB_FLEEING))
-    {
-        text += pronoun + " " + conjugate_verb("are", mi.pronoun_plurality())
-                + " fleeing.\n";
-    }
-    // hostile with target != you
-    else if (mi.attitude == ATT_HOSTILE
-             && (mi.is(MB_UNAWARE) || mi.is(MB_WANDERING)))
-    {
-        text += pronoun + " " + conjugate_verb("have", mi.pronoun_plurality())
-                + " not noticed you.\n";
-    }
-
-    if (mi.attitude == ATT_FRIENDLY)
-    {
-        text += pronoun + " " + conjugate_verb("are", mi.pronoun_plurality())
-                + " friendly.\n";
-    }
-    else if (mi.attitude == ATT_GOOD_NEUTRAL)
-    {
-        text += pronoun + " " + conjugate_verb("seem", mi.pronoun_plurality())
-                + " to be peaceful towards you.\n";
-    }
-    else if (mi.attitude != ATT_HOSTILE && !mi.is(MB_FRENZIED))
-    {
-        // don't differentiate between permanent or not
-        text += pronoun + " " + conjugate_verb("are", mi.pronoun_plurality())
-                + " indifferent to you.\n";
-    }
-
-    if (mi.is(MB_SUMMONED) || mi.is(MB_PERM_SUMMON))
-    {
-        text += pronoun + " " + conjugate_verb("have", mi.pronoun_plurality())
-                + " been summoned";
-        if (mi.is(MB_SUMMONED_CAPPED))
-        {
-            text += ", and " + conjugate_verb("are", mi.pronoun_plurality())
-                    + " expiring";
-        }
-        else if (mi.is(MB_PERM_SUMMON))
-            text += " but will not time out";
-        text += ".\n";
-    }
-
-    if (mi.is(MB_HALOED))
-    {
-        text += pronoun + " " + conjugate_verb("are", mi.pronoun_plurality())
-                + " illuminated by a divine halo.\n";
-    }
-
-    if (mi.is(MB_UMBRAED))
-    {
-        text += pronoun + " " + conjugate_verb("are", mi.pronoun_plurality())
-                + " wreathed by an umbra.\n";
-    }
-
-    if (mi.intel() <= I_BRAINLESS)
-    {
-        text += pronoun + " " + conjugate_verb("are", mi.pronoun_plurality())
-                + " mindless.\n";
-    }
-
-    if (mi.is(MB_CHAOTIC))
-    {
-        text += pronoun + " " + conjugate_verb("are", mi.pronoun_plurality())
-                + " chaotic.\n";
-    }
-
-    if (mi.is(MB_POSSESSABLE))
-    {
-        text += string(mi.pronoun(PRONOUN_POSSESSIVE))
-                + " soul is ripe for the taking.\n";
-    }
-
-    if (mi.is(MB_MIRROR_DAMAGE))
-    {
-        text += pronoun + " " + conjugate_verb("are", mi.pronoun_plurality())
-                + " reflecting injuries back at attackers.\n";
-    }
-
-    if (mi.is(MB_INNER_FLAME))
-    {
-        text += pronoun + " " + conjugate_verb("are", mi.pronoun_plurality())
-                + " filled with an inner flame.\n";
-    }
-
-    if (mi.fire_blocker)
-    {
-        text += string("Your line of fire to ") + mi.pronoun(PRONOUN_OBJECTIVE)
-                + " is blocked by " // FIXME: renamed features
-                + feature_description(mi.fire_blocker, NUM_TRAPS, "",
-                                      DESC_A)
-                + ".\n";
-    }
-
-    text += _mon_enchantments_string(mi);
-    if (!text.empty() && text.back() == '\n')
-        text.pop_back();
-    return text;
-}
-
-static void _describe_monster(const monster_info& mi)
-{
-    // First print type and equipment.
-    string text = uppercase_first(get_monster_equipment_desc(mi)) + ".";
-    const string wounds_desc = mi.wounds_description_sentence();
-    if (!wounds_desc.empty())
-        text += " " + uppercase_first(wounds_desc);
-    const string constriction_desc = mi.constriction_description();
-    if (!constriction_desc.empty())
-        text += " It is" + constriction_desc + ".";
-    mprf(MSGCH_EXAMINE, "%s", text.c_str());
-
-    // Print the rest of the description.
-    text = _get_monster_desc(mi);
-    if (!text.empty())
-        mprf(MSGCH_EXAMINE, "%s", text.c_str());
-}
-
 // This method is called in two cases:
-// a) Monsters coming into view: "An ogre comes into view. It is wielding ..."
+// a) Monsters coming into view: "You encounter an ogre. It is wielding ..."
 // b) Monster description via 'x': "An ogre, wielding a club, and wearing ..."
 string get_monster_equipment_desc(const monster_info& mi,
                                   mons_equip_desc_level_type level,
@@ -3862,8 +3485,7 @@ string get_monster_equipment_desc(const monster_info& mi,
                 if (!str.empty())
                     str += " ";
 
-                // animated armour is has "animated" in its name already,
-                // spectral weapons have "spectral".
+                // spectral weapons have "spectral" in their name already.
                 if (mi.type == MONS_DANCING_WEAPON)
                     str += "dancing weapon";
                 else if (mi.type == MONS_PANDEMONIUM_LORD)
@@ -3876,13 +3498,17 @@ string get_monster_equipment_desc(const monster_info& mi,
         }
     }
 
-    string weap = _describe_monster_weapon(mi, level == DESC_IDENTIFIED);
+    string weap = _describe_monster_weapon(mi);
 
     // Print the rest of the equipment only for full descriptions.
-    if (level == DESC_WEAPON || level == DESC_WEAPON_WARNING)
+    if (level == DESC_NO_EQUIPMENT)
+        return desc;
+    else if (level == DESC_WEAPON)
         return desc + weap;
 
+    item_def* mon_wpn = mi.inv[MSLOT_WEAPON].get();
     item_def* mon_arm = mi.inv[MSLOT_ARMOUR].get();
+    item_def* mon_aux = mi.inv[MSLOT_AUX_ARMOUR].get();
     item_def* mon_shd = mi.inv[MSLOT_SHIELD].get();
     item_def* mon_qvr = mi.inv[MSLOT_MISSILE].get();
     item_def* mon_alt = mi.inv[MSLOT_ALT_WEAPON].get();
@@ -3890,8 +3516,8 @@ string get_monster_equipment_desc(const monster_info& mi,
     item_def* mon_rng = mi.inv[MSLOT_JEWELLERY].get();
 
 #define uninteresting(x) (x && !item_is_worth_listing(*x))
-    // For "comes into view" msgs, only list interesting items
-    if (level == DESC_IDENTIFIED)
+    // For encounter messages, only list interesting items
+    if (level == DESC_NOTEWORTHY || level == DESC_NOTEWORTHY_AND_WEAPON)
     {
         if (uninteresting(mon_arm))
             mon_arm = nullptr;
@@ -3901,10 +3527,21 @@ string get_monster_equipment_desc(const monster_info& mi,
             mon_qvr = nullptr;
         if (uninteresting(mon_rng))
             mon_rng = nullptr;
-        if (uninteresting(mon_alt) && mon_alt->base_type != OBJ_WANDS)
-            mon_alt = nullptr;
     }
 #undef uninteresting
+
+    vector<string> item_descriptions;
+    vector<string> wearing_descriptions;
+
+    // Dancing weapons have all their weapon information in their full_name, so
+    // we don't need to add another weapon description here (see Mantis 11887).
+    if (!weap.empty() && !mons_class_is_animated_weapon(mi.type)
+        && (level >= DESC_NOTEWORTHY_AND_WEAPON
+            || item_is_worth_listing(*mon_wpn)
+            || (mi.wields_two_weapons() && mon_alt && item_is_worth_listing(*mon_alt))))
+    {
+        item_descriptions.push_back(weap.substr(1)); // strip leading space
+    }
 
     // _describe_monster_weapon already took care of this
     if (mi.wields_two_weapons())
@@ -3913,36 +3550,28 @@ string get_monster_equipment_desc(const monster_info& mi,
     const bool mon_has_wand = mon_wnd;
     const bool mon_carry = mon_alt || mon_has_wand;
 
-    vector<string> item_descriptions;
-
-    // Dancing weapons have all their weapon information in their full_name, so
-    // we don't need to add another weapon description here (see Mantis 11887).
-    if (!weap.empty() && !mons_class_is_animated_weapon(mi.type))
-        item_descriptions.push_back(weap.substr(1)); // strip leading space
-
-    // as with dancing weapons, don't claim animated armours 'wear' their armour
-    if (mon_arm && mi.type != MONS_ANIMATED_ARMOUR)
-    {
-        const string armour_desc = make_stringf("wearing %s",
-                                                mon_arm->name(DESC_A).c_str());
-        item_descriptions.push_back(armour_desc);
-    }
+    // as with dancing weapons, don't claim armour echoes 'wear' their armour
+    if (mon_arm && mi.type != MONS_ARMOUR_ECHO && mi.type != MONS_HAUNTED_ARMOUR)
+        wearing_descriptions.push_back(mon_arm->name(DESC_A).c_str());
 
     if (mon_shd)
-    {
-        const string shield_desc = make_stringf("wearing %s",
-                                                mon_shd->name(DESC_A).c_str());
-        item_descriptions.push_back(shield_desc);
-    }
+        wearing_descriptions.push_back(mon_shd->name(DESC_A).c_str());
+
+    if (mon_aux)
+        wearing_descriptions.push_back(mon_aux->name(DESC_A).c_str());
 
     if (mon_rng)
+        wearing_descriptions.push_back(mon_rng->name(DESC_A).c_str());
+
+    // Merge all of these together to avoid "It is wearing X and wearing Y and wearing Y"
+    if (!wearing_descriptions.empty())
     {
-        const string rng_desc = make_stringf("wearing %s",
-                                             mon_rng->name(DESC_A).c_str());
-        item_descriptions.push_back(rng_desc);
+        item_descriptions.push_back(make_stringf("wearing %s",
+                comma_separated_line(wearing_descriptions.begin(),
+                                     wearing_descriptions.end()).c_str()));
     }
 
-    if (mon_qvr && !is_launcher_ammo(*mon_qvr))
+    if (mon_qvr)
     {
         const bool net = mon_qvr->sub_type == MI_THROWING_NET;
         const string qvr_desc = net ? mon_qvr->name(DESC_A)
@@ -3976,8 +3605,9 @@ string get_monster_equipment_desc(const monster_info& mi,
     return desc + item_description;
 }
 
-static bool _print_cloud_desc(const coord_def where)
+static string _get_cloud_desc(const coord_def& where)
 {
+    ostringstream out;
     vector<string> areas;
     if (is_sanctuary(where))
         areas.emplace_back("lies inside a sanctuary");
@@ -3995,36 +3625,28 @@ static bool _print_cloud_desc(const coord_def where)
         areas.emplace_back("is bathed in translocational energy");
     if (is_blasphemy(where))
         areas.emplace_back("within Yredelemnul's grip");
+    if (env.map_knowledge(where).flags & MAP_CORRODING
+        && !feat_is_wall(env.map_knowledge(where).feat()))
+    {
+        areas.emplace_back("is covered in acidic slime");
+    }
+
     if (!areas.empty())
     {
-        mprf("This square %s.",
+        out << make_stringf("This square %s.",
              comma_separated_line(areas.begin(), areas.end()).c_str());
     }
 
     if (cloud_struct* cloud = cloud_at(where))
     {
-        mprf(MSGCH_EXAMINE, "There is a cloud of %s here.",
-             cloud->cloud_name(true).c_str());
-        return true;
+        if (out.tellp() > 0)
+            out << "\n";
+
+        out << make_stringf("There is a cloud of %s here.",
+                                cloud->cloud_name(true).c_str());
     }
 
-    return false;
-}
-
-static bool _print_item_desc(const coord_def where)
-{
-    int targ_item = you.visible_igrd(where);
-
-    if (targ_item == NON_ITEM)
-        return false;
-
-    string name = menu_colour_item_name(env.item[targ_item], DESC_A);
-    mprf(MSGCH_FLOOR_ITEMS, "You see %s here.", name.c_str());
-
-    if (env.item[ targ_item ].link != NON_ITEM)
-        mprf(MSGCH_FLOOR_ITEMS, "There is something else lying underneath.");
-
-    return true;
+    return out.str();
 }
 
 #ifdef DEBUG_DIAGNOSTICS
@@ -4061,7 +3683,7 @@ static void _debug_describe_feature_at(const coord_def &where)
     char32_t ch = get_cell_glyph(where).ch;
     // TODO: expand out some of this in the cell description for console in a
     // more readable fashion
-    dprf("(%d,%d): %s - %s. (%d/%s)%s%s%s%s map: %x%s",
+    dprf("(%d,%d): %s - %s. (%d/%s)%s%s%s%s map: 0x%" PRIx64 "%s",
          where.x, where.y,
          ch == '<' ? "<<" : stringize_glyph(ch).c_str(),
          feature_desc.c_str(),
@@ -4075,117 +3697,6 @@ static void _debug_describe_feature_at(const coord_def &where)
          (env.pgrid(where) & FPROP_NO_TELE_INTO) ? ", no_tele" : "");
 }
 #endif
-
-// Describe a cell, guaranteed to be in view.
-static void _describe_cell(const coord_def& where, bool in_range)
-{
-#ifndef DEBUG_DIAGNOSTICS
-    bool monster_described = false;
-#endif
-
-    if (where == you.pos() && !crawl_state.arena_suspended)
-        mprf(MSGCH_EXAMINE_FILTER, "You.");
-
-    if (const monster* mon = monster_at(where))
-    {
-#ifdef DEBUG_DIAGNOSTICS
-        if (!mon->visible_to(&you))
-        {
-            mprf(MSGCH_DIAGNOSTICS, "There is a non-visible %smonster here.",
-                 _mon_exposed_in_water(mon) ? "exposed by water " :
-                 _mon_exposed_in_cloud(mon) ? "exposed by cloud " : "");
-        }
-#else
-        if (!mon->visible_to(&you))
-        {
-            if (_mon_exposed_in_water(mon))
-                mprf(MSGCH_EXAMINE_FILTER, "There is a strange disturbance in the water here.");
-            else if (_mon_exposed_in_cloud(mon))
-                mprf(MSGCH_EXAMINE_FILTER, "There is a strange disturbance in the cloud here.");
-
-            goto look_clouds;
-        }
-#endif
-
-        monster_info mi(mon);
-        _describe_monster(mi);
-
-        if (!in_range)
-        {
-            mprf(MSGCH_EXAMINE_FILTER, "%s %s out of range.",
-                 mon->pronoun(PRONOUN_SUBJECTIVE).c_str(),
-                 conjugate_verb("are", mi.pronoun_plurality()).c_str());
-        }
-#ifndef DEBUG_DIAGNOSTICS
-        monster_described = true;
-#endif
-
-#if defined(DEBUG_DIAGNOSTICS) && defined(WIZARD)
-        debug_stethoscope(env.mgrid(where));
-#endif
-        if (crawl_state.game_is_hints() && hints_monster_interesting(mon))
-        {
-            const char *msg;
-#ifdef USE_TILE_LOCAL
-            msg = "(<w>Right-click</w> for more information.)";
-#else
-            msg = "(Press <w>v</w> for more information.)";
-#endif
-            mpr(msg);
-        }
-    }
-
-#ifdef DEBUG_DIAGNOSTICS
-    _print_cloud_desc(where);
-    _print_item_desc(where);
-    _debug_describe_feature_at(where);
-#else
-  // removing warning
-  look_clouds:
-
-    bool cloud_described = _print_cloud_desc(where);
-    bool item_described = _print_item_desc(where);
-
-    string feature_desc = feature_description_at(where, true);
-    const bool bloody = is_bloodcovered(where);
-    if (crawl_state.game_is_hints() && hints_pos_interesting(where.x, where.y))
-    {
-#ifdef USE_TILE_LOCAL
-        feature_desc += " (<w>Right-click</w> for more information.)";
-#else
-        feature_desc += " (Press <w>v</w> for more information.)";
-#endif
-        mpr(feature_desc);
-    }
-    else
-    {
-        dungeon_feature_type feat = env.grid(where);
-
-        if (_interesting_feature(feat))
-        {
-#ifdef USE_TILE_LOCAL
-            feature_desc += " (Right-click for more information.)";
-#else
-            feature_desc += " (Press 'v' for more information.)";
-#endif
-        }
-
-        // Suppress "Floor." if there's something on that square that we've
-        // already described.
-        if (feat == DNGN_FLOOR && !bloody
-            && (monster_described || item_described || cloud_described))
-        {
-            return;
-        }
-
-        msg_channel_type channel = MSGCH_EXAMINE;
-        if (feat == DNGN_FLOOR || feat_is_water(feat))
-            channel = MSGCH_EXAMINE_FILTER;
-
-        mprf(channel, "%s", feature_desc.c_str());
-    }
-#endif
-}
 
 ///////////////////////////////////////////////////////////////////////////
 // targeting_behaviour
@@ -4202,7 +3713,7 @@ targeting_behaviour::~targeting_behaviour()
 command_type targeting_behaviour::get_command(int key)
 {
     command_type cmd = key_to_command(key, KMC_TARGETING);
-    if (cmd >= CMD_MIN_TARGET && cmd < CMD_TARGET_PREV_TARGET)
+    if (cmd >= CMD_MIN_TARGET && cmd < CMD_TARGET_SELECT)
         return cmd;
 
     // XXX: hack

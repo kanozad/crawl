@@ -41,8 +41,8 @@ enum class passive_t
     /// You avoid explore-based traps.
     avoid_traps,
 
-    /// You have innate see invisible.
-    sinv,
+    /// You have innate see invisible and lurkers are revealed.
+    see_unseen,
 
     /// You have innate clarity.
     clarity,
@@ -55,9 +55,6 @@ enum class passive_t
 
     /// You can walk on water.
     water_walk,
-
-    /// Your god blesses your followers when they kill evil things.
-    bless_followers_vs_evil,
 
     /// You cannot be hasted.
     no_haste,
@@ -83,14 +80,14 @@ enum class passive_t
     /// You have an umbra.
     umbra,
 
-    /// You emit clouds when hit.
-    hit_smoke,
-
     /// Your shadow attacks alongside you.
     shadow_attacks,
 
     /// Your shadow casts attack spells alongside you.
     shadow_spells,
+
+    /// You dampen all noise in your surroundings.
+    dampen_noise,
 
     /// No accuracy penalty in umbra. Gain stealth in umbra.
     nightvision,
@@ -247,6 +244,12 @@ enum class passive_t
 
     // Immunity to spectral mist clouds
     r_spectral_mist,
+
+    // Immunity to misery clouds
+    r_misery,
+
+    /// TSO provide blessings to allied creatures when you slay enemies
+    inspire_followers,
 };
 
 enum ru_interference
@@ -256,38 +259,51 @@ enum ru_interference
     DO_REDIRECT_ATTACK
 };
 
+#define DITH_SHADOW_ATTACK_KEY "dith_shadow_attack"
+#define DITH_SHADOW_SPELLPOWER_KEY "dith_shadow_spellpower"
+#define DITH_SHADOW_MID_KEY "dith_shadow_mid"
+#define DITH_SHADOW_LAST_TARGET_KEY "dith_shadow_last_target"
+
 bool god_gives_passive(god_type god, passive_t passive);
 bool have_passive(passive_t passive);
 bool will_have_passive(passive_t passive);
 int rank_for_passive(passive_t passive);
-int chei_stat_boost(int piety = you.piety);
+
+int chei_stat_boost(int piety = you.piety());
+
 void jiyva_eat_offlevel_items();
+
 void ash_check_bondage();
-bool god_id_item(item_def& item, bool silent = true);
+void ash_id_inventory();
+void ash_id_item(item_def& item, bool silent = true);
 int ash_detect_portals(bool all);
 monster_type ash_monster_tier(const monster *mon);
 unsigned int ash_skill_point_boost(skill_type sk, int scaled_skill);
 int ash_skill_boost(skill_type sk, int scale);
 bool ash_has_skill_boost(skill_type sk);
 void ash_scrying();
-void gozag_move_level_gold_to_top();
-void gozag_move_gold_to_top(const coord_def p);
+
 void gozag_count_level_gold();
-int qazlal_sh_boost(int piety = you.piety);
-int tso_sh_boost();
+
+int qazlal_sh_boost(int piety = you.piety());
 void qazlal_storm_clouds();
 void qazlal_element_adapt(beam_type flavour, int strength);
+
 bool does_ru_wanna_redirect(const monster &mon);
 ru_interference get_ru_attack_interference_level();
-monster* shadow_monster(bool equip = true);
-void shadow_monster_reset(monster *mon);
+void dithmenos_cleanup_player_shadow(monster* shadow);
+monster* dithmenos_get_player_shadow();
+
+monster* create_player_shadow(coord_def pos, bool friendly = true,
+                              spell_type spell_known = SPELL_NO_SPELL);
 void dithmenos_shadow_melee(actor* target);
-void dithmenos_shadow_throw(const dist &d, const item_def &item);
-void dithmenos_shadow_spell(bolt* orig_beam, spell_type spell);
+void dithmenos_shadow_shoot(const coord_def& targ, missile_type thrown_projectile = NUM_MISSILES);
+void dithmenos_shadow_spell(spell_type spell);
+
 void uskayaw_prepares_audience();
 void uskayaw_bonds_audience();
 
-void wu_jian_trigger_serpents_lash(bool wall_jump, const coord_def& old_pos);
+void wu_jian_trigger_serpents_lash(bool wall_jump);
 void wu_jian_heaven_tick();
 void wu_jian_decrement_heavenly_storm();
 void wu_jian_end_heavenly_storm();
@@ -296,7 +312,13 @@ bool wu_jian_wall_jump_triggers_attacks(const coord_def &pos);
 void wu_jian_wall_jump_effects();
 bool wu_jian_has_momentum(wu_jian_attack_type);
 bool wu_jian_post_move_effects(bool did_wall_jump,
-                               const coord_def& initial_position);
+                               const coord_def& initial_position,
+                               bool allow_lunge = true);
 bool wu_jian_move_triggers_attacks(coord_def new_pos);
 
-void okawaru_handle_duel();
+void makhleb_tyrant_buff();
+void makhleb_celebrant_bloodrite();
+void makhleb_execution_activate();
+bool makhleb_haemoclasm_trigger_check(const monster& victim);
+
+void tso_maybe_bless_follower();

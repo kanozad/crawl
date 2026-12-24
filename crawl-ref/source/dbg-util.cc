@@ -124,7 +124,7 @@ void debug_show_builder_logs()
 {
     if (!you.props.exists(DEBUG_BUILDER_LOGS_KEY))
     {
-        mprf("This save was not generated on a build that stores logs.");
+        mpr("This save was not generated on a build that stores logs.");
         return;
     }
     const string cur_level = level_id::current().describe();
@@ -359,13 +359,12 @@ void debug_dump_mon(const monster* mon, bool recurse)
     }
 
     fprintf(stderr, "attitude: %d, behaviour: %d, number: %d, flags: 0x%" PRIx64"\n",
-            mon->attitude, mon->behaviour, mon->number, mon->flags.flags);
+            mon->base_attitude, mon->behaviour, mon->number, mon->flags.flags);
 
     fprintf(stderr, "colour: %d, foe_memory: %d, shield_blocks:%d\n",
             mon->colour, mon->foe_memory, mon->shield_blocks);
 
-    fprintf(stderr, "god: %s, seen_context: %d\n",
-            god_name(mon->god).c_str(), mon->seen_context);
+    fprintf(stderr, "god: %s\n", god_name(mon->god).c_str());
 
     fprintf(stderr, ">>>>>>>>>\n\n");
 
@@ -410,7 +409,7 @@ void debug_dump_item(const char *name, int num, const item_def &item,
          item.plus, item.plus2, item.special);
 
     mprf("    quant: %d; ident: 0x%08" PRIx32"; ident_type: %d",
-         item.quantity, item.flags, get_ident_type(item));
+         item.quantity, item.flags, type_is_identified(item));
 
     mprf("    x: %d; y: %d; link: %d", item.pos.x, item.pos.y, item.link);
 

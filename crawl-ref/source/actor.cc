@@ -18,9 +18,11 @@
 #include "god-passive.h"
 #include "item-prop.h"
 #include "los.h"
+#include "losglobal.h"
 #include "message.h"
 #include "mon-behv.h"
 #include "mon-death.h"
+#include "mon-util.h"
 #include "religion.h"
 #include "spl-damage.h"
 #include "stepdown.h"
@@ -28,6 +30,7 @@
 #include "terrain.h"
 #include "transform.h"
 #include "traps.h"
+#include "xom.h"
 
 actor::~actor()
 {
@@ -41,7 +44,8 @@ bool actor::will_trigger_shaft() const
            // let's pretend that they always make their saving roll
            && !(is_monster()
                 && (mons_is_elven_twin(static_cast<const monster* >(this))
-                    || as_monster()->type == MONS_ORC_APOSTLE));
+                    || as_monster()->type == MONS_ORC_APOSTLE
+                    || testbits(as_monster()->flags, MF_PENDING_REVIVAL)));
 }
 
 level_id actor::shaft_dest() const
@@ -49,37 +53,10 @@ level_id actor::shaft_dest() const
     return generic_shaft_dest(level_id::current());
 }
 
-/**
- * Check if the actor is on the ground (or in water).
- */
-bool actor::ground_level() const
-{
-    return !airborne();
-}
-
 // Give hands required to wield weapon.
 hands_reqd_type actor::hands_reqd(const item_def &item, bool base) const
 {
     return basic_hands_reqd(item, body_size(PSIZE_TORSO, base));
-}
-
-/**
- * Wrapper around the virtual actor::can_wield(const item_def&,bool,bool,bool,bool) const overload.
- * @param item May be nullptr, in which case a dummy item will be passed in.
- */
-bool actor::can_wield(const item_def* item, bool ignore_curse,
-                      bool ignore_brand, bool ignore_shield,
-                      bool ignore_transform) const
-{
-    if (item == nullptr)
-    {
-        // Unarmed combat.
-        item_def fake;
-        fake.base_type = OBJ_UNASSIGNED;
-        return can_wield(fake, ignore_curse, ignore_brand, ignore_shield, ignore_transform);
-    }
-    else
-        return can_wield(*item, ignore_curse, ignore_brand, ignore_shield, ignore_transform);
 }
 
 bool actor::can_pass_through(int x, int y) const
@@ -107,17 +84,37 @@ int actor::dragon_level() const {
     return min(get_experience_level(), 18);
 }
 
-bool actor::handle_trap()
-{
-    trap_def* trap = trap_at(pos());
-    if (trap)
-        trap->trigger(*this);
-    return trap != nullptr;
-}
-
 int actor::skill_rdiv(skill_type sk, int mult, int div) const
 {
     return div_rand_round(skill(sk, mult * 256), div * 256);
+}
+
+bool actor::hostile() const
+{
+    return attitude() == ATT_HOSTILE;
+}
+
+bool actor::friendly() const
+{
+    return attitude() == ATT_FRIENDLY;
+}
+
+bool actor::neutral() const
+{
+    const mon_attitude_type att = attitude();
+    return att == ATT_NEUTRAL || att == ATT_GOOD_NEUTRAL;
+}
+
+bool actor::good_neutral() const
+{
+    return attitude() == ATT_GOOD_NEUTRAL;
+}
+
+int actor::wearing_jewellery(int sub_type) const
+{
+    return wearing(OBJ_JEWELLERY, sub_type,
+                   jewellery_type_has_pluses(sub_type),
+                   sub_type == AMU_REGENERATION || sub_type == AMU_MANA_REGENERATION);
 }
 
 int actor::check_willpower(const actor* source, int power) const
@@ -127,8 +124,8 @@ int actor::check_willpower(const actor* source, int power) const
     if (wl == WILL_INVULN)
         return 100;
 
-    if (source && source->wearing_ego(EQ_ALL_ARMOUR, SPARM_GUILE))
-        wl = guile_adjust_willpower(wl);
+    if (source)
+        wl = apply_willpower_bypass(*source, wl);
 
     const int adj_pow = ench_power_stepdown(power);
 
@@ -147,7 +144,7 @@ void actor::set_position(const coord_def &c)
     const coord_def oldpos = position;
     position = c;
     los_actor_moved(this, oldpos);
-    areas_actor_moved(this, oldpos);
+    areas_actor_moved(this);
 }
 
 bool actor::can_hibernate(bool holi_only, bool intrinsic_only) const
@@ -197,13 +194,13 @@ void actor::shield_block_succeeded(actor *attacker)
 
     if (sh
         && sh->base_type == OBJ_ARMOUR
-        && get_armour_slot(*sh) == EQ_OFFHAND
+        && get_armour_slot(*sh) == SLOT_OFFHAND
         && is_artefact(*sh)
         && is_unrandom_artefact(*sh)
         && (unrand_entry = get_unrand_entry(sh->unrand_idx))
         && unrand_entry->melee_effects)
     {
-        unrand_entry->melee_effects(sh, this, attacker, false, 0);
+        unrand_entry->melee_effects(sh, this, attacker, 0, nullptr);
     }
 }
 
@@ -217,7 +214,7 @@ int actor::get_res(int res) const
     case MR_RES_COLD:      return res_cold();
     case MR_RES_NEG:       return res_negative_energy();
     case MR_RES_MIASMA:    return res_miasma();
-    case MR_RES_ACID:      return res_acid();
+    case MR_RES_CORR:      return res_corr();
     case MR_RES_TORMENT:   return res_torment();
     case MR_RES_PETRIFY:   return res_petrify();
     case MR_RES_DAMNATION: return res_damnation();
@@ -231,8 +228,7 @@ int actor::get_res(int res) const
 /// How many levels of penalties does this actor have from inaccuracy-conferring effects?
 int actor::inaccuracy() const
 {
-    const item_def *amu = slot_item(EQ_AMULET);
-    return amu && is_unrandom_artefact(*amu, UNRAND_AIR);
+    return unrand_equipped(UNRAND_AIR);
 }
 
 /// How great are the penalties to this actor's to-hit from any inaccuracy effects they have?
@@ -241,19 +237,9 @@ int actor::inaccuracy_penalty() const
     return inaccuracy() * 5;
 }
 
-bool actor::res_corr(bool /*allow_random*/, bool temp) const
-{
-    return temp && (wearing(EQ_RINGS, RING_RESIST_CORROSION)
-                    || wearing(EQ_BODY_ARMOUR, ARM_ACID_DRAGON_ARMOUR)
-                    || scan_artefacts(ARTP_RCORR)
-                    || wearing_ego(EQ_ALL_ARMOUR, SPARM_PRESERVATION));
-}
-
 bool actor::cloud_immune(bool items) const
 {
-    const item_def *body_armour = slot_item(EQ_BODY_ARMOUR);
-    return items && body_armour
-           && is_unrandom_artefact(*body_armour, UNRAND_RCLOUDS);
+    return items && unrand_equipped(UNRAND_RCLOUDS);
 }
 
 bool actor::holy_wrath_susceptible() const
@@ -273,13 +259,11 @@ bool actor::has_notele_item(vector<const item_def *> *matches) const
 int actor::angry(bool items) const
 {
     int anger = 0;
-    if (is_player() && you.has_mutation(MUT_BERSERK))
-        anger += pow(3, you.get_mutation_level(MUT_BERSERK));
 
     if (!items)
         return anger;
 
-    return anger + 20 * wearing_ego(EQ_ALL_ARMOUR, SPARM_RAGE)
+    return anger + 20 * wearing_ego(OBJ_ARMOUR, SPARM_RAGE)
                  + scan_artefacts(ARTP_ANGRY);
 }
 
@@ -290,12 +274,12 @@ bool actor::clarity(bool items) const
 
 bool actor::faith(bool items) const
 {
-    return items && wearing(EQ_AMULET, AMU_FAITH);
+    return items && wearing_jewellery(AMU_FAITH);
 }
 
 int actor::archmagi(bool items) const
 {
-    return items ? wearing_ego(EQ_ALL_ARMOUR, SPARM_ARCHMAGI)
+    return items ? wearing_ego(OBJ_ARMOUR, SPARM_ARCHMAGI)
                    + scan_artefacts(ARTP_ARCHMAGI) : 0;
 }
 
@@ -306,9 +290,18 @@ bool actor::no_cast(bool items) const
 
 bool actor::reflection(bool items) const
 {
+    if (divinely_shielded())
+        return true;
+
+    if (items && is_player() && you.unrand_equipped(UNRAND_FIVE_VIRTUES) &&
+        five_virtues_sh_score() > 3)
+    {
+        return true;
+    }
+
     return items &&
-           (wearing(EQ_AMULET, AMU_REFLECTION)
-            || wearing_ego(EQ_ALL_ARMOUR, SPARM_REFLECTION));
+           (wearing_jewellery(AMU_REFLECTION)
+            || wearing_ego(OBJ_ARMOUR, SPARM_REFLECTION));
 }
 
 int actor::extra_harm(bool items) const
@@ -316,7 +309,7 @@ int actor::extra_harm(bool items) const
     if (!items)
         return 0;
 
-    int harm = wearing_ego(EQ_CLOAK, SPARM_HARM) + scan_artefacts(ARTP_HARM);
+    int harm = wearing_ego(OBJ_ARMOUR, SPARM_HARM) + scan_artefacts(ARTP_HARM);
 
     return harm > 2 ? 2 : harm;
 }
@@ -328,19 +321,16 @@ bool actor::rmut_from_item() const
 
 bool actor::evokable_invis() const
 {
-    return wearing_ego(EQ_CLOAK, SPARM_INVISIBILITY)
+    return wearing_ego(OBJ_ARMOUR, SPARM_INVISIBILITY)
            || scan_artefacts(ARTP_INVISIBLE);
 }
 
 // Return an int so we know whether an item is the sole source.
 int actor::equip_flight() const
 {
-    if (is_player() && get_form()->forbids_flight())
-        return 0;
-
     // For the player, this is cached on ATTR_PERM_FLIGHT
-    return wearing(EQ_RINGS, RING_FLIGHT)
-           + wearing_ego(EQ_ALL_ARMOUR, SPARM_FLYING)
+    return wearing_jewellery(RING_FLIGHT)
+           + wearing_ego(OBJ_ARMOUR, SPARM_FLYING)
            + scan_artefacts(ARTP_FLY);
 }
 
@@ -350,8 +340,8 @@ int actor::spirit_shield(bool items) const
 
     if (items)
     {
-        ss += wearing_ego(EQ_ALL_ARMOUR, SPARM_SPIRIT_SHIELD);
-        ss += wearing(EQ_AMULET, AMU_GUARDIAN_SPIRIT);
+        ss += wearing_ego(OBJ_ARMOUR, SPARM_SPIRIT_SHIELD);
+        ss += wearing_jewellery(AMU_GUARDIAN_SPIRIT);
     }
 
     if (is_player())
@@ -360,10 +350,10 @@ int actor::spirit_shield(bool items) const
     return ss;
 }
 
-bool actor::rampaging() const
+int actor::rampaging() const
 {
-    return wearing_ego(EQ_ALL_ARMOUR, SPARM_RAMPAGING)
-           || scan_artefacts(ARTP_RAMPAGING);
+    return wearing_ego(OBJ_ARMOUR, SPARM_RAMPAGING)
+           + scan_artefacts(ARTP_RAMPAGING);
 }
 
 int actor::apply_ac(int damage, int max_damage, ac_type ac_rule, bool for_real) const
@@ -402,9 +392,9 @@ int actor::apply_ac(int damage, int max_damage, ac_type ac_rule, bool for_real) 
         saved = max(saved, min(gdr * max_damage / 100, div_rand_round(ac, 2)));
     if (for_real && (damage > 0) && is_player())
     {
-        const item_def *body_armour = slot_item(EQ_BODY_ARMOUR);
-        if (body_armour)
-            count_action(CACT_ARMOUR, body_armour->sub_type);
+        const item_def *armour = body_armour();
+        if (armour)
+            count_action(CACT_ARMOUR, armour->sub_type);
         else
             count_action(CACT_ARMOUR, -1); // unarmoured subtype
     }
@@ -427,14 +417,32 @@ bool actor::shield_exhausted() const
 
 bool actor_slime_wall_immune(const actor *act)
 {
-    return act->is_player() && have_passive(passive_t::slime_wall_immune)
-        || act->res_acid() == 3
+    return act->is_player() && (have_passive(passive_t::slime_wall_immune)
+        || act->as_player()->form == transformation::jelly)
+        || act->res_corr() >= 3
         || act->is_monster() && mons_is_slime(*act->as_monster());
+}
+
+caught_type actor::caught_by() const
+{
+    if (!caught())
+        return CAUGHT_NONE;
+
+    if (props.exists(NET_IS_REAL_KEY))
+    {
+        if (props[NET_IS_REAL_KEY].get_bool())
+            return CAUGHT_NET;
+        else
+            return CAUGHT_NET_NODROP;
+    }
+
+    return CAUGHT_WEB;
 }
 
 void actor::clear_constricted()
 {
     constricted_by = 0;
+    constricted_type = CONSTRICT_NONE;
     escape_attempts = 0;
 }
 
@@ -448,70 +456,45 @@ void actor::end_constriction(mid_t whom, bool intentional, bool quiet,
     if (!constrictee)
         return;
 
+    const constrict_type ctype = constrictee->constricted_type;
     constrictee->clear_constricted();
-
-    monster * const mons = monster_by_mid(whom);
-    bool roots = constrictee->is_player() && you.duration[DUR_GRASPING_ROOTS]
-        || mons && mons->has_ench(ENCH_GRASPING_ROOTS);
-    bool vile_clutch = constrictee->is_player() && you.duration[DUR_VILE_CLUTCH]
-        || mons && mons->has_ench(ENCH_VILE_CLUTCH);
 
     if (!quiet && alive() && constrictee->alive()
         && (you.see_cell(pos()) || you.see_cell(constrictee->pos())))
     {
         string attacker_desc;
-        const string verb = intentional ? "release" : "lose";
-        bool force_plural = false;
+        bool force_plural = true;
 
-        if (vile_clutch)
-        {
-            attacker_desc = "The zombie hands";
-            force_plural = true;
-        }
-        else if (roots)
-        {
-            attacker_desc = "The roots";
-            force_plural = true;
-        }
+        if (ctype == CONSTRICT_BVC)
+            attacker_desc = "the zombie hands";
+        else if (ctype == CONSTRICT_ROOTS)
+            attacker_desc = "the grasping roots";
+        else if (ctype == CONSTRICT_ENTANGLE)
+            attacker_desc = "the vines";
         else
+        {
+            force_plural = false;
             attacker_desc = name(DESC_THE);
+        }
 
         // Print a different message when breaking free of constriction via
         // blinking or similar
-        if (!escape_verb.empty())
+        if (!intentional)
         {
-            mprf("%s %s free of %s.",
-                 constrictee->name(DESC_THE).c_str(), escape_verb.c_str(),
-                 lowercase(attacker_desc).c_str());
+            mprf("%s %s free of %s!",
+                 constrictee->name(DESC_THE).c_str(),
+                 constrictee->conj_verb(escape_verb).c_str(),
+                 attacker_desc.c_str());
         }
         else
         {
             mprf("%s %s %s grip on %s.",
                 attacker_desc.c_str(),
-                force_plural ? verb.c_str()
-                            : conj_verb(verb).c_str(),
+                force_plural ? "release" : "releases",
                 force_plural ? "their" : pronoun(PRONOUN_POSSESSIVE).c_str(),
                 constrictee->name(DESC_THE).c_str());
         }
     }
-
-    if (vile_clutch)
-    {
-        if (mons)
-            mons->del_ench(ENCH_VILE_CLUTCH);
-        else
-            you.duration[DUR_VILE_CLUTCH] = 0;
-    }
-    else if (roots)
-    {
-        if (mons)
-            mons->del_ench(ENCH_GRASPING_ROOTS);
-        else
-            you.duration[DUR_GRASPING_ROOTS] = 0;
-    }
-
-    if (constrictee->is_player())
-        you.redraw_evasion = true;
 }
 
 void actor::stop_constricting(mid_t whom, bool intentional, bool quiet,
@@ -567,11 +550,9 @@ static bool _invalid_constricting_map_entry(const actor *constrictee)
 /**
  * Stop directly constricting all defenders.
  *
- * @param intentional True if this was intentional, which affects the language
- *                    in any message.
- * @param quiet       If True, don't display a message.
+ * @param intentional If true, only end entangling brand constriction.
  */
-void actor::stop_directly_constricting_all(bool intentional, bool quiet)
+void actor::stop_directly_constricting_all(bool entangling_only)
 {
     if (!constricting)
         return;
@@ -580,9 +561,10 @@ void actor::stop_directly_constricting_all(bool intentional, bool quiet)
     {
         const actor * const constrictee = actor_by_mid((*constricting)[i]);
         if (_invalid_constricting_map_entry(constrictee)
-            || constrictee->get_constrict_type() == CONSTRICT_MELEE)
+            || ((!entangling_only && constrictee->constricted_type == CONSTRICT_MELEE)
+                || constrictee->constricted_type == CONSTRICT_ENTANGLE))
         {
-            end_constriction((*constricting)[i], intentional, quiet);
+            end_constriction((*constricting)[i], false, false);
             constricting->erase(constricting->begin() + i);
         }
     }
@@ -623,25 +605,20 @@ bool actor::has_invalid_constrictor(bool move) const
     if (!attacker || !attacker->alive())
         return true;
 
-    // When the player is at the origin, they don't have the normal
-    // considerations, since they're just here to avoid messages or LOS
-    // effects. Cheibriados' time step abilities are an exception to this as
-    // they have the player "leave the normal flow of time" and so should break
-    // constriction.
-    const bool ignoring_player = attacker->is_player()
-        && attacker->pos().origin()
-        && !you.duration[DUR_TIME_STEP];
+    // All constriction requires no walls be in the way.
+    if (!cell_see_cell(attacker->pos(), pos(), LOS_SOLID))
+        return true;
 
     // Direct constriction (e.g. by nagas and octopode players or AT_CONSTRICT)
-    // must happen between adjacent squares.
-    const auto typ = get_constrict_type();
-    if (typ == CONSTRICT_MELEE)
-        return !ignoring_player && !adjacent(attacker->pos(), pos());
+    // must happen with aux range. Entangling brand constriction gets to add
+    // the polearm range on top of that.
+    if (constricted_type == CONSTRICT_MELEE)
+        return grid_distance(attacker->pos(), pos()) > attacker->reach_range(false);
+    else if (constricted_type == CONSTRICT_ENTANGLE)
+        return grid_distance(attacker->pos(), pos()) > attacker->reach_range();
 
     // Indirect constriction requires the defender not to move.
     return move
-        // Constriction doesn't work out of LOS, to avoid sauciness.
-        || !ignoring_player && !attacker->see_cell(pos())
         || !feat_has_solid_floor(env.grid(pos()));
 }
 
@@ -659,34 +636,68 @@ void actor::clear_invalid_constrictions(bool move)
     if (!constricting)
         return;
 
+    const coord_def last_pos = last_move_pos.origin() ? pos() : last_move_pos;
     for (int i = constricting->size() - 1; i >= 0; --i)
     {
         const actor * const constrictee = actor_by_mid((*constricting)[i]);
         if (_invalid_constricting_map_entry(constrictee)
-            || constrictee->has_invalid_constrictor())
+            || constrictee->has_invalid_constrictor()
+            // Break melee constriction that is still otherwise valid if we
+            // moved further away from our target than we previously were.
+            || ((constrictee->constricted_type == CONSTRICT_MELEE
+                 || constrictee->constricted_type == CONSTRICT_ENTANGLE)
+                && grid_distance(last_pos, constrictee->pos())
+                   < grid_distance(pos(), constrictee->pos()))
+            )
         {
             stop_constricting((*constricting)[i], false, false);
         }
     }
 }
 
-void actor::start_constricting(actor &whom)
+void actor::start_constricting(actor &whom, constrict_type ctype, int duration)
 {
     if (!constricting)
         constricting = new vector<mid_t>;
 
     ASSERT(!is_constricting(whom));
+    ASSERT(!whom.is_constricted());
 
     constricting->push_back(whom.mid);
     whom.constricted_by = mid;
+    whom.constricted_type = ctype;
 
     if (whom.is_player())
         you.redraw_evasion = true;
+    else if (you.see_cell(whom.pos())
+             && (ctype != CONSTRICT_MELEE || visible_to(&you)))
+    {
+        whom.as_monster()->sense_if_invisible();
+    }
+
+    if (duration > 0)
+    {
+        if (whom.is_player())
+            you.duration[DUR_CONSTRICTED] = duration * BASELINE_DELAY;
+        else
+            whom.as_monster()->add_ench(mon_enchant(ENCH_CONSTRICTED, this, duration * BASELINE_DELAY));
+    }
 }
 
-int actor::num_constricting() const
+int actor::num_constricting(constrict_type ctype) const
 {
-    return constricting ? constricting->size() : 0;
+    if (!constricting)
+        return 0;
+
+    int count = 0;
+    for (mid_t entry : *constricting)
+    {
+        const actor* constrictee = actor_by_mid(entry);
+        if (constrictee && constrictee->constricted_type == ctype)
+            ++count;
+    }
+
+    return count;
 }
 
 bool actor::is_constricting() const
@@ -706,46 +717,25 @@ bool actor::is_constricted() const
     return constricted_by;
 }
 
-/// Is this actor currently being constricted? If so, in what way?
-constrict_type actor::get_constrict_type() const
-{
-    if (!is_constricted())
-        return CONSTRICT_NONE;
-    if (is_player())
-    {
-        if (you.duration[DUR_GRASPING_ROOTS])
-            return CONSTRICT_ROOTS;
-        else if (you.duration[DUR_VILE_CLUTCH])
-            return CONSTRICT_BVC;
-        return CONSTRICT_MELEE;
-    }
-    const monster* mon = as_monster();
-    if (mon->has_ench(ENCH_VILE_CLUTCH))
-        return CONSTRICT_BVC;
-    if (mon->has_ench(ENCH_GRASPING_ROOTS))
-        return CONSTRICT_ROOTS;
-    return CONSTRICT_MELEE;
-}
-
-bool actor::can_engulf(const actor &defender) const
-{
-    return can_see(defender)
-        && !confused()
-        && body_size(PSIZE_BODY) >= defender.body_size(PSIZE_BODY)
-        && !defender.res_constrict()
-        && adjacent(pos(), defender.pos());
-}
-
 bool actor::can_constrict(const actor &defender, constrict_type typ) const
 {
     if (defender.is_constricted() || defender.res_constrict())
         return false;
 
-
     if (typ == CONSTRICT_MELEE)
     {
-        return can_engulf(defender)
-            && (!is_constricting() || has_usable_tentacle());
+        return can_see(defender)
+                && !confused()
+                && body_size(PSIZE_BODY) >= defender.body_size(PSIZE_BODY)
+                && grid_distance(pos(), defender.pos()) <= reach_range(false)
+                && (!num_constricting(CONSTRICT_MELEE) || has_usable_tentacle());
+    }
+    else if (typ == CONSTRICT_ENTANGLE)
+    {
+        return grid_distance(pos(), defender.pos()) <= reach_range()
+                && !num_constricting(CONSTRICT_ENTANGLE)
+                   || is_player()
+                      && you.attribute[ATTR_XOM_BLESSING] == XOM_BLESSING_CLEAVE;
     }
 
     if (!see_cell_no_trans(defender.pos()))
@@ -769,7 +759,7 @@ bool actor::can_constrict(const actor &defender, constrict_type typ) const
  */
 void actor::constriction_damage_defender(actor &defender)
 {
-    const auto typ = defender.get_constrict_type();
+    const auto typ = defender.constricted_type;
     int damage = constriction_damage(typ);
     DIAG_ONLY(const int basedam = damage);
     damage = defender.apply_ac(damage, 0, ac_type::half);
@@ -781,26 +771,33 @@ void actor::constriction_damage_defender(actor &defender)
     if (damage <= 0 && is_player()
         && you.can_see(defender))
     {
-        exclamations = ", but do no damage.";
+        exclamations = " but do no damage.";
     }
     else
         exclamations = attack_strength_punctuation(damage);
 
-    if (is_player() || you.can_see(*this))
+    // Describe the source of constriction if you reasonably see the physical
+    // object doing the constriction (which isn't actually the 'constricter'
+    // itself in the case of ranged constriction).
+    if (is_player()
+        || (typ == CONSTRICT_MELEE && you.can_see(*this))
+        || (typ != CONSTRICT_MELEE && you.aware_of(defender)))
     {
         string attacker_desc;
-        bool force_plural = false;
+        bool force_plural = true;
         switch (typ)
         {
         case CONSTRICT_BVC:
             attacker_desc = "The zombie hands";
-            force_plural = true;
             break;
         case CONSTRICT_ROOTS:
             attacker_desc = "The grasping roots";
-            force_plural = true;
+            break;
+        case CONSTRICT_ENTANGLE:
+            attacker_desc = "The vines";
             break;
         default:
+            force_plural = false;
             if (is_player())
                 attacker_desc = "You";
             else
@@ -819,7 +816,7 @@ void actor::constriction_damage_defender(actor &defender)
 #endif
              exclamations.c_str());
     }
-    else if (you.can_see(defender) || defender.is_player())
+    else if (typ == CONSTRICT_MELEE && you.can_see(defender))
     {
         mprf("%s %s constricted%s%s",
              defender.name(DESC_THE).c_str(),
@@ -842,7 +839,7 @@ void actor::constriction_damage_defender(actor &defender)
          basedam, acdam, timescale_dam, infdam);
 
     if (defender.is_monster()
-        && defender.type != MONS_NO_MONSTER // already dead and reset
+        && !invalid_monster(defender.as_monster()) // already dead
         && defender.as_monster()->hit_points < 1)
     {
         monster_die(*defender.as_monster(), this);
@@ -957,32 +954,31 @@ string actor::resist_margin_phrase(int margin) const
                         conj_verb(resist_messages[index][1]).c_str());
 }
 
-void actor::collide(coord_def newpos, const actor *agent, int pow)
+void actor::collide(coord_def newpos, const actor *agent, int damage)
 {
     actor *other = actor_at(newpos);
     // TODO: should the first of these check agent?
-    const bool god_prot = god_protects(agent, as_monster());
-    const bool god_prot_other = other && god_protects(agent, other->as_monster());
+    const bool immune = !could_harm(agent, this);
+    const bool immune_other = other ? !could_harm(agent, other)
+                                    : false;
 
     ASSERT(this != other);
     ASSERT(alive());
 
-    if (is_insubstantial()
-        || mons_is_projectile(type)
+    if (mons_is_projectile(type)
         || other && mons_is_projectile(other->type))
     {
         return;
     }
 
-    if (is_monster() && !god_prot)
+    if (is_monster() && !immune)
         behaviour_event(as_monster(), ME_WHACK, agent);
 
-    const dice_def damage = collision_damage(pow, true);
-    const int dam = apply_ac(damage.roll());
+    const int dam = apply_ac(damage);
 
     if (other && other->alive())
     {
-        const int damother = other->apply_ac(damage.roll());
+        const int damother = other->apply_ac(damage);
         if (you.can_see(*this) || you.can_see(*other))
         {
             mprf("%s %s with %s%s",
@@ -990,26 +986,26 @@ void actor::collide(coord_def newpos, const actor *agent, int pow)
                  conj_verb("collide").c_str(),
                  other->name(DESC_THE).c_str(),
                  attack_strength_punctuation((dam + damother) / 2).c_str());
-            // OK, now do the messaging for god protection.
-            if (god_prot)
-                god_protects(agent, *as_monster(), false);
-            if (god_prot_other)
-                god_protects(agent, *other->as_monster(), false);
+            // OK, now do the messaging for protected monsters.
+            if (immune)
+                could_harm(agent, this, true, true);
+            if (immune_other)
+                could_harm(agent, other, true, true);
         }
 
-        if (other->is_monster() && !god_prot_other)
+        if (other->is_monster() && !immune_other)
             behaviour_event(other->as_monster(), ME_WHACK, agent);
 
         const string thisname = name(DESC_A, true);
         const string othername = other->name(DESC_A, true);
-        if (other->alive() && !god_prot_other)
+        if (other->alive() && !immune_other)
         {
             other->hurt(agent, damother, BEAM_MISSILE, KILLED_BY_COLLISION,
                         othername, thisname);
             if (damother && other->is_monster())
                 print_wounds(*other->as_monster());
         }
-        if (alive() && !god_prot)
+        if (alive() && !immune)
         {
             hurt(agent, dam, BEAM_MISSILE, KILLED_BY_COLLISION,
                  thisname, othername);
@@ -1038,11 +1034,11 @@ void actor::collide(coord_def newpos, const actor *agent, int pow)
                  attack_strength_punctuation(dam).c_str());
         }
 
-        if (god_prot)
-            god_protects(agent, *as_monster(), false); // messaging
+        if (immune)
+            could_harm(agent, this, true, true); // messaging
     }
 
-    if (!god_prot)
+    if (!immune)
     {
         hurt(agent, dam, BEAM_MISSILE, KILLED_BY_COLLISION,
              "", feature_description_at(newpos));
@@ -1057,17 +1053,19 @@ void actor::collide(coord_def newpos, const actor *agent, int pow)
  *        must be checked by the calling function.
  * @param cause The actor responsible for the knockback.
  * @param dist How far back to try to push this actor.
- * @param pow Determines damage done to us if we hit something. If -1, don't do damage.
+ * @param dmg Amount of (pre-AC) damage to apply to us (and anything we hit) if
+ *            we collide with something.
  * @param source_name The name of the thing that's pushing this actor.
+ * @param source_pos The position to be knocked back from. (Defaults to cause.pos())
  * @returns True if this actor is moved from their initial position; false otherwise.
  */
 
-bool actor::knockback(const actor &cause, int dist, int pow, string source_name)
+bool actor::knockback(const actor &cause, int dist, int dmg, string source_name, coord_def source_pos)
 {
     if (is_stationary() || resists_dislodge("being knocked back"))
         return false;
 
-    const coord_def source = cause.pos();
+    const coord_def source = source_pos.origin() ? cause.pos() : source_pos;
     const coord_def oldpos = pos();
 
     if (source == oldpos)
@@ -1086,20 +1084,14 @@ bool actor::knockback(const actor &cause, int dist, int pow, string source_name)
         ray.advance();
 
         newpos = ray.pos();
-        if (newpos == oldray.pos()
-            || !in_bounds(newpos)
-            || cell_is_solid(newpos)
-            || actor_at(newpos)
-            || !can_pass_through(newpos)
-            || !is_habitable(newpos))
+        if (newpos == oldray.pos() || actor_at(newpos)
+            || !in_bounds(newpos) || !is_habitable(newpos))
         {
             ray = oldray;
             break;
         }
 
-        move_to_pos(newpos);
-        if (is_player())
-            stop_delay(true);
+        move_to(newpos, MV_DEFAULT, true);
     }
 
     if (newpos == oldpos)
@@ -1114,16 +1106,15 @@ bool actor::knockback(const actor &cause, int dist, int pow, string source_name)
              source_name.c_str());
     }
 
-    if (pow != -1 && pos() != newpos)
-        collide(newpos, &cause, pow);
+    if (dmg > 0 && pos() != newpos)
+        collide(newpos, &cause, dmg);
 
     // Stun the monster briefly so that it doesn't look as though it wasn't
     // knocked back at all
     if (is_monster())
         as_monster()->speed_increment -= random2(6) + 4;
 
-    apply_location_effects(oldpos, cause.is_player()? KILL_YOU_MISSILE : KILL_MON_MISSILE,
-                                actor_to_death_source(&cause));
+    finalise_movement();
 
     return true;
 }
@@ -1144,55 +1135,69 @@ coord_def actor::stumble_pos(coord_def targ) const
     if (!adjacent(newpos, oldpos)) // !?
         return coord_def();
 
-    // copied from actor::knockback, ew
-    if (!in_bounds(newpos)
-        || cell_is_solid(newpos)
-        || !can_pass_through(newpos)
-        || !is_habitable(newpos))
-    {
+    if (!in_bounds(newpos) || !is_habitable(newpos))
         return coord_def();
-    }
 
     const actor* other = actor_at(newpos);
-    if (other && can_see(*other))
+    if (other && aware_of(*other))
         return coord_def();
 
     return newpos;
 }
 
-void actor::stumble_away_from(coord_def targ, string src)
+// Returns true if this actor actually moved.
+bool actor::stumble_away_from(coord_def targ, string src)
 {
-    const coord_def oldpos = pos();
     const coord_def newpos = stumble_pos(targ);
 
     if (newpos.origin()
         || actor_at(newpos)
         || resists_dislodge("being knocked back"))
     {
-        return;
+        return false;
     }
 
-    if (is_player())
+    if (is_player() && !src.empty())
         mprf("%s sends you backwards.", uppercase_first(src).c_str());
-    else if (you.can_see(*this))
+    else if (you.can_see(*this) && !src.empty())
         mprf("%s is knocked back by %s.", name(DESC_THE).c_str(), src.c_str());
 
-    move_to_pos(newpos);
+    move_to(newpos);
 
-    stop_directly_constricting_all(true);
-    if (get_constrict_type() == CONSTRICT_MELEE)
-        stop_being_constricted();
-    clear_far_engulf();
-
-    apply_location_effects(oldpos, is_player() ? KILL_YOU_MISSILE
-                                               : KILL_MON_MISSILE,
-                           actor_to_death_source(this));
+    return true;
 }
 
 /// Is this creature despised by the so-called 'good gods'?
 bool actor::evil() const
 {
     return bool(holiness() & (MH_UNDEAD | MH_DEMONIC));
+}
+
+bool actor::has_soul() const
+{
+    return bool(holiness() & (MH_NATURAL | MH_PLANT | MH_HOLY | MH_DEMONIC))
+           && !is_firewood();
+}
+
+// Triggers post-movement effects for this actor as if they had just moved into
+// their current location by some means.
+//
+// Prefer using ::finalise_movement() wherever possible. This should ideally be
+// used only for situations where that is not practical, such as moving a
+// monster between floors.
+void actor::trigger_movement_effects(movement_type mvflags, const actor* to_blame)
+{
+    move_needs_finalisation = true;
+    last_move_pos = pos();
+    last_move_flags = mvflags;
+    finalise_movement(to_blame);
+}
+
+void actor::clear_deferred_move()
+{
+    move_needs_finalisation = false;
+    last_move_pos = coord_def();
+    last_move_flags = MV_DEFAULT;
 }
 
 /**

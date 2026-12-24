@@ -11,6 +11,7 @@
 #include "cluautil.h"
 #include "command.h"
 #include "delay.h"
+#include "describe.h"
 #include "directn.h"
 #include "dlua.h"
 #include "end.h"
@@ -24,13 +25,13 @@
 #include "macro.h"
 #include "menu.h"
 #include "message.h"
+#include "mutation.h"
 #include "notes.h"
 #include "output.h"
 #include "perlin.h"
 #include "prompt.h"
 #include "religion.h"
 #include "sound.h"
-#include "state.h"
 #include "state.h"
 #include "stringutil.h"
 #include "throw.h"
@@ -141,6 +142,39 @@ LUAFN(crawl_dpr)
     return 0;
 }
 
+/*** Returns a string representation of the stack of either the current clua
+ * state or that of a coroutine. This is useful for debugging clua code.
+ * @tparam[opt] coroutine A coroutine to analyze instead of the current clua state.
+ * @treturn string The stack trace
+ * @function stack
+ */
+LUAFN(crawl_stack)
+{
+    lua_State *ls1 = ls;
+    if (lua_isthread(ls, 1))
+        ls1 = lua_tothread(ls, 1);
+
+    string r;
+    struct lua_Debug dbg;
+    int i = 0;
+    while (lua_getstack(ls1, i++, &dbg) == 1)
+    {
+        lua_getinfo(ls1, "lnS", &dbg);
+        char* file = strrchr(dbg.short_src, '/');
+        if (file == nullptr)
+            file = dbg.short_src;
+        else
+            file++;
+        char buf[1000];
+        snprintf(buf, 1000, "%s, function %s, line %d\n", file, dbg.name,
+                dbg.currentline);
+        r += buf;
+    }
+
+    lua_pushstring(ls, r.c_str());
+    return 1;
+}
+
 /*** Delay the display.
  * @tparam int ms delay in milliseconds
  * @function delay
@@ -244,12 +278,12 @@ LUAFN(crawl_get_target) {
 /*** Get input key (combo).
  * @treturn int the key (combo) input
  * @function getch */
-LUARET1(crawl_getch, number, getchm())
+LUARET1(crawl_getch, integer, getchm())
 /*** Check for pending input.
  * @return int 1 if there is, 0 otherwise
  * @function kbhit
  */
-LUARET1(crawl_kbhit, number, kbhit())
+LUARET1(crawl_kbhit, integer, kbhit())
 /*** Flush the input buffer (typeahead).
  * @function flush_input
  */
@@ -673,7 +707,7 @@ static int crawl_msgch_num(lua_State *ls)
     if (ch == -1)
         return 0;
 
-    lua_pushnumber(ls, ch);
+    lua_pushinteger(ls, ch);
     return 1;
 }
 
@@ -750,9 +784,9 @@ static int crawl_regex(lua_State *ls)
  * passed.
  * @tparam string s
  * @treturn boolean|nil
- * @function Regex:find
+ * @function Regex:matches
  */
-static int crawl_regex_find(lua_State *ls)
+static int crawl_regex_matches(lua_State *ls)
 {
     text_pattern **pattern =
             clua_get_userdata< text_pattern* >(ls, REGEX_METATABLE);
@@ -793,9 +827,9 @@ static int crawl_regex_equals(lua_State *ls)
     lua_pushboolean(ls, **pattern == **arg);
     return 1;
 }
-static const luaL_reg crawl_regex_ops[] =
+static const luaL_Reg crawl_regex_ops[] =
 {
-    { "matches",        crawl_regex_find },
+    { "matches",        crawl_regex_matches },
     { "equals",         crawl_regex_equals },
     { nullptr, nullptr }
 };
@@ -877,7 +911,7 @@ static int crawl_messf_equals(lua_State *ls)
     return 1;
 }
 
-static const luaL_reg crawl_messf_ops[] =
+static const luaL_Reg crawl_messf_ops[] =
 {
     { "matches",        crawl_messf_matches },
     { "equals",         crawl_messf_equals },
@@ -941,7 +975,7 @@ static int crawl_string_compare(lua_State *ls)
 {
     const string s1 = luaL_checkstring(ls, 1),
                  s2 = luaL_checkstring(ls, 2);
-    lua_pushnumber(ls, s1.compare(s2));
+    lua_pushinteger(ls, s1.compare(s2));
     return 1;
 }
 
@@ -960,7 +994,7 @@ static int crawl_string_compare(lua_State *ls)
  * And some specific types for partial item naming:
  *
  *  - "base": base name of the item subtype
- *  - "qualname": name without articles, quantities, or enchantments
+ *  - "qual": name without articles, quantities, or enchantments
  *
  * These are used as the allowable values for how.
  * @tparam string what thing to describe
@@ -1007,76 +1041,130 @@ LUARET1(crawl_game_started, boolean, crawl_state.need_save
  * @function stat_gain_prompt
  */
 LUARET1(crawl_stat_gain_prompt, boolean, crawl_state.stat_gain_prompt)
+
+// If running in a user script, use the appropriate RNG.
+// fn must not throw lua errors (or we won't unswitch the RNG), so be sure to
+// parse your parameters outside it.
+template<typename F>
+static auto _use_correct_rng(lua_State *ls, F fn) -> decltype(fn())
+{
+    if (!CLua::is_managed_vm(ls))
+        return fn();
+    rng::generator gen(rng::USER_SCRIPT);
+    return fn();
+}
+
 /*** Return a random number from [0, max).
  * @tparam int max
  * @treturn int
  * @function random2
  * */
-LUARET1(crawl_random2, number, random2(luaL_safe_checkint(ls, 1)))
+static int crawl_random2(lua_State *ls)
+{
+    const int max = luaL_safe_checkint(ls, 1);
+    lua_pushinteger(ls, _use_correct_rng(ls, [&] { return random2(max); }));
+    return 1;
+}
 /*** Perform a weighted coinflip.
  * @tparam int in
  * @treturn boolean
  * @function one_chance_in
  */
-LUARET1(crawl_one_chance_in, boolean, one_chance_in(luaL_safe_checkint(ls, 1)))
+static int crawl_one_chance_in(lua_State *ls)
+{
+    const int n = luaL_safe_checkint(ls, 1);
+    lua_pushboolean(ls, _use_correct_rng(ls, [&] { return one_chance_in(n); }));
+    return 1;
+}
 /*** Average num random rolls from [0, max).
  * @tparam int max
  * @tparam int num
  * @treturn int
  * @function random2avg
  */
-LUARET1(crawl_random2avg, number,
-        random2avg(luaL_safe_checkint(ls, 1), luaL_safe_checkint(ls, 2)))
+static int crawl_random2avg(lua_State *ls)
+{
+    const int max = luaL_safe_checkint(ls, 1);
+    const int rolls = luaL_safe_checkint(ls, 2);
+    lua_pushinteger(ls, _use_correct_rng(ls, [&] { return random2avg(max, rolls); }));
+    return 1;
+}
 /*** Random number in a range.
  * @tparam int min
  * @tparam int max
  * @tparam[opt=1] int rolls Average over multiple rolls
  * @function random_range
  */
-LUARET1(crawl_random_range, number,
-        random_range(luaL_safe_checkint(ls, 1), luaL_safe_checkint(ls, 2),
-                      lua_isnumber(ls, 3)? luaL_safe_checkint(ls, 3) : 1))
+static int crawl_random_range(lua_State* ls)
+{
+    int low = luaL_safe_checkint(ls, 1);
+    int high = luaL_safe_checkint(ls, 2);
+    int nrolls = lua_isnumber(ls, 3) ? luaL_safe_checkint(ls, 3) : 1;
+    int result = 0;
+    if (nrolls > 0)
+        result = _use_correct_rng(ls, [&] { return random_range(low, high, nrolls); });
+    lua_pushinteger(ls, result);
+    return 1;
+}
 /*** Flip a coin.
  * @treturn boolean
  * @function coinflip
  */
-LUARET1(crawl_coinflip, boolean, coinflip())
+LUARET1(crawl_coinflip, boolean, _use_correct_rng(ls, coinflip))
 /*** Roll dice.
  * @tparam[opt=1] int num_dice
  * @tparam int sides
  * @treturn int
  * @function roll_dice
  */
-LUARET1(crawl_roll_dice, number,
-        lua_gettop(ls) == 1
-        ? roll_dice(1, luaL_safe_checkint(ls, 1))
-        : roll_dice(luaL_safe_checkint(ls, 1), luaL_safe_checkint(ls, 2)))
+static int crawl_roll_dice(lua_State *ls)
+{
+    const bool one_arg = lua_gettop(ls) == 1;
+    const int num = one_arg ? 1 : luaL_safe_checkint(ls, 1);
+    const int size = luaL_safe_checkint(ls, one_arg ? 1 : 2);
+    lua_pushinteger(ls, _use_correct_rng(ls, [&] { return roll_dice(num, size); }));
+    return 1;
+}
 /*** Do a random draw.
  * @tparam int x
  * @tparam int y
  * @treturn boolean
  * @function x_chance_in_y
  */
-LUARET1(crawl_x_chance_in_y, boolean, x_chance_in_y(luaL_safe_checkint(ls, 1),
-                                                    luaL_safe_checkint(ls, 2)))
+static int crawl_x_chance_in_y(lua_State *ls)
+{
+    const int x = luaL_safe_checkint(ls, 1);
+    const int y = luaL_safe_checkint(ls, 2);
+    lua_pushboolean(ls, _use_correct_rng(ls, [&] { return x_chance_in_y(x, y); }));
+    return 1;
+}
 /*** Random-round integer division.
  * @tparam int numerator
  * @tparam int denominator
  * @treturn int
  * @function div_rand_round
  */
-LUARET1(crawl_div_rand_round, number, div_rand_round(luaL_safe_checkint(ls, 1),
-                                                     luaL_safe_checkint(ls, 2)))
+static int crawl_div_rand_round(lua_State* ls)
+{
+    int num = luaL_safe_checkint(ls, 1);
+    int den = luaL_safe_checkint(ls, 2);
+    if (den == 0)
+        lua_pushnil(ls);
+    else
+        lua_pushinteger(ls,
+            _use_correct_rng(ls, [&] { return div_rand_round(num, den); }));
+    return 1;
+}
 /*** A random floating point number in [0,1.0)
  * @treturn number
  * @function random_real
  */
-LUARET1(crawl_random_real, number, random_real())
+LUARET1(crawl_random_real, number, _use_correct_rng(ls, random_real))
 /*** Check if the player really wants to use their weapon.
  * @treturn boolean
  * @function weapon_check
  */
-LUARET1(crawl_weapon_check, boolean, wielded_weapon_check(you.weapon()))
+LUARET1(crawl_weapon_check, boolean, wielded_weapon_check())
 
 /*** Get the full Worley noise datum for a given point
  * @tparam number px
@@ -1104,8 +1192,8 @@ static int crawl_worley(lua_State *ls)
     worley::noise_datum n = worley::noise(px,py,pz);
     lua_pushnumber(ls, n.distance[0]);
     lua_pushnumber(ls, n.distance[1]);
-    lua_pushnumber(ls, n.id[0]);
-    lua_pushnumber(ls, n.id[1]);
+    lua_pushinteger(ls, n.id[0]);
+    lua_pushinteger(ls, n.id[1]);
     lua_pushnumber(ls, n.pos[0][0]);
     lua_pushnumber(ls, n.pos[0][1]);
     lua_pushnumber(ls, n.pos[0][2]);
@@ -1131,7 +1219,7 @@ static int crawl_worley_diff(lua_State *ls)
 
     worley::noise_datum n = worley::noise(px,py,pz);
     lua_pushnumber(ls, n.distance[1]-n.distance[0]);
-    lua_pushnumber(ls, n.id[0]);
+    lua_pushinteger(ls, n.id[0]);
 
     return 2;
 }
@@ -1148,7 +1236,7 @@ static int crawl_worley_diff(lua_State *ls)
  */
 static int crawl_split_bytes(lua_State *ls)
 {
-    uint32_t val = lua_tonumber(ls,1);
+    uint32_t val = lua_tointeger(ls,1);
     uint8_t bytes[4] =
     {
         (uint8_t)(val >> 24),
@@ -1156,10 +1244,10 @@ static int crawl_split_bytes(lua_State *ls)
         (uint8_t)(val >> 8),
         (uint8_t)(val)
     };
-    lua_pushnumber(ls, bytes[0]);
-    lua_pushnumber(ls, bytes[1]);
-    lua_pushnumber(ls, bytes[2]);
-    lua_pushnumber(ls, bytes[3]);
+    lua_pushinteger(ls, bytes[0]);
+    lua_pushinteger(ls, bytes[1]);
+    lua_pushinteger(ls, bytes[2]);
+    lua_pushinteger(ls, bytes[3]);
     return 4;
 }
 
@@ -1292,7 +1380,7 @@ static int crawl_err_trace(lua_State *ls)
     {
         // This code from lua.c:traceback() (mostly)
         (void) lua_tostring(ls, 1);
-        lua_getfield(ls, LUA_GLOBALSINDEX, "debug");
+        lua_getglobal(ls, "debug");
         if (!lua_istable(ls, -1))
         {
             lua_pop(ls, 1);
@@ -1443,11 +1531,40 @@ LUAFN(crawl_hints_type)
     return 1;
 }
 
-static const struct luaL_reg crawl_clib[] =
+static int crawl_bane_name(lua_State *ls)
+{
+    const char *s = luaL_checkstring(ls, 1);
+    if (!s || !*s)
+        return 0;
+
+    bane_type bane = bane_from_name(s);
+    if (bane >= NUM_BANES)
+        return 0;
+
+    lua_pushstring(ls, uppercase_first(bane_name(bane)).c_str());
+    return 1;
+}
+
+static int crawl_bane_desc(lua_State *ls)
+{
+    const char *s = luaL_checkstring(ls, 1);
+    if (!s || !*s)
+        return 0;
+
+    const bane_type bane = bane_from_name(s);
+    if (bane >= NUM_BANES)
+        return 0;
+
+    lua_pushstring(ls, bane_long_description(bane, true).c_str());
+    return 1;
+}
+
+static const struct luaL_Reg crawl_clib[] =
 {
     { "mpr",                crawl_mpr },
     { "formatted_mpr",      crawl_formatted_mpr },
     { "dpr",                crawl_dpr },
+    { "stack",              crawl_stack },
     { "stderr",             crawl_stderr },
     { "more",               crawl_more },
     { "more_autoclear",     crawl_set_more_autoclear },
@@ -1514,6 +1631,8 @@ static const struct luaL_reg crawl_clib[] =
     { "version",            crawl_version },
     { "weapon_check",       crawl_weapon_check},
     { "hints_type",         crawl_hints_type },
+    { "bane_name",          crawl_bane_name },
+    { "bane_description",   crawl_bane_desc },
     { nullptr, nullptr },
 };
 
@@ -1524,7 +1643,12 @@ void cluaopen_crawl(lua_State *ls)
     clua_register_metatable(ls, MESSF_METATABLE, crawl_messf_ops,
                             lua_object_gc<message_filter>);
 
-    luaL_openlib(ls, "crawl", crawl_clib, 0);
+    if (lua_getglobal(ls, "crawl") == LUA_TNIL) {
+        lua_pop(ls, 1);
+        lua_newtable(ls);
+    }
+    luaL_setfuncs(ls, crawl_clib, 0);
+    lua_setglobal(ls, "crawl");
 }
 
 //
@@ -1616,11 +1740,11 @@ LUAFN(_crawl_millis)
     tt |= ft.dwLowDateTime;
     tt /= 10000;
     tt -= 11644473600000ULL;
-    lua_pushnumber(ls, tt);
+    lua_pushinteger(ls, tt);
 #else
     struct timeval tv;
     gettimeofday(&tv, nullptr);
-    lua_pushnumber(ls, tv.tv_sec * 1000 + tv.tv_usec / 1000);
+    lua_pushinteger(ls, tv.tv_sec * 1000 + tv.tv_usec / 1000);
 #endif
     return 1;
 }
@@ -1774,9 +1898,34 @@ LUAWRAP(crawl_clear_message_store, clear_message_store())
  * @treturn int the number of hups seen
  * @function seen_hups
  */
-LUARET1(crawl_seen_hups, number, crawl_state.seen_hups)
+LUARET1(crawl_seen_hups, integer, crawl_state.seen_hups)
 
-static const struct luaL_reg crawl_dlib[] =
+/*** Set the environment table for a lua function.
+ * By default, functions have _G as their environment. This function can
+ * change a function's environment to an arbitrary table.
+ * @within dlua
+ * @tparam function fn The lua function to modify
+ * @tparam table env The new environment for the function
+ * @treturn function The function fn
+ * @function setfenv
+ */
+LUAFN(crawl_setfenv)
+{
+    if (!lua_isfunction(ls, 1))
+        luaL_error(ls, "crawl.setfenv: First argument must be a function");
+    if (!lua_istable(ls, 2))
+    {
+        luaL_error(ls, "crawl.setfenv: Second argument must be an environment "
+                   "table");
+    }
+    if (lua_gettop(ls) != 2)
+        luaL_error(ls, "crawl.setfenv: Too many arguments given");
+
+    lua_setupvalue(ls, 1, 1);
+    return 1;
+}
+
+static const struct luaL_Reg crawl_dlib[] =
 {
 { "args", _crawl_args },
 { "mark_milestone", _crawl_milestone },
@@ -1794,11 +1943,17 @@ static const struct luaL_reg crawl_dlib[] =
 { "rng_wrap", crawl_rng_wrap },
 { "clear_message_store", crawl_clear_message_store },
 { "seen_hups", crawl_seen_hups },
+{ "setfenv", crawl_setfenv },
 
 { nullptr, nullptr }
 };
 
 void dluaopen_crawl(lua_State *ls)
 {
-    luaL_openlib(ls, "crawl", crawl_dlib, 0);
+    if (lua_getglobal(ls, "crawl") == LUA_TNIL) {
+        lua_pop(ls, 1);
+        lua_newtable(ls);
+    }
+    luaL_setfuncs(ls, crawl_dlib, 0);
+    lua_setglobal(ls, "crawl");
 }

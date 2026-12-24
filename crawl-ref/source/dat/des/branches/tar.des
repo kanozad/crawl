@@ -178,34 +178,37 @@ TAGS:    transparent no_monster_gen
 DEPTH:   Tar, !Tar:$, Zot:1-4
 ORIENT:  centre
 : if you.in_branch("Tar") then
-KMONS:   12 = patrolling bone dragon
+KMONS:   12 = patrolling undertaker
 KMONS:   34 = patrolling tormentor
 KMONS:   56 = patrolling profane servitor
 KMONS:   7 = eidolon
 KMONS:   8 = patrolling shadow wraith
 KMONS:   AB = ancient lich / dread lich
-KMONS:   CD : doom hound
+KMONS:   CD : oblivion hound
 KMONS:   EF : putrid mouth
 KITEM:   | = nothing
 : else
 KMONS:   12 = patrolling lich / ancient lich / dread lich
 KMONS:   34 = patrolling curse toe
 KMONS:   56 = patrolling bone dragon
-KMONS:   7 = death cob w:12 / zombie w:4 / skeleton w:4 / guardian mummy w:4
+KMONS:   7 = death cob w:12 / zombie w:4 / base draconian draugr w:4
 KMONS:   8 = patrolling death cob
 KMONS:   ABCD = shadow dragon
 KMONS:   EF = death drake
+KMONS:   & = orb of entropy
+:   if dgn.zot_orb_type() == "orb of entropy" then
+SUBST:   34 = &
+:   end
 : end
 KMONS:   0 = soul eater
 KMONS:   Z = obsidian statue
-KFEAT:   Z = zot trap
+KFEAT:   Z = trap_zot
 SHUFFLE: 1234, 12 / 34 / 56, ABCD, AB / CD / EF, {'" / {'" / }`_, {', }`, GHI
 SUBST:   { : -_ |:3, } : -_ |:2, ' : |:1 .:4, " = ., Z = Z:1 c:8
 SUBST:   G : O:20 X, H : O X:50, I = X, X : xc
 NSUBST:  - = 1:{ / 1:}, _ = 1:> / 1 = .:80 <
 NSUBST:  7 = 3:7 / 3:0 / 2 = 70
-MARKER:  O = lua:fog_machine { cloud_type = "foul pestilence", pow_min = 200, \
-                pow_max = 300, delay = 25, size = 1, walk_dist = 0, excl_rad = 0 }
+: single_cloud(_G, "O", "foul pestilence", true)
 MAP
          xxxxxxxxx
         xxxx...7.xx.@@.
@@ -267,17 +270,12 @@ NAME:    hangedman_tartarus_temple_path
 TAGS:    transparent
 DEPTH:   Tar, !Tar:$
 ORIENT:  centre
+ITEM:    base draconian skeleton / shadow dragon skeleton
 SHUFFLE: hH / hH / Hh, iI / iI / Ii
 SUBST:   h : cccx, H : cxGF, i : cccx, I : cxGF
-SUBST:   d = d., + = +..., { = {}., c = c:49 .:1, C = c
-MARKER:  F = lua:fog_machine { cloud_type = "foul pestilence", pow_min = 200, \
-             pow_max = 300, delay = 25, size = 1, walk_dist = 0, excl_rad = 0 }
-{{
-dgn.delayed_decay(_G, 'd', 'base draconian corpse w:5 / ' ..
-                           'base draconian skeleton / ' ..
-                           'shadow dragon corpse w:5 / ' ..
-                           'shadow dragon skeleton')
-}}
+SUBST:   d = dde..., + = +..., { = {}., c = c:49 .:1, C = c
+: single_cloud(_G, "F", "foul pestilence", true)
+: dgn.delayed_decay(_G, 'e', 'base draconian corpse / shadow dragon corpse')
 MAP
  .@xxxxxxxxxxxxxxxxxxxxxxx@.
 .x..cccccccCCCCCCCccccccc..x.
@@ -598,19 +596,17 @@ TAGS:    no_monster_gen transparent patrolling
 DEPTH:   Tar, !Tar:$
 ORIENT:  centre
 WEIGHT:  5
-MONS:    zombie / skeleton / spectral thing w:20
-MONS:    jiangshi / shadow wraith w:4, doom hound
+MONS:    zombie / draugr / spectral thing w:20
+MONS:    jiangshi / shadow wraith w:4, oblivion hound
 MONS:    vampire knight ; demon whip | demon trident | demon blade . \
                           plate armour | chain mail
 MONS:    putrid mouth, tormentor w:3, silent spectre
 KMONS:   9 = reaper
-KMONS:   J = Jory w:9 / tzitzimitl w:1, tzitzimitl
-KFEAT:   G = metal_statue
+KMONS:   J = Jory w:5 / vampire bloodprince w:4 / tzitzimitl w:1, \
+             vampire bloodprince w:4 / tzitzimitl w:1
 NSUBST:  J = 1:J / *:9, 8 = 1:6 / * = 5:19 6:1
 SUBST:   A : x.., B : x.., } = }>
-COLOUR:  G = mist
-TILE:    G = dngn_mystic_cage
-: set_feature_name("metal_statue", "mystic cage")
+: vault_metal_statue_setup(_G, "G", "mystic cage")
 MAP
           xx  xx  xx  xx  xx  xx
          xxxxxxxxxxxxxxxxxxxxxxxxx
@@ -657,7 +653,7 @@ TAGS:    transparent
 DEPTH:   Tar
 : if you.depth() == 1 then
 SUBST:   { = }
-: elseif you.depth_fraction() < 1 then
+: elseif you.depth() ~= dgn.br_depth(you.branch()) then
 SUBST:   { = {}
 : end
 SHUFFLE: DEFHJ
@@ -714,7 +710,7 @@ KFEAT:   } = }
 KMONS:   } = royal mummy
 KMONS:   1 = mummy priest
 KMONS:   2 = guardian mummy / ushabti / death scarab band / ancient champion / \
-             emperor scorpion / sphinx
+             emperor scorpion / guardian sphinx
 SHUFFLE: DE/FH/JK
 SUBST:   M = 12, DH = +, EFJK = x
 MAP
@@ -868,8 +864,7 @@ NSUBST: D = + / x, E = + / x, F = + / x, H = + / x, J = + / x, K = + / x, \
         R = +x / +x / x
 SUBST:  G : GGVVY
 : if crawl.coinflip() then
-TILE:  G = dngn_crumbled_column
-: set_feature_name("granite_statue", "broken pillar")
+:   vault_granite_statue_setup(_G, "G", "broken pillar")
 : end
 MAP
 .....xRRRx.....
@@ -922,7 +917,7 @@ NSUBST: D = 3=+ / x, E = 3=+ / x, F = 3=+ / x, H = 3=+ / x, J = + / x, \
         Q = + / x
 : if you.depth() == 1 then
 SUBST:  { = }
-: elseif you.depth_fraction() < 1 then
+: elseif you.depth() ~= dgn.br_depth(you.branch()) then
 SUBST:  { = {}
 : end
 SUBST:  0 = 0009, 9 = 9998
@@ -971,11 +966,10 @@ NAME:   nicolae_tar_just_some_guys
 TAGS:   transparent
 DEPTH:  Tar, !Tar:$
 KMONS:  1 = halazid warlock
-KMONS:  2 = revenant
+KMONS:  2 = revenant soulmonger
 KMONS:  3 = spectral thing / nothing w:5
 SUBST:  S = 12
-TILE:  G = dngn_crumbled_column
-: set_feature_name("granite_statue", "broken pillar")
+: vault_granite_statue_setup(_G, "G", "broken pillar")
 MAP
     xxxxxxx
   xxx.x.x.xxx
@@ -1050,8 +1044,8 @@ DEPTH:  Tar, !Tar:$
 ORIENT: encompass
 KMONS:  1 = silent spectre
 KMONS:  2 = tormentor / hellion
-KMONS:  3 = eidolon / profane servitor / bone dragon / shadow wraith / \
-            putrid mouth / spectral thing
+KMONS:  3 = eidolon / profane servitor / undertaker w:6 / shadow wraith / \
+            putrid mouth / spectral thing w:14
 KMONS:  } = tzitzimitl / tainted leviathan
 KFEAT:  } = }
 KMASK:  1 = no_trap_gen
@@ -1174,82 +1168,99 @@ xx@@@xx
            xx@@@xx
 ENDMAP
 
+NAME:   tekkud_tar_oblivion_access
+TAGS:   transparent
+DEPTH:  Tar:2-, !Tar:$
+MONS:   oblivion hound / reaper w:2
+NSUBST: + = 2:+ / *:x, ' = 2:1 / 4 = 1. / *:.
+SUBST:  - = x.
+MAP
+xxxxxxxxxxxx
+x'x-{-x.'.xx+x
+x.-.x-..xx-.'x
++......-x.''.x
+x.-.---..-.-.+
+xxx..x.x.x.x.x
+ xxx+xxxxx+xxx
+ENDMAP
+
 ##############################################################################
 # Ereshkigal (Tartarus)
 ##############################################################################
 
+# XXX: Too much of this is skippable- there should be another gate.
 NAME:    tar_old
 ORIENT:  encompass
 MONS:    patrolling Ereshkigal, tainted leviathan, profane servitor
 MONS:    shadow wraith, ancient lich / dread lich, putrid mouth
 MONS:    tzitzimitl
-KMONS:   8 = bone dragon
-KMONS:   9 = doom hound
+KMONS:   8 = spectral caustic shrike / spectral hellephant
+KMONS:   9 = oblivion hound
 KMONS:   0 = eidolon
-KMONS:   Z = skeleton / zombie
+KMONS:   Z = zombie / draugr w:5 / spectral thing w:5
 SUBST:   ? = ?..., ? = 2., 0 = 002
 SHUFFLE: 3569
 : serpent_of_hell_setup(_G)
 : tar_setup(_G)
 MAP
 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-xxxx..............................................................xxxx
-xxxx..............................................................xxxx
-xxxx.................cccc..........ccc............................xxxx
-xxxx.............ccccc..cccc.....ccc.cccc.........................xxxx
-xxxx...........ccc.........ccccccc.....cc.........................xxxx
-xxxx.........ccc........6...........V..cc.........................xxxx
-xxxx........cc4........................cc...........xxxxxxxx......xxxx
-xxxx........cc44xxx++xxx......D........cc..........xx......xx.....xxxx
-xxxx........ccxxx......xxx.......ccc++ccc....6....xx........xx....xxxx
-xxxx........cxx..........xxx.....ccc44ccc.........x..........x....xxxx
-xxxx........cx............xx....cccc44cc.........xx.9......7.xx...xxxx
-xxxx.......ccx.G........G.xxx7ccc..c44c..........x....||||....x...xxxx
-xxxx.......cxx............xxxcc..................x....||||....x...xxxx
-xxxx......ccx..............xxc...................xx.9......9.xx...xxxx
-xxxx......ccx..G........G..xxc..x.........x.......x..........x....xxxx
-xxxx......ccx..............xcc......??............xx........xx....xxxx
-xxxx.......cxx............xxc......2222............xx......xx.....xxxx
-xxxx.......ccx.G........G.xcc.......??..............xxxxxxxx......xxxx
-xxxx........cx7..........7xc......................................xxxx
-xxxx........cxx....17....xxc....x.........x.......................xxxx
-xxxx........ccxxx......xxxcc......................................xxxx
-xxxx........cccc+xxxxxx+cccc.................................3....xxxx
-xxxx........cc$$cccccccc$$cc......................................xxxx
-xxxx.........cc$$$$O$$$$$cc.......................................xxxx
-xxxx..........cccccccccccc......x.........x............V..........xxxx
-xxxx..............................................................xxxx
-xxxx...........................................cccccccccccccccc...xxxx
-xxxx...........................................cccccccccccccccc...xxxx
-xxxx..................................6........cc$$$$$xx|||||cc...xxxx
-xxxx.......3........V...........x.........x....cc$$$$$xx|||||cc...xxxx
-xxxx................................7..........ccxxcccccccccccc...xxxx
-xxxx...........................................ccxxcccccccccccc...xxxx
-xxxx...........................................cc44744xx00000cc...xxxx
-xxxx.......ccccccccc+ccccccccc.................cc44444xx88888cc...xxxx
-xxxx.......c.................c..x.........x..ccccccccccccxxxxcc...xxxx
-xxxx.......c.x.x.x.x.x.x.x.x.c.................ccccccccccxxxxcc...xxxx
-xxxx.......c.................c......................+........cc...xxxx
-xxxx.......cx5x.x.x.x.x.x.x5xc......................+........cc...xxxx
-xxxx.......c.................c.................ccccccccccxxxxcc...xxxx
-xxxx.......c.x.x.x.x5x.x.x.x.c..x.........x..ccccccccccccxxxxcc...xxxx
-xxxx.......c.................c.................ccZZZZZxx88888cc...xxxx
-xxxx.......cxxxxxxx.x.xxxxxxxc.................ccZZZZZxx00000cc...xxxx
-xxxx.......c$$$$$$x....x$$$||c.................ccxxcccccccccccc...xxxx
-xxxx.......c$x$$x$xx.x.x$x$x|c.................ccxxcccccccccccc...xxxx
-xxxx.......c||||||+....+$$$||c..x....3....x....cc||xx444xx|||cc...xxxx
-xxxx.......ccccccccccccccccccc.................cc||xx444xx|7|cc...xxxx
-xxxx...........................................cccccccccccccccc...xxxx
-xxxx...........................................cccccccccccccccc...xxxx
-xxxx..............................................................xxxx
-xxxx..............................................................xxxx
-xxxx..............................................................xxxx
-xxxx..............................................................xxxx
-xxxx..............................................................xxxx
-xxxx..............................{...............................xxxx
-xxxx..............................................................xxxx
-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+xxxccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccxxx
+xxxc..............................................................cxxx
+xxxc..............................................................cxxx
+xxxc.................cccc..........ccc............................cxxx
+xxxc.............ccccc..cccc.....ccc.cccc.........................cxxx
+xxxc...........ccc.........ccccccc.....cc.........................cxxx
+xxxc.........ccc........6...........V..cc.........................cxxx
+xxxc........cc4........................cc...........xxxxxxxx......cxxx
+xxxc........cc44xxx++xxx......D........cc..........xx......xx.....cxxx
+xxxc........ccxxx......xxx.......ccc++ccc....6....xx........xx....cxxx
+xxxc........cxx..........xxx.....ccc44ccc.........x..........x....cxxx
+xxxc........cx............xx....cccc44cc.........xx.9......7.xx...cxxx
+xxxc.......ccx.G........G.xxx7ccc..c44c..........x....||||....x...cxxx
+xxxc.......cxx............xxxcc..................x....||||....x...cxxx
+xxxc......ccx..............xxc...................xx.9......9.xx...cxxx
+xxxc......ccx..G........G..xxc..x.........x.......x..........x....cxxx
+xxxc......ccx..............xcc......??............xx........xx....cxxx
+xxxc.......cxx............xxc......2222............xx......xx.....cxxx
+xxxc.......ccx.G........G.xcc.......??..............xxxxxxxx......cxxx
+xxxc........cx7..........7xc......................................cxxx
+xxxc........cxx....17....xxc....x.........x.......................cxxx
+xxxc........ccxxx......xxxcc......................................cxxx
+xxxc........cccc+xxxxxx+cccc.................................3....cxxx
+xxxc........cc$$cccccccc$$cc......................................cxxx
+xxxc.........cc$$$$O$$$$$cc.......................................cxxx
+xxxc..........cccccccccccc......x.........x............V..........cxxx
+xxxc..............................................................cxxx
+xxxc...........................................cccccccccccccccc...cxxx
+xxxc...........................................cccccccccccccccc...cxxx
+xxxc..................................6........cc$$$$$xx|||||cc...cxxx
+xxxc.......3........V...........x.........x....cc$$$$$xx|||||cc...cxxx
+xxxc................................7..........ccxxcccccccccccc...cxxx
+xxxc...........................................ccxxcccccccccccc...cxxx
+xxxc...........................................cc44744xx00000cc...cxxx
+xxxc.......ccccccccc+ccccccccc.................cc44444xx88888cc...cxxx
+xxxc.......c.................c..x.........x..ccccccccccccxxxxcc...cxxx
+xxxc.......c.x.x.x.x.x.x.x.x.c.................ccccccccccxxxxcc...cxxx
+xxxc.......c.................c......................+........cc...cxxx
+xxxc.......cx5x.x.x.x.x.x.x5xc......................+........cc...cxxx
+xxxc.......c.................c.................ccccccccccxxxxcc...cxxx
+xxxc.......c.x.x.x.x5x.x.x.x.c..x.........x..ccccccccccccxxxxcc...cxxx
+xxxc.......c.................c.................ccZZZZZxx88888cc...cxxx
+xxxc.......cxxxxxxx.x.xxxxxxxc.................ccZZZZZxx00000cc...cxxx
+xxxc.......c$$$$$$x....x$$$||c.................ccxxcccccccccccc...cxxx
+xxxc.......c$x$$x$xx.x.x$x$x|c.................ccxxcccccccccccc...cxxx
+xxxc.......c||||||+....+$$$||c..x....3....x....cc||xx444xx|||cc...cxxx
+xxxc.......ccccccccccccccccccc.................cc||xx444xx|7|cc...cxxx
+xxxc...........................................cccccccccccccccc...cxxx
+xxxc...........................................cccccccccccccccc...cxxx
+xxxc..............................................................cxxx
+xxxc..............................................................cxxx
+xxxc..............................................................cxxx
+xxxc..............................................................cxxx
+xxxc..............................................................cxxx
+xxxc..............................{...............................cxxx
+xxxc..............................................................cxxx
+xxxccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccxxx
 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 ENDMAP
@@ -1261,7 +1272,7 @@ ENDMAP
 NAME:     tar_mu
 ORIENT:   encompass
 MONS:     patrolling Ereshkigal, tzitzimitl, tainted leviathan, putrid mouth
-MONS:     profane servitor, bone dragon, shadow wraith
+MONS:     profane servitor, undertaker, shadow wraith
 KMONS:    8 = shadow imp
 : serpent_of_hell_setup(_G)
 SUBVAULT: = : tar_mu_maze
@@ -1283,7 +1294,7 @@ xxxx.4.............................4............................{.xxxx
 xxxx..ccccccccccccccccccccccccccccc...............................xxxx
 xxxx..c===========================+...............................xxxx
 xxxx..c===========================c...............................xxxx
-xxxx..c===========================c...............................xxxx
+xxxx..c===========================cD..............................xxxx
 xxxx..c===========================c...............................xxxx
 xxxx..c===========================c..............3ccccccc3........xxxx
 xxxx..c===========================c............7ccccccccccc7......xxxx
@@ -1347,7 +1358,7 @@ TAGS:     tar_mu_maze no_rotate no_hmirror no_vmirror unrand
 : tar_dig_maze(_G, 0, 0)
 NSUBST:   L = 2:M / 3 = M. / 5:N / 5:P / 5:V / 1:L / *:.
 NSUBST:   . = 5:Q / *:.
-KFEAT:    L = zot trap
+KFEAT:    L = trap_zot
 KMONS:    M = tzitzimitl
 KFEAT:    N = floor
 KITEM:    N = superb_item
@@ -1595,7 +1606,7 @@ ENDMAP
 
 NAME: tar_grunt_big_loot
 TAGS: tar_grunt_big_loot unrand
-MONS: Tzitzimitl / bone dragon, profane servitor / tainted leviathan
+MONS: Tzitzimitl / patrolling undertaker, profane servitor / tainted leviathan
 MONS: ancient lich / dread lich
 MAP
 ..................
@@ -1619,8 +1630,8 @@ MAP
 ENDMAP
 
 NAME:   tar_grunt_small_loot
-TAGS:   tar_grunt_small_loot allow_dup unrand no_exits
-MONS:   doom hound w:20 / profane servitor w:15 / shadow wraith w:10 / \
+TAGS:   tar_grunt_small_loot allow_dup unrand no_exits no_tele_into
+MONS:   oblivion hound w:20 / profane servitor w:15 / shadow wraith w:10 / \
         putrid mouth w:5
 NSUBST: x = 1:m / *:x
 MAP
@@ -1794,7 +1805,7 @@ ENDMAP
 NAME:     tar_grunt_cathedral
 ORIENT:   encompass
 MONS:     patrolling Ereshkigal, patrolling tzitzimitl, tainted leviathan
-MONS:     doom hound, ancient lich / dread lich, bone dragon
+MONS:     oblivion hound, ancient lich / dread lich, undertaker
 MONS:     shadow wraith / eidolon
 NSUBST:   K = 1:D / *:.
 : serpent_of_hell_setup(_G)

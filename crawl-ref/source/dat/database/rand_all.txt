@@ -52,6 +52,8 @@ the Tempest
 
 Temptation
 
+Velleity
+
 Wishful Thinking
 
 # FIXME: should appear on amulets only
@@ -159,6 +161,8 @@ Capriciousness
 
 Entertainment
 
+Facetiousness
+
 Fair Game
 
 Flight of Fancy
@@ -175,14 +179,16 @@ Ringing Laughter
 
 Sleight of Hands
 
-Wantonness
-
-Whimsicality
+Taradiddle
 
 Temerity
 
+Wantonness
+
+Whimsicality
 %%%%
 _time_name_
+
 Autumn
 
 Dawn
@@ -193,7 +199,11 @@ Dusk
 
 Eternal Night
 
+Eternal Winter
+
 Eternity
+
+Evenfall
 
 Midnight
 
@@ -214,6 +224,8 @@ Summer
 
 w:5
 Summertime
+
+Time Moved Backwards
 
 Tomorrow
 
@@ -240,7 +252,6 @@ the Past
 the Present
 
 the Solstice
-
 %%%%
 _sky_colour_name_
 
@@ -249,6 +260,8 @@ Black
 Blue
 
 Grey
+
+Indigo
 
 Orange
 
@@ -307,8 +320,6 @@ Discretion
 
 Generosity
 
-Generosity
-
 Grace
 
 Honesty
@@ -316,6 +327,8 @@ Honesty
 Hospitality
 
 Kindness
+
+Largesse
 
 Modesty
 
@@ -360,6 +373,8 @@ Dishonesty
 
 Dishonour
 
+Equivocation
+
 Foolhardiness
 
 Immorality
@@ -367,6 +382,8 @@ Immorality
 Impatience
 
 Lies
+
+Misconduct
 
 Moral Flaws
 
@@ -378,7 +395,11 @@ Sin
 
 Spite
 
+Tergiversation
+
 Untruth
+
+Vice
 
 Youthful Indiscretion
 
@@ -595,6 +616,8 @@ Deaths
 
 Defenders
 
+Domains
+
 Demons
 
 Dreams
@@ -773,6 +796,8 @@ w:5
 Baking
 
 Bedazzling
+
+Bedighting
 
 Bespelling
 
@@ -1214,6 +1239,10 @@ Mango
 
 Watermelon
 
+Rockmelon
+
+Strawberry
+
 Coconut
 
 Breadfruit
@@ -1234,6 +1263,8 @@ Guava
 
 Mangosteen
 
+Soursop
+
 Tangerine
 
 Cherry
@@ -1249,4 +1280,6 @@ Date
 Lemon
 
 Lime
+
+Medlar
 %%%%

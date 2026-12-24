@@ -623,9 +623,9 @@ namespace arena
         {
             if (mons_is_tentacle_or_tentacle_segment(mons->type))
                 continue;
-            if (mons->attitude == ATT_FRIENDLY)
+            if (mons->base_attitude == ATT_FRIENDLY)
                 faction_a.active_members++;
-            else if (mons->attitude == ATT_HOSTILE)
+            else if (mons->base_attitude == ATT_HOSTILE)
                 faction_b.active_members++;
         }
 
@@ -788,7 +788,7 @@ namespace arena
                          "Dismissing non-respawner %s to make room for "
                          "respawner whose side has 0 active members.",
                          other.name(DESC_PLAIN, true).c_str());
-                    monster_die(other, KILL_DISMISSED, NON_MONSTER);
+                    monster_die(other, KILL_RESET_KEEP_ITEMS, NON_MONSTER);
                 }
                 else
                 {
@@ -1145,7 +1145,7 @@ bool arena_veto_place_monster(const mgen_data &mg, bool first_band_member,
     // If the first band member makes it past the summon throttle cut,
     // let all of the rest of its band in too regardless of the summon
     // throttle.
-    if (mg.abjuration_duration > 0 && first_band_member)
+    if (mg.summon_duration > 0 && first_band_member)
     {
         if (mg.behaviour == BEH_FRIENDLY
             && arena::faction_a.active_members > arena::summon_throttle)
@@ -1170,12 +1170,12 @@ void arena_placed_monster(monster* mons)
 {
     if (mons_is_tentacle_or_tentacle_segment(mons->type))
         ; // we don't count tentacles or tentacle segments, even free-standing
-    else if (mons->attitude == ATT_FRIENDLY)
+    else if (mons->base_attitude == ATT_FRIENDLY)
     {
         arena::faction_a.active_members++;
         arena::faction_b.won = false;
     }
-    else if (mons->attitude == ATT_HOSTILE)
+    else if (mons->base_attitude == ATT_HOSTILE)
     {
         arena::faction_b.active_members++;
         arena::faction_a.won = false;
@@ -1189,9 +1189,9 @@ void arena_placed_monster(monster* mons)
 
     if (mons->type == MONS_TEST_SPAWNER)
     {
-        if (mons->attitude == ATT_FRIENDLY)
+        if (mons->base_attitude == ATT_FRIENDLY)
             arena::a_spawners.push_back(mons->mindex());
-        else if (mons->attitude == ATT_HOSTILE)
+        else if (mons->base_attitude == ATT_HOSTILE)
             arena::b_spawners.push_back(mons->mindex());
     }
 
@@ -1207,7 +1207,7 @@ void arena_placed_monster(monster* mons)
 
     for (mon_inv_iterator ii(*mons); ii; ++ii)
     {
-        ii->flags |= ISFLAG_IDENT_MASK;
+        ii->flags |= ISFLAG_IDENTIFIED;
 
         // Set the "drop" time here in case the monster drops the
         // item without dying, like being polymorphed.
@@ -1222,7 +1222,7 @@ void arena_placed_monster(monster* mons)
         // Real summons drop corpses and items.
         if (arena::real_summons)
         {
-            mons->del_ench(ENCH_ABJ, true, false);
+            mons->del_ench(ENCH_SUMMON_TIMER, true, false);
             for (mon_inv_iterator ii(*mons); ii; ++ii)
                 ii->flags &= ~ISFLAG_SUMMONED;
         }
@@ -1255,9 +1255,9 @@ void arena_monster_died(monster* mons, killer_type killer,
 {
     if (mons_is_tentacle_or_tentacle_segment(mons->type))
         ; // part of a monster, or a spell
-    else if (mons->attitude == ATT_FRIENDLY)
+    else if (mons->base_attitude == ATT_FRIENDLY)
         arena::faction_a.active_members--;
-    else if (mons->attitude == ATT_HOSTILE)
+    else if (mons->base_attitude == ATT_HOSTILE)
         arena::faction_b.active_members--;
 
     if (arena::faction_a.active_members > 0
@@ -1283,9 +1283,9 @@ void arena_monster_died(monster* mons, killer_type killer,
         // it's a tie, since it counts as the trap killing everyone.
         else if (mons_self_destructs(*mons) && MON_KILL(killer))
         {
-            if (mons->attitude == ATT_FRIENDLY)
+            if (mons->base_attitude == ATT_FRIENDLY)
                 arena::faction_a.won = true;
-            else if (mons->attitude == ATT_HOSTILE)
+            else if (mons->base_attitude == ATT_HOSTILE)
                 arena::faction_b.won = true;
         }
     }
@@ -1297,13 +1297,13 @@ void arena_monster_died(monster* mons, killer_type killer,
         // Don't respawn when a slime 'dies' from merging with another
         // slime.
         && !(mons->type == MONS_SLIME_CREATURE && silent
-             && killer == KILL_MISC
+             && killer == KILL_NON_ACTOR
              && killer_index == NON_MONSTER))
     {
         arena::faction *fac = nullptr;
-        if (mons->attitude == ATT_FRIENDLY)
+        if (mons->base_attitude == ATT_FRIENDLY)
             fac = &arena::faction_a;
-        else if (mons->attitude == ATT_HOSTILE)
+        else if (mons->base_attitude == ATT_HOSTILE)
             fac = &arena::faction_b;
 
         if (fac)
@@ -1339,7 +1339,7 @@ void arena_monster_died(monster* mons, killer_type killer,
 
     for (mon_inv_iterator ii(*mons); ii; ++ii)
     {
-        if (ii->flags & ISFLAG_SUMMONED)
+        if (ii->summoned())
             continue;
 
         arena::item_drop_times[ii->index()] = arena::turns;
@@ -1479,7 +1479,7 @@ static void _choose_arena_teams(newgame_def& choice,
     formatted_string prompt;
     prompt.cprintf("\nExamples:\n");
     prompt.cprintf("  Sigmund v Jessica\n");
-    prompt.cprintf("  99 orc v the Royal Jelly\n");
+    prompt.cprintf("  99 orc v Royal Jelly\n");
     prompt.cprintf("  20-headed hydra v 10 kobold ; scimitar ego:flaming");
     vbox->add_child(make_shared<Text>(std::move(prompt)));
 

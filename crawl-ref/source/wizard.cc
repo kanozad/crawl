@@ -104,7 +104,7 @@ static void _do_wizard_command(int wiz_command)
     case 'I': wizard_unidentify_pack(); break;
     case CONTROL('I'): debug_item_statistics(); break;
 
-    // case 'j': break;
+    case 'j': wizard_reset_god_capstones(); break;
     case 'J':
         mpr("Running Jiyva off-level sacrifice.");
         jiyva_eat_offlevel_items();
@@ -123,7 +123,7 @@ static void _do_wizard_command(int wiz_command)
     // case CONTROL('M'): break; // XXX do not use, menu command
 
     case 'n': wizard_set_zot_clock(); break;
-    // case 'N': break;
+    case 'N': wizard_get_god_tension(); break;
     // case CONTROL('N'): break;
 
     case 'o': wizard_create_spec_object(); break;
@@ -134,7 +134,7 @@ static void _do_wizard_command(int wiz_command)
     case 'P': debug_place_map(true); break;
     case CONTROL('P'): wizard_list_props(); break;
 
-    // case 'q': break;
+    case 'q': wizard_set_gift_timeout(); break;
     // case 'Q': break;
     case CONTROL('Q'): wizard_toggle_dprf(); break;
 
@@ -147,11 +147,10 @@ static void _do_wizard_command(int wiz_command)
     case CONTROL('S'): wizard_abyss_speed(); break;
 
     case 't': wizard_tweak_object(); break;
-    case 'T': debug_make_trap(); break;
     case CONTROL('T'): debug_terp_dlua(); break;
 
     case 'u': wizard_level_travel(false); break;
-    // case 'U': break;
+    case 'U': wizard_unobtain_unrands(); break;
     case CONTROL('U'): debug_terp_dlua(clua); break;
 
     case 'v': wizard_recharge_evokers(); break;
@@ -195,8 +194,8 @@ static void _do_wizard_command(int wiz_command)
     case '_': wizard_join_religion(); break;
 
     case '=':
-        mprf("Cost level: %d  Total experience: %d  Next cost level: %d Skill cost: %d",
-              you.skill_cost_level, you.total_experience,
+        mprf("Cost level: %d  Skill experience spent: %d  Next cost level: %d Skill cost: %d",
+              you.skill_cost_level, you.skill_exp_spent,
               skill_cost_needed(you.skill_cost_level + 1),
               calc_skill_cost(you.skill_cost_level));
         break;
@@ -208,6 +207,11 @@ static void _do_wizard_command(int wiz_command)
     case ']':
         if (!wizard_add_mutation())
             mpr("Failure to give mutation.");
+        break;
+
+    case '}':
+        if (!wizard_toggle_bane())
+            mpr("Failure to toggle bane.");
         break;
 
     case '\\': debug_make_shop(); break;
@@ -257,7 +261,7 @@ static void _do_wizard_command(int wiz_command)
 
 static void _log_wizmode_entrance()
 {
-    scorefile_entry se(INSTANT_DEATH, MID_NOBODY, KILLED_BY_WIZMODE, nullptr);
+    scorefile_entry se(0, MID_NOBODY, KILLED_BY_WIZMODE, nullptr);
     logfile_new_entry(se);
 }
 
@@ -301,7 +305,7 @@ void handle_wizard_command()
             mprf(MSGCH_WARN, "If you continue, your game will not be scored!");
 #endif
 
-        if (!yes_or_no("Do you really want to enter wizard mode?"))
+        if (!confirm_prompt("wiz", "Do you really want to enter wizard mode?"))
         {
             canned_msg(MSG_OK);
             return;
@@ -389,7 +393,7 @@ void enter_explore_mode()
         mprf(MSGCH_WARN, "If you continue, your game will not be scored!");
 #endif
 
-        if (!yes_or_no("Do you really want to enter explore mode?"))
+        if (!confirm_prompt("explore", "Do you really want to enter explore mode?"))
         {
             canned_msg(MSG_OK);
             return;
@@ -398,7 +402,7 @@ void enter_explore_mode()
         take_note(Note(NOTE_MESSAGE, 0, 0, "Entered explore mode."));
 
 #ifndef SCORE_WIZARD_CHARACTERS
-        scorefile_entry se(INSTANT_DEATH, MID_NOBODY, KILLED_BY_EXPLORING, nullptr);
+        scorefile_entry se(0, MID_NOBODY, KILLED_BY_EXPLORING, nullptr);
         logfile_new_entry(se);
 #endif
 
@@ -432,16 +436,19 @@ int list_wizard_commands(bool do_redraw_screen)
                        "<w>x</w>      gain an experience level\n"
                        "<w>$</w>      set gold to a specified value\n"
                        "<w>]</w>      get a mutation\n"
+                       "<w>}</w>      toggle a bane\n"
                        "<w>_</w>      gain religion\n"
                        "<w>^</w>      set piety to a value\n"
+                       "<w>q</w>      set god gift timeout\n"
                        "<w>@</w>      set Str Int Dex\n"
                        "<w>#</w>      load character from a dump file\n"
                        "<w>&</w>      list all divine followers\n"
                        "<w>=</w>      show info about skill points\n"
                        "<w>n</w>      set Zot clock to a value\n"
+                       "<w>N</w>      get current tension value\n"
+                       "<w>j</w>      reset single-use god abilities\n"
                        "\n"
                        "<yellow>Dungeon features</yellow>\n"
-                       "<w>T</w>      make a trap\n"
                        "<w>,</w>/<w>.</w>    create up/down staircase\n"
                        "<w>(</w>      turn cell into feature\n"
                        "<w>\\</w>      make a shop\n"
@@ -449,7 +456,7 @@ int list_wizard_commands(bool do_redraw_screen)
                        "<yellow>Builder debugging</yellow>\n"
                        "<w>L</w>      place a vault by name\n"
                        "<w>P</w>      create a level based on a vault\n"
-                       "<w>R</w> regenerate current level\n"
+                       "<w>R</w>      regenerate current level\n"
                        "<w>Ctrl-A</w> generate new Abyss area\n"
                        "<w>K</w>      mark all vaults as unused\n"
                        "<w>:</w>      find branches and overflow\n"
@@ -511,6 +518,7 @@ int list_wizard_commands(bool do_redraw_screen)
                        "<w>+</w>      make randart from item\n"
                        "<w>'</w>      list items\n"
                        "<w>J</w>      Jiyva off-level sacrifice\n"
+                       "<w>U</w>      mark all unrands as never generated\n"
                        "<w>Z</w>      Unobtain runes and Orb of Zot\n"
                        "\n"
                        "<yellow>Debugging commands</yellow>\n"

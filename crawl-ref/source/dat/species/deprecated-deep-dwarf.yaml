@@ -51,16 +51,14 @@ mutations:
     MUT_PASSIVE_MAPPING: 1
   14:
     MUT_NEGATIVE_ENERGY_RESISTANCE: 1
-  18:
-    MUT_PASSIVE_MAPPING: 1
 fake_mutations:
   - long: You are resistant to damage.
     short: damage resistance
   - long: You can heal yourself by infusing magical energy.
     short: heal wounds
 recommended_weapons:
-  - SK_MACES_FLAILS
-  - SK_AXES
-  - SK_LONG_BLADES
+  - maces and flails
+  - axes
+  - long blades
 
 orc_name: Deep Dworc

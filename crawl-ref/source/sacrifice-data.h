@@ -37,8 +37,8 @@ static const sacrifice_def sac_data[] =
   nullptr,
 },
 
-{ ABIL_RU_SACRIFICE_WORDS, MUT_READ_SAFETY,
-  "sacrifice your ability to read when injured",
+{ ABIL_RU_SACRIFICE_WORDS, MUT_RENOUNCE_SCROLLS,
+  "sacrifice your ability to read unless badly injured",
   "sacrificed words",
 
   30,
@@ -47,8 +47,8 @@ static const sacrifice_def sac_data[] =
   nullptr,
 },
 
-{ ABIL_RU_SACRIFICE_DRINK, MUT_DRINK_SAFETY,
-  "sacrifice your ability to drink when injured",
+{ ABIL_RU_SACRIFICE_DRINK, MUT_RENOUNCE_POTIONS,
+  "sacrifice your ability to drink unless badly injured",
   "sacrificed drink",
 
   30,
@@ -154,7 +154,7 @@ static const sacrifice_def sac_data[] =
   65,
   SK_SHIELDS,
   nullptr,
-  []() { return !you.has_mutation(MUT_WIELD_OFFHAND); }
+  []() { return !you.has_mutation(MUT_WIELD_OFFHAND); },
 },
 
 { ABIL_RU_SACRIFICE_EXPERIENCE, MUT_INEXPERIENCED,
@@ -164,7 +164,7 @@ static const sacrifice_def sac_data[] =
   35,
   SK_NONE,
   nullptr,
-  []() { return you.experience_level > RU_SAC_XP_LEVELS; }
+  []() { return you.experience_level > RU_SAC_XP_LEVELS; },
 },
 
 { ABIL_RU_SACRIFICE_SKILL, MUT_UNSKILLED,
@@ -201,7 +201,7 @@ static const sacrifice_def sac_data[] =
   "sacrifice your ability to change forms",
   "sacrificed forms",
 
-  7,
+  15,
   SK_SHAPESHIFTING,
   nullptr,
   nullptr,

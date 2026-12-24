@@ -24,10 +24,12 @@
 #include "fight.h"
 #include "hints.h"
 #include "god-abil.h"
+#include "god-companions.h"
 #include "item-status-flag-type.h"
 #include "items.h"
 #include "libutil.h"
 #include "losglobal.h"
+#include "map-knowledge.h"
 #include "message.h"
 #include "mon-abil.h"
 #include "mon-aura.h"
@@ -39,6 +41,9 @@
 #include "mon-place.h"
 #include "mon-poly.h"
 #include "mon-tentacle.h"
+#include "movement.h"
+#include "player.h"
+#include "player-notices.h"
 #include "religion.h"
 #include "spl-clouds.h"
 #include "spl-damage.h"
@@ -162,16 +167,13 @@ void monster::update_ench(const mon_enchant &ench)
     }
 }
 
-bool monster::add_ench(const mon_enchant &ench)
+bool monster::add_ench(const mon_enchant &ench, bool stack_duration)
 {
     // silliness
     if (ench.ench == ENCH_NONE)
         return false;
 
     if (ench.ench == ENCH_FEAR && !can_feel_fear(true))
-        return false;
-
-    if (ench.ench == ENCH_BLIND && !mons_can_be_blinded(type))
         return false;
 
     // If we have never changed shape, mark us as shapeshifter, so that
@@ -190,7 +192,12 @@ bool monster::add_ench(const mon_enchant &ench)
     bool new_enchantment = false;
     mon_enchant *added = map_find(enchantments, ench.ench);
     if (added)
+    {
+        const int old_dur = added->duration;
         *added += ench;
+        if (!stack_duration)
+            added->duration = max(old_dur, ench.duration);
+    }
     else
     {
         new_enchantment = true;
@@ -222,13 +229,24 @@ bool monster::add_ench(const mon_enchant &ench)
 
 void monster::add_enchantment_effect(const mon_enchant &ench, bool quiet)
 {
+    if ((ench.who == KC_YOU || ench.who == KC_FRIENDLY) && you.has_mutation(MUT_TRICKSTER))
+        trickster_trigger(*this, ench.ench);
+
     // Check for slow/haste.
     switch (ench.ench)
     {
     case ENCH_BERSERK:
-        // Inflate hp.
         scale_hp(3, 2);
-        // deliberate fall-through
+        calc_speed();
+        break;
+
+    case ENCH_DOUBLED_VIGOUR:
+        scale_hp(2, 1);
+        break;
+
+    case ENCH_FIGMENT:
+        scale_hp(1, 3);
+        break;
 
     case ENCH_FRENZIED:
         calc_speed();
@@ -298,14 +316,14 @@ void monster::add_enchantment_effect(const mon_enchant &ench, bool quiet)
             {
                 mprf("You %sdetect the %s %s.",
                      friendly() ? "" : "can no longer ",
-                     ench.ench == ENCH_HEXED ? "hexed" :
+                     ench.ench == ENCH_HEXED ? "dominated" :
                      ench.ench == ENCH_CHARM ? "charmed"
                                              : "bribed",
                      name(DESC_PLAIN, true).c_str());
             }
 
-            autotoggle_autopickup(!friendly());
-            handle_seen_interrupt(this);
+            sense_if_invisible();
+            maybe_notice_monster(*this);
         }
 
         // TODO -- and friends
@@ -315,17 +333,18 @@ void monster::add_enchantment_effect(const mon_enchant &ench, bool quiet)
         break;
     }
 
+    case ENCH_AWAKEN_FOREST:
     case ENCH_LIQUEFYING:
     case ENCH_SILENCE:
-        invalidate_agrid(true);
+        invalidate_agrid();
         break;
 
     case ENCH_INVIS:
+        // Reveal a monster that goes invisible so that if it has just entered
+        // view but the screen hasn't redrawn with it in view, the player won't
+        // be confused by their auto explore stopping etc.
         if (testbits(flags, MF_WAS_IN_VIEW))
-        {
-            went_unseen_this_turn = true;
-            unseen_pos = pos();
-        }
+            sense_if_invisible();
         break;
 
     case ENCH_STILL_WINDS:
@@ -346,27 +365,42 @@ void monster::add_enchantment_effect(const mon_enchant &ench, bool quiet)
         surround_actor_with_cloud(this, _cloud_ring_ench_to_cloud.at(ench.ench));
         break;
 
-    case ENCH_VILE_CLUTCH:
-    case ENCH_GRASPING_ROOTS:
-    {
-        actor *source_actor = actor_by_mid(ench.source, true);
-        const string noun = ench.ench == ENCH_VILE_CLUTCH ? "Zombie hands" :
-                                                            "Roots";
-        source_actor->start_constricting(*this);
-        if (you.see_cell(pos()))
-        {
-            mprf(MSGCH_WARN, "%s grab %s.", noun.c_str(),
-                 name(DESC_THE).c_str());
-        }
-        break;
-    }
-
     case ENCH_TOUCH_OF_BEOGH:
         scale_hp(touch_of_beogh_hp_mult(*this), 100);
         break;
 
+    case ENCH_PARADOX_TOUCHED:
+        spells.push_back({SPELL_MANIFOLD_ASSAULT, 50, MON_SPELL_NATURAL});
+        props[CUSTOM_SPELLS_KEY] = true;
+        break;
+
+    case ENCH_CORONA:
+    case ENCH_SILVER_CORONA:
+    case ENCH_STICKY_FLAME:
+        if (has_ench(ENCH_INVIS) && you.see_cell(pos()))
+            env.invis_knowledge.update(*this);
+        break;
+
+    case ENCH_INSUBSTANTIAL:
+        stop_being_caught();
+        stop_being_constricted();
+        del_ench(ENCH_STICKY_FLAME);
+        del_ench(ENCH_PETRIFYING, true, false);
+        del_ench(ENCH_BARBS);
+        break;
+
     default:
         break;
+    }
+
+    if (ench.who == KC_YOU && you.unrand_equipped(UNRAND_SWAMP_WITCH_SCALES) &&
+        ench_triggers_trickster(ench.ench))
+    {
+        // 4 levels for rPois0 or rPois-, 1 level for rPois, or 0 further up.
+        // Gets pretty message spammy with mass effects if we actually printed
+        // any messages in poisoning others, alas.
+        int pois = res_poison() > 2 ? 0 : res_poison() == 1 ? 1 : 4;
+        poison_monster(this, &you, pois, true);
     }
 }
 
@@ -396,20 +430,56 @@ void monster::remove_enchantment_effect(const mon_enchant &me, bool quiet)
         break;
 
     case ENCH_FRENZIED:
+        if (!quiet)
+            simple_monster_message(*this, " is no longer in a wild frenzy.");
+
         if (mons_is_elven_twin(this))
         {
             monster* twin = mons_find_elven_twin_of(this);
             if (twin && !twin->has_ench(ENCH_FRENZIED))
-                attitude = twin->attitude;
+                base_attitude = twin->base_attitude;
             else
-                attitude = ATT_HOSTILE;
+                base_attitude = ATT_HOSTILE;
         }
         mons_att_changed(this);
+
+        {
+            const actor* old_agent = me.agent();
+            const int duration = random_range(70, 130);
+            add_ench(mon_enchant(ENCH_FATIGUE, old_agent, duration));
+            add_ench(mon_enchant(ENCH_SLOW, old_agent, duration));
+        }
         break;
 
     case ENCH_BERSERK:
+        if (!quiet)
+            simple_monster_message(*this, " is no longer berserk.");
+
         scale_hp(2, 3);
         calc_speed();
+
+        {
+            const actor* old_agent = me.agent();
+            const int duration = random_range(70, 130);
+            add_ench(mon_enchant(ENCH_FATIGUE, old_agent, duration));
+            add_ench(mon_enchant(ENCH_SLOW, old_agent, duration));
+        }
+        break;
+
+    case ENCH_FATIGUE:
+        if (!quiet)
+            simple_monster_message(*this, " looks more energetic.");
+        del_ench(ENCH_SLOW, true);
+        break;
+
+    case ENCH_FIGMENT:
+        scale_hp(3, 1);
+        break;
+
+    case ENCH_DOUBLED_VIGOUR:
+        scale_hp(1, 2);
+        if (!quiet)
+            simple_monster_message(*this, " divine vigour fades away.", true);
         break;
 
     case ENCH_HASTE:
@@ -452,6 +522,11 @@ void monster::remove_enchantment_effect(const mon_enchant &me, bool quiet)
         calc_speed();
         break;
 
+    case ENCH_VEXED:
+        if (!quiet)
+            simple_monster_message(*this, " is no longer overcome with frustration.");
+        break;
+
     case ENCH_PARALYSIS:
         if (!quiet)
             simple_monster_message(*this, " is no longer paralysed.");
@@ -491,6 +566,12 @@ void monster::remove_enchantment_effect(const mon_enchant &me, bool quiet)
         if (!quiet)
             simple_monster_message(*this, msg.c_str());
 
+        if (props.exists(FROZEN_IN_FEAR_KEY))
+        {
+            props.erase(FROZEN_IN_FEAR_KEY);
+            del_ench(ENCH_BOUND);
+        }
+
         // Reevaluate behaviour.
         behaviour_event(this, ME_EVAL);
         break;
@@ -511,15 +592,14 @@ void monster::remove_enchantment_effect(const mon_enchant &me, bool quiet)
         if (you.see_cell(pos()) && !you.can_see_invisible()
             && !friendly())
         {
-            autotoggle_autopickup(false);
-
             if (backlit())
                 break;
 
             if (!quiet)
                 mprf("%s appears from thin air!", name(DESC_A, true).c_str());
 
-            handle_seen_interrupt(this);
+            maybe_notice_monster(*this);
+            env.invis_knowledge.update(*this);
         }
         break;
 
@@ -532,53 +612,37 @@ void monster::remove_enchantment_effect(const mon_enchant &me, bool quiet)
         {
             if (!quiet)
             {
-                if (me.ench == ENCH_CHARM && props.exists(CHARMED_DEMON_KEY))
-                {
-                    mprf("%s breaks free of your control!",
-                         name(DESC_THE, true).c_str());
-                }
-                else
-                    mprf("%s is no longer %s.", name(DESC_THE, true).c_str(),
-                         me.ench == ENCH_CHARM   ? "charmed"
-                         : me.ench == ENCH_HEXED ? "hexed"
-                                                 : "bribed");
+                mprf("%s is no longer %s.", name(DESC_THE, true).c_str(),
+                        me.ench == ENCH_CHARM   ? "charmed"
+                        : me.ench == ENCH_HEXED ? "dominated"
+                                                : "bribed");
 
                 mprf("You can %s detect %s.",
                      friendly() ? "once again" : "no longer",
                      name(DESC_THE, true).c_str());
             }
 
-            if (!friendly())
-            {
-                //turn off auto pickup
-                autotoggle_autopickup(true);
-            }
+            env.invis_knowledge.update(*this);
         }
         else
         {
             if (!quiet)
             {
-                if (me.ench == ENCH_CHARM && props.exists(CHARMED_DEMON_KEY))
-                {
-                    simple_monster_message(*this,
-                                           " breaks free of your control!");
-                }
-                else
-                    simple_monster_message(*this,
-                                        me.ench == ENCH_CHARM
-                                        ? " is no longer charmed."
-                                        : me.ench == ENCH_HEXED
-                                        ? " is no longer hexed."
-                                        : " is no longer bribed.");
+                simple_monster_message(*this,
+                                    me.ench == ENCH_CHARM
+                                    ? " is no longer charmed."
+                                    : me.ench == ENCH_HEXED
+                                    ? " is no longer hexed."
+                                    : " is no longer bribed.");
             }
 
         }
 
-        if (you.can_see(*this))
+        if (you.aware_of(*this))
         {
             // and fire activity interrupts
             interrupt_activity(activity_interrupt::see_monster,
-                               activity_interrupt_data(this, SC_UNCHARM));
+                               activity_interrupt_data(this, SC_ALREADY_IN_VIEW));
         }
 
         if (is_patrolling())
@@ -588,13 +652,6 @@ void monster::remove_enchantment_effect(const mon_enchant &me, bool quiet)
             patrol_point.reset();
         }
         mons_att_changed(this);
-
-        // If a greater demon is breaking free, give the player time to respond
-        if (me.ench == ENCH_CHARM && props.exists(CHARMED_DEMON_KEY))
-        {
-            speed_increment -= speed;
-            props.erase(CHARMED_DEMON_KEY);
-        }
 
         // Reevaluate behaviour.
         behaviour_event(this, ME_EVAL);
@@ -611,6 +668,8 @@ void monster::remove_enchantment_effect(const mon_enchant &me, bool quiet)
             {
                 mprf("%s stops glowing and disappears.",
                      name(DESC_THE, true).c_str());
+
+                sense_if_invisible();
             }
         }
         break;
@@ -618,6 +677,7 @@ void monster::remove_enchantment_effect(const mon_enchant &me, bool quiet)
     case ENCH_STICKY_FLAME:
         if (!quiet)
             simple_monster_message(*this, " stops burning.");
+        sense_if_invisible();
         break;
 
     case ENCH_POISON:
@@ -625,47 +685,16 @@ void monster::remove_enchantment_effect(const mon_enchant &me, bool quiet)
             simple_monster_message(*this, " looks more healthy.");
         break;
 
-    case ENCH_HELD:
-    {
-        int net = get_trapping_net(pos());
-        if (net != NON_ITEM)
-        {
-            free_stationary_net(net);
-
-            if (props.exists(NEWLY_TRAPPED_KEY))
-                props.erase(NEWLY_TRAPPED_KEY);
-
-            if (!quiet)
-                simple_monster_message(*this, " breaks free.");
-            break;
-        }
-
-        monster_web_cleanup(*this, true);
-        break;
-    }
-    case ENCH_FAKE_ABJURATION:
-        if (type == MONS_BATTLESPHERE)
-            return end_battlesphere(this, false);
-    case ENCH_ABJ:
+    case ENCH_SUMMON_TIMER:
         if (type == MONS_SPECTRAL_WEAPON)
             return end_spectral_weapon(this, false);
-        // Set duration to -1 so that monster_die() and any of its
-        // callees can tell that the monster ran out of time or was
-        // abjured.
-        add_ench(mon_enchant(
-            (me.ench != ENCH_FAKE_ABJURATION) ?
-                ENCH_ABJ : ENCH_FAKE_ABJURATION, 0, 0, -1));
+        else if (type == MONS_BATTLESPHERE)
+            return end_battlesphere(this, false);
 
         if (berserk())
             simple_monster_message(*this, " is no longer berserk.");
 
-        monster_die(*this, (me.ench == ENCH_FAKE_ABJURATION) ? KILL_MISC :
-                            (quiet) ? KILL_DISMISSED : KILL_RESET, NON_MONSTER);
-        break;
-    case ENCH_SHORT_LIVED:
-        // Conjured ball lightnings explode when they time out.
-        suicide();
-        monster_die(*this, KILL_TIMEOUT, NON_MONSTER);
+        monster_die(*this, quiet ? KILL_RESET : KILL_TIMEOUT, NON_MONSTER);
         break;
 
     case ENCH_SOUL_RIPE:
@@ -676,6 +705,7 @@ void monster::remove_enchantment_effect(const mon_enchant &me, bool quiet)
 
     case ENCH_AWAKEN_FOREST:
         env.forest_awoken_until = 0;
+        invalidate_agrid();
         if (!quiet)
             forest_message(pos(), "The forest calms down.");
         break;
@@ -688,7 +718,8 @@ void monster::remove_enchantment_effect(const mon_enchant &me, bool quiet)
         break;
 
     case ENCH_FLIGHT:
-        apply_location_effects(pos(), me.killer(), me.kill_agent());
+        // Fall to the ground and possibly drown.
+        trigger_movement_effects(MV_DEFAULT, me.agent());
         break;
 
     case ENCH_DAZED:
@@ -698,7 +729,7 @@ void monster::remove_enchantment_effect(const mon_enchant &me, bool quiet)
 
     case ENCH_INNER_FLAME:
         if (!quiet && alive())
-            simple_monster_message(*this, "'s inner flame fades away.");
+            simple_monster_message(*this, " inner flame fades away.", true);
         break;
 
     //The following should never happen, but just in case...
@@ -757,21 +788,17 @@ void monster::remove_enchantment_effect(const mon_enchant &me, bool quiet)
         break;
 
     case ENCH_HAUNTING:
-    {
-        mon_enchant abj = get_ench(ENCH_ABJ);
-        abj.degree = 1;
-        abj.duration = min(5 + random2(30), abj.duration);
-        update_ench(abj);
+        if (type != MONS_SOUL_WISP && type != MONS_CLOCKWORK_BEE)
+        {
+            mon_enchant timer = get_ench(ENCH_SUMMON_TIMER);
+            timer.duration = min(5 + random2(30), timer.duration);
+            update_ench(timer);
+        }
         break;
-    }
 
     case ENCH_WEAK:
         if (!quiet)
             simple_monster_message(*this, " is no longer weakened.");
-        break;
-
-    case ENCH_AWAKEN_VINES:
-        unawaken_vines(this, quiet);
         break;
 
     case ENCH_TOXIC_RADIANCE:
@@ -804,13 +831,8 @@ void monster::remove_enchantment_effect(const mon_enchant &me, bool quiet)
         calc_speed();
         break;
 
-    case ENCH_BLACK_MARK:
-        if (!quiet)
-        {
-            simple_monster_message(*this, " is no longer absorbing vital"
-                                         " energies.");
-        }
-        calc_speed();
+    case ENCH_SIGN_OF_RUIN:
+        simple_monster_message(*this, " sign of ruin fades away.", true);
         break;
 
     case ENCH_SAP_MAGIC:
@@ -820,12 +842,7 @@ void monster::remove_enchantment_effect(const mon_enchant &me, bool quiet)
 
     case ENCH_CORROSION:
         if (!quiet)
-           simple_monster_message(*this, " is no longer covered in acid.");
-        break;
-
-    case ENCH_GOLD_LUST:
-        if (!quiet)
-           simple_monster_message(*this, " is no longer distracted by gold.");
+           simple_monster_message(*this, " is no longer corroded.");
         break;
 
     case ENCH_DRAINED:
@@ -833,9 +850,9 @@ void monster::remove_enchantment_effect(const mon_enchant &me, bool quiet)
             simple_monster_message(*this, " seems less drained.");
         break;
 
-    case ENCH_REPEL_MISSILES:
+    case ENCH_DEFLECT_MISSILES:
         if (!quiet)
-            simple_monster_message(*this, " is no longer repelling missiles.");
+            simple_monster_message(*this, " is no longer deflecting missiles.");
         break;
 
     case ENCH_RESISTANCE:
@@ -863,22 +880,21 @@ void monster::remove_enchantment_effect(const mon_enchant &me, bool quiet)
             simple_monster_message(*this, " is no longer infested.");
         break;
 
-    case ENCH_VILE_CLUTCH:
-    case ENCH_GRASPING_ROOTS:
+    case ENCH_CONSTRICTED:
     {
         if (is_constricted())
         {
-            if (!quiet && you.can_see(*this))
+            if (!quiet && you.aware_of(*this))
             {
-                if (me.ench == ENCH_VILE_CLUTCH)
+                if (constricted_type == CONSTRICT_BVC)
                 {
-                    mprf("%s zombie hands return to the earth.",
-                         me.agent()->name(DESC_THE).c_str());
+                    mprf("The zombie hands constricting %s return to the earth.",
+                         name(DESC_THE).c_str());
                 }
-                else
+                else if (constricted_type == CONSTRICT_ROOTS)
                 {
-                    mprf("%s grasping roots sink back into the ground.",
-                         me.agent()->name(DESC_THE).c_str());
+                    mprf("The roots constricting %s sink back into the ground.",
+                         name(DESC_THE).c_str());
                 }
             }
             stop_being_constricted(true);
@@ -890,9 +906,16 @@ void monster::remove_enchantment_effect(const mon_enchant &me, bool quiet)
         end_still_winds();
         break;
 
-    case ENCH_WATERLOGGED:
-        if (!quiet)
-            simple_monster_message(*this, " is no longer waterlogged.");
+    case ENCH_FLOODED:
+        if (!quiet && you.can_see(*this))
+        {
+            mprf("%s finishes expelling the %s from %s %s.",
+                    name(DESC_THE).c_str(),
+                    props[WATER_HOLD_SUBSTANCE_KEY].get_string().c_str(),
+                    pronoun(PRONOUN_POSSESSIVE).c_str(),
+                    get_mon_shape(*this) >= MON_SHAPE_INSECT ? "airways" : "lungs");
+        }
+        props.erase(WATER_HOLD_SUBSTANCE_KEY);
         break;
 
     case ENCH_ROLLING:
@@ -910,8 +933,8 @@ void monster::remove_enchantment_effect(const mon_enchant &me, bool quiet)
         if (props.exists(BINDING_SIGIL_DURATION_KEY))
         {
             if (!quiet)
-                simple_monster_message(*this, "'s lost momentum returns!");
-            add_ench(mon_enchant(ENCH_SWIFT, 1, &you,
+                simple_monster_message(*this, " lost momentum returns!", true);
+            add_ench(mon_enchant(ENCH_SWIFT, &you,
                                  props[BINDING_SIGIL_DURATION_KEY].get_int()));
             props.erase(BINDING_SIGIL_DURATION_KEY);
         }
@@ -940,19 +963,22 @@ void monster::remove_enchantment_effect(const mon_enchant &me, bool quiet)
         }
 
         change_monster_type(this, poly_target, true);
-        add_ench(mon_enchant(ENCH_HASTE, 1, this, INFINITE_DURATION));
-        add_ench(mon_enchant(ENCH_MIGHT, 1, this, INFINITE_DURATION));
+        add_ench(mon_enchant(ENCH_HASTE, this, INFINITE_DURATION));
+        add_ench(mon_enchant(ENCH_MIGHT, this, INFINITE_DURATION));
 
         // We add the enchantment back with infinite duration to mark the new
         // monster as having been created by a progenitor, so that it will be
         // properly tracked as chaotic, no matter what it's turned into.
-        add_ench(mon_enchant(ENCH_PROTEAN_SHAPESHIFTING, 1,
-                             this, INFINITE_DURATION));
+        add_ench(mon_enchant(ENCH_PROTEAN_SHAPESHIFTING, this, INFINITE_DURATION));
     }
     break;
 
     case ENCH_CURSE_OF_AGONY:
-        simple_monster_message(*this, " is freed from its curse.");
+        if (you.can_see(*this) && !quiet)
+        {
+            mprf("%s is freed from %s curse.", name(DESC_THE).c_str(),
+                 pronoun(PRONOUN_POSSESSIVE).c_str());
+        }
         break;
 
     case ENCH_TOUCH_OF_BEOGH:
@@ -974,34 +1000,129 @@ void monster::remove_enchantment_effect(const mon_enchant &me, bool quiet)
         }
         break;
 
+    case ENCH_MISDIRECTED:
+        // When this ends, immediately return focus to the player
+        foe = MHITYOU;
+        behaviour = BEH_SEEK;
+        if (can_see(you))
+        {
+            target = you.pos();
+            mprf("%s turns %s attention back to you.",
+                    name(DESC_THE).c_str(),
+                    pronoun(PRONOUN_POSSESSIVE).c_str());
+        }
+        break;
+
+    case ENCH_CHANGED_APPEARANCE:
+        props.erase(MONSTER_TILE_KEY);
+        break;
+
+    case ENCH_KINETIC_GRAPNEL:
+        if (you.can_see(*this) && !quiet)
+            mprf("The grapnel comes loose from %s.", name(DESC_THE).c_str());
+        break;
+
+    case ENCH_BLINKITIS:
+        if (!quiet)
+            simple_monster_message(*this, " looks more stable.");
+        break;
+
+    case ENCH_CHAOS_LACE:
+        if (!quiet)
+            simple_monster_message(*this, " is no longer laced with chaos.");
+        break;
+
+    case ENCH_DEEP_SLEEP:
+        if (behaviour == BEH_SLEEP)
+        {
+            if (!quiet)
+                simple_monster_message(*this, " wakes up again.");
+            behaviour_event(this, coinflip() ? ME_DISTURB : ME_ALERT, me.agent(), pos());
+        }
+        break;
+
+    case ENCH_PYRRHIC_RECOLLECTION:
+        if (!quiet)
+            simple_monster_message(*this, " memory burns away to nothing.", true);
+        spells.clear();
+        spells.push_back({SPELL_PYRRHIC_RECOLLECTION, 0, MON_SPELL_NATURAL});
+        spells.push_back({SPELL_BLINK_CLOSE, 15, MON_SPELL_WIZARD});
+        break;
+
+    case ENCH_PARADOX_TOUCHED:
+        if (!quiet)
+            simple_monster_message(*this, " is no longer touched by paradox.");
+        for (size_t i = 0; i < spells.size(); ++i)
+        {
+            if (spells[i].spell == SPELL_MANIFOLD_ASSAULT && spells[i].flags | MON_SPELL_NATURAL)
+            {
+                spells.erase(spells.begin() + i);
+                break;
+            }
+        }
+        break;
+
+    case ENCH_WARDING:
+        if (!quiet && you.can_see(*this))
+            mprf("The ward upon %s fades away.", name(DESC_THE).c_str());
+        break;
+
+    case ENCH_DIMINISHED_SPELLS:
+        if (!quiet)
+            simple_monster_message(*this, " spells are no longer diminished.");
+        break;
+
+    case ENCH_ANTIMAGIC:
+        if (!quiet)
+            simple_monster_message(*this, " magic is no longer disrupted.", true);
+        break;
+
+    case ENCH_MIRROR_DAMAGE:
+        if (!quiet)
+            simple_monster_message(*this, " dark mirror aura disappears.", true);
+        break;
+
+    case ENCH_SLOWLY_DYING:
+        // If you are no longer dying, you must be dead.
+        monster_die(*this, KILL_TIMEOUT, NON_MONSTER);
+        break;
+
+    case ENCH_EXPOSED:
+        if (!quiet)
+            simple_monster_message(*this, " is no longer exposed.");
+        break;
+
+    case ENCH_STAMPEDE:
+        if (!quiet)
+            simple_monster_message(*this, " stops stampeding.");
+        break;
+
+    case ENCH_PREPARING_TO_LURK:
+        if (!you.can_see(*this) && behaviour == BEH_WANDER)
+            start_lurking(*this);
+        break;
+
+    case ENCH_DIVINE_SHIELD:
+        if (!quiet)
+            simple_monster_message(*this, " divine shield fades away.", true);
+        break;
+
+    case ENCH_SPELL_CHARGED:
+        if (mons_is_jade_crystal(type))
+        {
+            jademantle_crystal_uncharge(type);
+            if (!quiet)
+                simple_monster_message(*this, " is no longer glowing with power.");
+        }
+        break;
+
+    case ENCH_INSUBSTANTIAL:
+        if (!quiet && !is_insubstantial())
+            simple_monster_message(*this, " is no longer insubstantial");
+        break;
+
     default:
         break;
-    }
-}
-
-bool monster::lose_ench_levels(const mon_enchant &e, int lev, bool infinite)
-{
-    if (!lev)
-        return false;
-
-    // Check if this enchantment is being sustained by someone, and don't decay
-    // in that case.
-    if (e.ench_is_aura && aura_is_active(*this, e.ench))
-        return false;
-
-    if (e.duration >= INFINITE_DURATION && !infinite)
-        return false;
-    if (e.degree <= lev)
-    {
-        del_ench(e.ench);
-        return true;
-    }
-    else
-    {
-        mon_enchant newe(e);
-        newe.degree -= lev;
-        update_ench(newe);
-        return false;
     }
 }
 
@@ -1053,19 +1174,14 @@ bool monster::decay_enchantment(enchant_type en, bool decay_degree)
     if (me.duration >= INFINITE_DURATION)
         return false;
 
-    // Gozag-incited haste/berserk is permanent.
-    if (has_ench(ENCH_GOZAG_INCITE)
-        && (en == ENCH_HASTE || en == ENCH_BERSERK))
+    // Gozag-given buffs are permanent.
+    if ((en == ENCH_HASTE || en == ENCH_BERSERK || en == ENCH_EMPOWERED_SPELLS)
+        && has_ench(ENCH_GOZAG_INCITE))
     {
         return false;
     }
 
-    // Faster monsters can wiggle out of the net more quickly.
-    const int spd = (me.ench == ENCH_HELD) ? speed :
-                                             10;
-    int actdur = speed_to_duration(spd);
-
-    if (lose_ench_duration(me, actdur))
+    if (lose_ench_duration(me, 10))
         return true;
 
     if (!decay_degree)
@@ -1096,23 +1212,6 @@ bool monster::decay_enchantment(enchant_type en, bool decay_degree)
     return false;
 }
 
-bool monster::clear_far_engulf(bool force, bool /*moved*/)
-{
-    if (you.duration[DUR_WATER_HOLD]
-        && (mid_t) you.props[WATER_HOLDER_KEY].get_int() == mid)
-    {
-        you.clear_far_engulf(force);
-    }
-
-    const mon_enchant& me = get_ench(ENCH_WATER_HOLD);
-    if (me.ench == ENCH_NONE)
-        return false;
-    const bool nonadj = !me.agent() || !adjacent(me.agent()->pos(), pos());
-    if (nonadj || force)
-        del_ench(ENCH_WATER_HOLD);
-    return nonadj || force;
-}
-
 // Returns true if you resist the merfolk avatar's call.
 static bool _merfolk_avatar_movement_effect(const monster* mons)
 {
@@ -1120,7 +1219,7 @@ static bool _merfolk_avatar_movement_effect(const monster* mons)
         || you.duration[DUR_TIME_STEP]
         || you.cannot_act()
         || you.clarity()
-        || !you.is_motile()
+        || you.cannot_move()
         || you.resists_dislodge("being lured by song"))
     {
         return true;
@@ -1128,17 +1227,7 @@ static bool _merfolk_avatar_movement_effect(const monster* mons)
 
     // We use a beam tracer here since it is better at navigating
     // obstructing walls than merely comparing our relative positions
-    bolt tracer;
-    tracer.pierce          = true;
-    tracer.affects_nothing = true;
-    tracer.target          = mons->pos();
-    tracer.source          = you.pos();
-    tracer.range           = LOS_RADIUS;
-    tracer.is_tracer       = true;
-    tracer.aimed_at_spot   = true;
-    tracer.fire();
-
-    const coord_def newpos = tracer.path_taken[0];
+    const coord_def newpos = bolt::path_tracer(you.pos(), mons->pos()).path_taken[0];
 
     if (!in_bounds(newpos)
         || is_feat_dangerous(env.grid(newpos))
@@ -1150,50 +1239,24 @@ static bool _merfolk_avatar_movement_effect(const monster* mons)
 
     bool swapping = false;
     monster* mon = monster_at(newpos);
+    coord_def swapdest;
     if (mon)
     {
-        coord_def swapdest;
-        if (mon->wont_attack()
-            && !mon->is_stationary()
-            && !mons_is_projectile(*mon)
-            && !mon->cannot_act()
-            && !mon->asleep()
-            && swap_check(mon, swapdest, true))
-        {
+        if (mon->wont_attack() && swap_check(mon, swapdest, true))
             swapping = true;
-        }
         else
             return true;
     }
 
-    const coord_def oldpos = you.pos();
-    mpr("The pull of its song draws you forwards.");
+    mprf("The pull of %s song draws you forwards.", mons->name(DESC_ITS).c_str());
 
     if (swapping)
-    {
-        if (monster_at(oldpos))
-        {
-            mprf("Something prevents you from swapping places with %s.",
-                 mon->name(DESC_THE).c_str());
-            return false;
-        }
+        player_displace_monster(mon, swapdest);
 
-        int swap_mon = env.mgrid(newpos);
-        // Pick the monster up.
-        env.mgrid(newpos) = NON_MONSTER;
-        mon->moveto(oldpos);
-
-        // Plunk it down.
-        env.mgrid(mon->pos()) = swap_mon;
-
-        mprf("You swap places with %s.",
-             mon->name(DESC_THE).c_str());
-    }
-    move_player_to_grid(newpos, true);
-    stop_delay(true);
+    you.move_to(newpos, MV_DEFAULT);
 
     if (swapping)
-        mon->apply_location_effects(newpos);
+        mon->finalise_movement();
 
     return false;
 }
@@ -1203,16 +1266,13 @@ static void _merfolk_avatar_song(monster* mons)
     // First, attempt to pull the player, if mesmerised
     if (you.beheld_by(*mons) && coinflip())
     {
-        // Don't pull the player if they walked forward voluntarily this
-        // turn (to avoid making you jump two spaces at once)
-        if (!mons->props[FOE_APPROACHING_KEY].get_bool())
-        {
-            _merfolk_avatar_movement_effect(mons);
+        const int dist_change = grid_distance(you.pos(), mons->pos())
+                                - grid_distance(you.pos_at_turn_start, mons->pos());
 
-            // Reset foe tracking position so that we won't automatically
-            // veto pulling on a subsequent turn because you 'approached'
-            mons->props[FAUX_PAS_KEY].get_coord() = you.pos();
-        }
+        // Don't pull the player if they already moved closer to use this turn
+        // (to avoid making you jump two spaces at once)
+        if (dist_change >= 0)
+            _merfolk_avatar_movement_effect(mons);
     }
 
     // Only call up drowned souls if we're largely alone; otherwise our
@@ -1277,7 +1337,7 @@ static void _merfolk_avatar_song(monster* mons)
                 monster* soul = create_monster(
                     mgen_data(MONS_DROWNED_SOUL, SAME_ATTITUDE(mons),
                               deep_water[i], mons->foe, MG_FORCE_PLACE)
-                    .set_summoned(mons, 1, SPELL_NO_SPELL));
+                    .set_summoned(mons, SPELL_NO_SPELL, summ_dur(1)));
 
                 // Scale down drowned soul damage for low level merfolk avatars
                 if (soul)
@@ -1293,33 +1353,8 @@ void monster::apply_enchantment(const mon_enchant &me)
     switch (me.ench)
     {
     case ENCH_FRENZIED:
-        if (decay_enchantment(en))
-        {
-            simple_monster_message(*this, " is no longer in a wild frenzy.");
-            const int duration = random_range(70, 130);
-            add_ench(mon_enchant(ENCH_FATIGUE, 0, 0, duration));
-            add_ench(mon_enchant(ENCH_SLOW, 0, 0, duration));
-        }
-        break;
-
     case ENCH_BERSERK:
-        if (decay_enchantment(en))
-        {
-            simple_monster_message(*this, " is no longer berserk.");
-            const int duration = random_range(70, 130);
-            add_ench(mon_enchant(ENCH_FATIGUE, 0, 0, duration));
-            add_ench(mon_enchant(ENCH_SLOW, 0, 0, duration));
-        }
-        break;
-
     case ENCH_FATIGUE:
-        if (decay_enchantment(en))
-        {
-            simple_monster_message(*this, " looks more energetic.");
-            del_ench(ENCH_SLOW, true);
-        }
-        break;
-
     case ENCH_SLOW:
     case ENCH_HASTE:
     case ENCH_SWIFT:
@@ -1331,18 +1366,16 @@ void monster::apply_enchantment(const mon_enchant &me)
     case ENCH_SICK:
     case ENCH_CORONA:
     case ENCH_CONTAM:
-    case ENCH_ABJ:
     case ENCH_CHARM:
     case ENCH_SLEEP_WARY:
     case ENCH_LOWERED_WL:
     case ENCH_TIDE:
     case ENCH_REGENERATION:
+    case ENCH_DOUBLED_VIGOUR:
     case ENCH_STRONG_WILLED:
     case ENCH_IDEALISED:
-    case ENCH_LIFE_TIMER:
     case ENCH_FLIGHT:
     case ENCH_DAZED:
-    case ENCH_FAKE_ABJURATION:
     case ENCH_RECITE_TIMER:
     case ENCH_INNER_FLAME:
     case ENCH_MUTE:
@@ -1350,9 +1383,8 @@ void monster::apply_enchantment(const mon_enchant &me)
     case ENCH_DUMB:
     case ENCH_MAD:
     case ENCH_WRETCHED:
-    case ENCH_SCREAMED:
+    case ENCH_ABILITY_COOLDOWN:
     case ENCH_WEAK:
-    case ENCH_AWAKEN_VINES:
     case ENCH_FIRE_VULN:
     case ENCH_BARBS:
     case ENCH_POISON_VULN:
@@ -1361,31 +1393,60 @@ void monster::apply_enchantment(const mon_enchant &me)
     case ENCH_FROZEN:
     case ENCH_SAP_MAGIC:
     case ENCH_CORROSION:
-    case ENCH_GOLD_LUST:
     case ENCH_RESISTANCE:
     case ENCH_HEXED:
     case ENCH_EMPOWERED_SPELLS:
     case ENCH_BOUND_SOUL:
     case ENCH_INFESTATION:
-    case ENCH_BLACK_MARK:
+    case ENCH_SIGN_OF_RUIN:
     case ENCH_STILL_WINDS:
-    case ENCH_VILE_CLUTCH:
-    case ENCH_GRASPING_ROOTS:
-    case ENCH_WATERLOGGED:
-    case ENCH_NECROTISE:
+    case ENCH_CONSTRICTED:
     case ENCH_CONCENTRATE_VENOM:
     case ENCH_VITRIFIED:
     case ENCH_INSTANT_CLEAVE:
     case ENCH_PROTEAN_SHAPESHIFTING:
     case ENCH_CURSE_OF_AGONY:
     case ENCH_MAGNETISED:
-    case ENCH_REPEL_MISSILES:
+    case ENCH_DEFLECT_MISSILES:
+    case ENCH_MISDIRECTED:
+    case ENCH_CHANGED_APPEARANCE:
+    case ENCH_KINETIC_GRAPNEL:
+    case ENCH_TEMPERED:
+    case ENCH_CHAOS_LACE:
+    case ENCH_VEXED:
+    case ENCH_DEEP_SLEEP:
+    case ENCH_DROWSY:
+    case ENCH_PYRRHIC_RECOLLECTION:
+    case ENCH_SPELL_CHARGED:
+    case ENCH_PHALANX_BARRIER:
+    case ENCH_PARADOX_TOUCHED:
+    case ENCH_WARDING:
+    case ENCH_DIMINISHED_SPELLS:
+    case ENCH_ORB_COOLDOWN:
+    case ENCH_SLOWLY_DYING:
+    case ENCH_ANTIMAGIC:
+    case ENCH_MIRROR_DAMAGE:
+    case ENCH_DRAINED:
+    case ENCH_SUNDER_CHARGE:
+    case ENCH_EXPOSED:
+    case ENCH_BRAMBLE_COOLDOWN:
+    case ENCH_STAMPEDE:
+    case ENCH_PREPARING_TO_LURK:
+    case ENCH_PHASE_SHIFT:
+    case ENCH_DIVINE_SHIELD:
+    case ENCH_INSUBSTANTIAL:
         decay_enchantment(en);
         break;
 
-    case ENCH_ANTIMAGIC:
-        if (decay_enchantment(en))
-            simple_monster_message(*this, "'s magic is no longer disrupted.");
+    case ENCH_SUMMON_TIMER:
+        // Allies of TSO worshippers never expire while fighting evil.
+        if (friendly() && you_worship(GOD_SHINING_ONE))
+        {
+            const actor* _foe = get_foe();
+            if (_foe && !mons_aligned(this, _foe) && !_foe->is_firewood() && _foe->evil())
+                break;
+        }
+        decay_enchantment(en);
         break;
 
     case ENCH_ROLLING:
@@ -1397,32 +1458,23 @@ void monster::apply_enchantment(const mon_enchant &me)
         decay_enchantment(en);
         break;
 
-    case ENCH_MIRROR_DAMAGE:
-        if (decay_enchantment(en))
-            simple_monster_message(*this, "'s dark mirror aura disappears.");
-        break;
-
     case ENCH_SILENCE:
     case ENCH_LIQUEFYING:
         decay_enchantment(en);
         invalidate_agrid();
         break;
 
-    case ENCH_DRAINED:
-        decay_enchantment(en, false);
-        break;
-
     case ENCH_AQUATIC_LAND:
         // Aquatic monsters lose hit points every turn they spend on dry land.
-        ASSERT(mons_habitat(*this) == HT_WATER || mons_habitat(*this) == HT_LAVA);
-        if (monster_habitable_grid(this, env.grid(pos())))
+        ASSERT(!(mons_habitat(*this) & HT_DRY_LAND));
+        if (monster_habitable_grid(this, pos()))
         {
             del_ench(ENCH_AQUATIC_LAND);
             break;
         }
 
         // Zombies don't take damage from flopping about on land.
-        if (mons_is_zombified(*this))
+        if (is_derived())
             break;
 
         hurt(me.agent(), 1 + random2(5), BEAM_NONE);
@@ -1457,7 +1509,7 @@ void monster::apply_enchantment(const mon_enchant &me)
         if (dam > 0)
         {
             dprf("%s takes poison damage: %d (degree %d)",
-                 name(DESC_THE).c_str(), dam, me.degree);
+                 name(DESC_THE, true).c_str(), dam, me.degree);
 
             hurt(me.agent(), dam, BEAM_POISON, KILLED_BY_POISON);
         }
@@ -1469,7 +1521,7 @@ void monster::apply_enchantment(const mon_enchant &me)
     // Assumption: monster::res_fire has already been checked.
     case ENCH_STICKY_FLAME:
     {
-        if (feat_is_water(env.grid(pos())) && ground_level())
+        if (feat_is_water(env.grid(pos())) && !airborne())
         {
             if (you.can_see(*this))
             {
@@ -1484,62 +1536,22 @@ void monster::apply_enchantment(const mon_enchant &me)
 
         if (dam > 0)
         {
-            simple_monster_message(*this, " burns!");
+            int rf = this->res_fire();
+            string msg;
+            if (rf < 0)
+                msg = " burns terribly!";
+            else if (rf == 0)
+                msg = " burns!";
+            else
+                msg = " burns.";
+            simple_monster_message(*this, msg.c_str());
             dprf("sticky flame damage: %d", dam);
             hurt(me.agent(), dam, BEAM_STICKY_FLAME);
         }
 
-        decay_enchantment(en, true);
+        decay_enchantment(en);
         break;
     }
-
-    case ENCH_SHORT_LIVED:
-        // This should only be used for ball lightning -- bwr
-        if (decay_enchantment(en))
-            suicide();
-        break;
-
-    case ENCH_SLOWLY_DYING:
-        // If you are no longer dying, you must be dead.
-        if (decay_enchantment(en))
-        {
-            if (you.can_see(*this))
-            {
-
-                switch (type)
-                {
-                    case MONS_ELECTROFERRIC_VORTEX:
-                        mprf("%s dissipates.", name(DESC_THE, false).c_str());
-                        break;
-                    case MONS_PILE_OF_DEBRIS:
-                        mprf("%s collapses into dust.", name(DESC_THE, false).c_str());
-                        break;
-                    case MONS_PILLAR_OF_SALT:
-                    case MONS_WITHERED_PLANT:
-                        mprf("%s crumbles away.", name(DESC_THE, false).c_str());
-                        break;
-                    case MONS_BLOCK_OF_ICE:
-                        mprf("%s melts away.", name(DESC_THE, false).c_str());
-                        break;
-                    default:
-                        if (props.exists(KIKU_WRETCH_KEY))
-                        {
-                            mprf("A nearby %s perishes wretchedly.",
-                                 name(DESC_PLAIN, false).c_str());
-                        }
-                        else
-                        {
-                            mprf("A nearby %s withers and dies.",
-                                 name(DESC_PLAIN, false).c_str());
-                        }
-                        break;
-
-                }
-            }
-
-            monster_die(*this, KILL_MISC, NON_MONSTER, true);
-        }
-        break;
 
     case ENCH_EXPLODING:
     {
@@ -1570,31 +1582,6 @@ void monster::apply_enchantment(const mon_enchant &me)
     }
     break;
 
-    case ENCH_PORTAL_TIMER:
-    {
-        if (decay_enchantment(en))
-        {
-            coord_def base_position = props[BASE_POSITION_KEY].get_coord();
-            // Do a thing.
-            if (you.see_cell(base_position))
-                mprf("The portal closes; %s is severed.", name(DESC_THE).c_str());
-
-            if (env.grid(base_position) == DNGN_MALIGN_GATEWAY)
-                env.grid(base_position) = DNGN_FLOOR;
-
-            maybe_bloodify_square(base_position);
-            add_ench(ENCH_SEVERED);
-
-            // Severed tentacles immediately become "hostile" to everyone
-            // (or frenzied)
-            attitude = ATT_NEUTRAL;
-            mons_att_changed(this);
-            if (!crawl_state.game_is_arena())
-                behaviour_event(this, ME_ALERT);
-        }
-    }
-    break;
-
     case ENCH_PORTAL_PACIFIED:
     {
         if (decay_enchantment(en))
@@ -1613,7 +1600,7 @@ void monster::apply_enchantment(const mon_enchant &me)
                     mpr("You hear a distant and violent thrashing sound.");
             }
 
-            attitude = ATT_HOSTILE;
+            base_attitude = ATT_HOSTILE;
             mons_att_changed(this);
             if (!crawl_state.game_is_arena())
                 behaviour_event(this, ME_ALERT, &you);
@@ -1632,11 +1619,7 @@ void monster::apply_enchantment(const mon_enchant &me)
     break;
 
     case ENCH_GLOWING_SHAPESHIFTER: // This ench never runs out!
-        // Number of actions is fine for shapeshifters. Don't change
-        // shape while taking the stairs because monster_polymorph() has
-        // an assert about it. -cao
-        if (!(flags & MF_TAKING_STAIRS)
-            && !(paralysed() || petrified() || petrifying() || asleep())
+        if (!(paralysed() || petrified() || petrifying() || asleep())
             && (type == MONS_GLOWING_SHAPESHIFTER
                 || one_chance_in(4)))
         {
@@ -1645,8 +1628,7 @@ void monster::apply_enchantment(const mon_enchant &me)
         break;
 
     case ENCH_SHAPESHIFTER:         // This ench never runs out!
-        if (!(flags & MF_TAKING_STAIRS)
-            && !(paralysed() || petrified() || petrifying() || asleep())
+        if (!(paralysed() || petrified() || petrifying() || asleep())
             && (type == MONS_SHAPESHIFTER
                 || x_chance_in_y(1000 / (15 * max(1, get_hit_dice()) / 5),
                                  1000)))
@@ -1656,7 +1638,7 @@ void monster::apply_enchantment(const mon_enchant &me)
         break;
 
     case ENCH_TP:
-        if (decay_enchantment(en, true) && !no_tele())
+        if (decay_enchantment(en) && !no_tele())
             monster_teleport(this, true, false, true);
         break;
 
@@ -1678,8 +1660,7 @@ void monster::apply_enchantment(const mon_enchant &me)
         }
         break;
 
-    // This is like Corona, but if silver harms them, it has sticky
-    // flame levels of damage.
+    // This is like Corona, but if silver harms them, it deals constant damage.
     case ENCH_SILVER_CORONA:
         if (how_chaotic())
         {
@@ -1689,14 +1670,13 @@ void monster::apply_enchantment(const mon_enchant &me)
             hurt(me.agent(), dam);
         }
 
-        decay_enchantment(en, true);
+        decay_enchantment(en);
         break;
 
     case ENCH_WORD_OF_RECALL:
         // If we've gotten silenced or somehow incapacitated since we started,
         // cancel the recitation
-        if (is_silenced() || cannot_act() || has_ench(ENCH_BREATH_WEAPON)
-            || confused() || asleep() || has_ench(ENCH_FEAR))
+        if (cannot_keep_channelling())
         {
             del_ench(en, true, false);
             if (you.can_see(*this))
@@ -1709,8 +1689,30 @@ void monster::apply_enchantment(const mon_enchant &me)
             const int breath_timeout_turns = random_range(4, 12);
 
             mons_word_of_recall(this, random_range(3, 7));
-            add_ench(mon_enchant(ENCH_BREATH_WEAPON, 1, this,
+            add_ench(mon_enchant(ENCH_BREATH_WEAPON, this,
                                  breath_timeout_turns * BASELINE_DELAY));
+        }
+        break;
+
+    case ENCH_CLOCKWORK_BEE_CAST:
+        if (cannot_keep_channelling())
+        {
+            del_ench(en, true, false);
+            if (you.can_see(*this))
+            {
+                mprf("%s stops winding %s clockwork bee.", name(DESC_ITS).c_str(),
+                     pronoun(PRONOUN_POSSESSIVE).c_str());
+            }
+            break;
+        }
+
+        if (decay_enchantment(en))
+            launch_clockwork_bee(*this);
+        else if (you.can_see(*this))
+        {
+            mprf("%s continues winding %s clockwork bee....",
+                    name(DESC_THE).c_str(),
+                    pronoun(PRONOUN_POSSESSIVE).c_str());
         }
         break;
 
@@ -1725,22 +1727,11 @@ void monster::apply_enchantment(const mon_enchant &me)
             decay_enchantment(en);
         break;
 
-    case ENCH_WATER_HOLD:
-        if (!clear_far_engulf())
+    case ENCH_FLOODED:
+        if (!decay_enchantment(en))
         {
-            if (!res_water_drowning())
-            {
-                lose_ench_duration(me, -speed_to_duration(speed));
-                int dur = speed_to_duration(speed); // sequence point for randomness
-                int dam = div_rand_round((50 + stepdown((float)me.duration, 30.0))
-                                          * dur,
-                            BASELINE_DELAY * 10);
-                if (dam > 0)
-                {
-                    simple_monster_message(*this, " is asphyxiated!");
-                    hurt(me.agent(), dam);
-                }
-            }
+            simple_monster_message(*this, " gasps for air!");
+            hurt(me.agent(), roll_dice(3, 2));
         }
         break;
 
@@ -1764,7 +1755,12 @@ void monster::apply_enchantment(const mon_enchant &me)
 
     case ENCH_HAUNTING:
         if (!me.agent() || !me.agent()->alive())
-            del_ench(ENCH_HAUNTING);
+        {
+            if (type != MONS_CLOCKWORK_BEE)
+                del_ench(ENCH_HAUNTING);
+            else
+                clockwork_bee_pick_new_target(*this);
+        }
         break;
 
     case ENCH_TOXIC_RADIANCE:
@@ -1784,8 +1780,7 @@ void monster::apply_enchantment(const mon_enchant &me)
     case ENCH_MERFOLK_AVATAR_SONG:
         // If we've gotten silenced or somehow incapacitated since we started,
         // cancel the song
-        if (silenced(pos()) || paralysed() || petrified()
-            || confused() || asleep() || has_ench(ENCH_FEAR))
+        if (cannot_keep_channelling())
         {
             del_ench(ENCH_MERFOLK_AVATAR_SONG, true, false);
             if (you.can_see(*this))
@@ -1819,16 +1814,6 @@ void monster::apply_enchantment(const mon_enchant &me)
             simple_monster_message(*this, " is no longer haunted by guilt.");
         break;
 
-    case ENCH_CHANNEL_SEARING_RAY:
-        // If we've gotten incapacitated since we started, cancel the spell
-        if (is_silenced() || cannot_act() || confused() || asleep() || has_ench(ENCH_FEAR))
-        {
-            del_ench(en, true, false);
-            if (you.can_see(*this))
-                mprf("%s searing ray is interrupted.", name(DESC_ITS).c_str());
-        }
-        break;
-
     case ENCH_BOUND:
         // Remove Yred binding as soon as we're not in the effect area
         if (props.exists(YRED_SHACKLES_KEY)
@@ -1850,7 +1835,7 @@ void monster::apply_enchantment(const mon_enchant &me)
             {
                 // XXX: The most awkward way to work around not being able to lower
                 //      duration directly, or decay things with INFINITE_DURATION....
-                mon_enchant timeout(ENCH_SOUL_RIPE, me.degree, &you, 20);
+                mon_enchant timeout(ENCH_SOUL_RIPE, &you, 20, me.degree);
                 del_ench(en, true, false);
                 add_ench(timeout);
             }
@@ -1870,7 +1855,7 @@ void monster::apply_enchantment(const mon_enchant &me)
             if (me.duration < INFINITE_DURATION)
             {
                 // XXX: See above. I hate it. Surely there's a better way than this.
-                mon_enchant renew(ENCH_SOUL_RIPE, me.degree, &you, INFINITE_DURATION);
+                mon_enchant renew(ENCH_SOUL_RIPE, &you, INFINITE_DURATION, me.degree);
                 del_ench(en, true, false);
                 add_ench(renew);
             }
@@ -1881,8 +1866,8 @@ void monster::apply_enchantment(const mon_enchant &me)
         tick_rimeblight(*this);
         if (!alive())
             return;
-        // Instakill at <=20% max hp
-        if (hit_points * 5 <= max_hit_points)
+        // Instakill living/demonic/holy creatures that reach <=20% max hp
+        if (has_soul() && hit_points * 5 <= max_hit_points)
         {
             props[RIMEBLIGHT_DEATH_KEY] = true;
             monster_die(*this, KILL_YOU, NON_MONSTER);
@@ -1898,91 +1883,110 @@ void monster::apply_enchantment(const mon_enchant &me)
         decay_enchantment(en);
         break;
 
+    case ENCH_BLINKITIS:
+    {
+        actor* agent = me.agent();
+        if (agent)
+            blink_away(this, agent, false, false, 3);
+        else
+            blink();
+
+        hurt(agent, roll_dice(2, 2));
+        if (alive())
+            decay_enchantment(en);
+        break;
+    }
+
     default:
         break;
     }
 }
 
-void monster::mark_summoned(int longevity, bool mark_items, int summon_type, bool abj)
+void monster::mark_summoned(int summon_type, int longevity, bool mark_items,
+                            bool make_abjurable)
 {
-    if (abj)
-        add_ench(mon_enchant(ENCH_ABJ, longevity));
-    if (summon_type != 0)
-        add_ench(mon_enchant(ENCH_SUMMON, summon_type, 0, INT_MAX));
+    if (longevity > 0)
+        add_ench(mon_enchant(ENCH_SUMMON_TIMER, 0, longevity));
+
+    // Fully replace any existing summon source, if we're giving a new one.
+    if (has_ench(ENCH_SUMMON) && summon_type != 0)
+        del_ench(ENCH_SUMMON);
+
+    if (!has_ench(ENCH_SUMMON))
+        add_ench(mon_enchant(ENCH_SUMMON, 0, INT_MAX, summon_type));
 
     if (mark_items)
         for (mon_inv_iterator ii(*this); ii; ++ii)
             ii->flags |= ISFLAG_SUMMONED;
+
+    if (make_abjurable)
+        flags |= MF_ACTUAL_SUMMON;
 }
 
-/* Is the monster temporarily summoned?
+/* Is the monster created by a spell or effect (generally temporary)?
  *
- * Monsters must have ENCH_ABJ (giving how long they last) to be considered
- * summons. If they additionally set ENCH_SUMMON, which gives how they were
- * derived, this must not be from certain spells or "monster summoning types"
- * we don't consider actual summons. Temporary monsters with
- * ENCH_FAKE_ABJURATION also aren't summons, and durably summoned monsters
- * aren't temporary.
+ * Monsters with ENCH_SUMMON are considered summoned for this purpose, whether
+ * or not they are 'actual' abjurable summons or non-abjurable magical creations
+ * like battlespheres or hoarfrost cannons.
  *
- * @param[out] duration    The monster's summon duration in aut.
- * @param[out] summon_type The monster's means of summoning. If negative, this
- *                         is a mon_summon_type, otherwise it's a spell_type.
- * @returns True if the monster is a temporary summon, false otherwise.
+ * This function is used to determine eligability for many effects (such as
+ * vampiric draining), whether a monster should be able to take stairs, and also
+ * to prevent it giving the player XP upon death.
+ *
+ * Note: We can't just look at whether they have a timer, since they won't have
+ *       one during KILL_TIMEOUT
+ *
+ * @returns True if the monster is a (temporary) summon/creation, false otherwise.
  */
-bool monster::is_summoned(int* duration, int* summon_type) const
+bool monster::is_summoned() const
 {
-    // Not everything with a 'summon source' counts as a temporary summon, but
-    // we should at least return their source if one exists
-    const mon_enchant summ = get_ench(ENCH_SUMMON);
-    if (summ.ench == ENCH_NONE)
-    {
-        if (summon_type != nullptr)
-            *summon_type = 0;
-    }
-    else if (summon_type != nullptr)
-        *summon_type = summ.degree;
+    return has_ench(ENCH_SUMMON) && !is_unrewarding();
+}
 
-    const mon_enchant abj = get_ench(ENCH_ABJ);
-    if (abj.ench == ENCH_NONE)
-    {
-        if (duration != nullptr)
-            *duration = -1;
-
-        return false;
-    }
-    if (duration != nullptr)
-        *duration = abj.duration;
-
-    // Conjured things (fire vortices, ball lightning, IOOD) are not summoned.
-    if (mons_is_conjured(type))
+bool monster::was_created_by(int summon_type) const
+{
+    if (!has_ench(ENCH_SUMMON))
         return false;
 
-    // No summon type specified, but we otherwise seem to be temporary.
-    if (summ.ench == ENCH_NONE)
+    mon_enchant summ = get_ench(ENCH_SUMMON);
+    return summ.degree == summon_type;
+}
+
+bool monster::was_created_by(const actor& _summoner, int summon_type) const
+{
+    if (!has_ench(ENCH_SUMMON))
+        return false;
+
+    if (summoner != _summoner.mid)
+        return false;
+
+    // If we didn't specify a specific summon type to check for, any summon
+    // type will do.
+    if (summon_type == SPELL_NO_SPELL)
         return true;
 
-    // Certain spells or monster summon types that set abjuration but aren't
-    // considered summons.
-    switch (summ.degree)
-    {
-    // Temporarily dancing weapons are really there.
-    case SPELL_TUKIMAS_DANCE:
-
-    // Clones aren't really summoned (though their equipment might be).
-    case MON_SUMM_CLONE:
-
-    // Nor are body parts.
-    case SPELL_CREATE_TENTACLES:
-
-    // Some object which was animated, and thus not really summoned.
-    case MON_SUMM_ANIMATE:
-        return false;
-    }
-
-    return true;
+    // Otherwise check that the creating spell/effect matches the query.
+    mon_enchant summ = get_ench(ENCH_SUMMON);
+    return summ.degree == summon_type;
 }
 
-bool monster::is_perm_summoned() const
+// Returns whether the monster is a 'proper' summon, vulnerable to abjuration,
+// and whose corpse will vanish (possibly in a puff of smoke) upon them dying
+// for any reason.
+bool monster::is_abjurable() const
+{
+    return is_summoned() && testbits(flags, MF_ACTUAL_SUMMON);
+}
+
+// Returns whether the monster will be explicitly marked by the UI as
+// Unrewarding, regardless of its normal properties. This is used for monsters
+// created by god wrath, spawns from The Royal Jelly, and some other situations
+// where we want a monster that is otherwise normal, but provides the player
+// with no reward.
+//
+// Note: This returns false for monsters which provide no XP for other reasons,
+//       such as being firewood or summoned.
+bool monster::is_unrewarding() const
 {
     return testbits(flags, MF_HARD_RESET | MF_NO_REWARD);
 }
@@ -2001,7 +2005,25 @@ void monster::apply_enchantments()
     // like berserk time out before their parts.
     for (int i = 0; i < NUM_ENCHANTMENTS; ++i)
         if (ec[i] && has_ench(static_cast<enchant_type>(i)))
+        {
             apply_enchantment(enchantments.find(static_cast<enchant_type>(i))->second);
+            if (!alive())
+                return;
+        }
+}
+
+bool monster::is_vengeance_target() const
+{
+    if (!has_ench(ENCH_VENGEANCE_TARGET))
+        return false;
+    // When entering a level, old vengeance will be removed from monsters by a
+    // daction. However, it is possible for a monster to die before that runs
+    // (e.g. from an earlier daction to clean up Pikel minions) and killing a
+    // monster that is a vengeance target while not under penance results in a
+    // crash, so don't count a monster as a vengeance target if it was set by
+    // an old vengeance.
+    return get_ench(ENCH_VENGEANCE_TARGET).degree
+           == you.props[BEOGH_VENGEANCE_NUM_KEY].get_int();
 }
 
 // Used to adjust time durations in calc_duration() for monster speed.
@@ -2023,13 +2045,13 @@ static const char *enchant_names[] =
 #if TAG_MAJOR_VERSION == 34
     "rot",
 #endif
-    "summon", "abj", "corona",
+    "summon", "summon_timer", "corona",
     "charm", "sticky_flame", "glowing_shapeshifter", "shapeshifter", "tp",
     "sleep_wary",
 #if TAG_MAJOR_VERSION == 34
-    "submerged",
+    "submerged", "short_lived",
 #endif
-    "short_lived", "paralysis", "sick",
+    "paralysis", "sick",
 #if TAG_MAJOR_VERSION == 34
     "sleepy",
 #endif
@@ -2050,9 +2072,9 @@ static const char *enchant_names[] =
     "swift", "tide",
     "frenzied", "silenced", "awaken_forest", "exploding",
 #if TAG_MAJOR_VERSION == 34
-    "bleeding",
+    "bleeding", "tethered",
 #endif
-    "tethered", "severed", "antimagic",
+    "severed", "antimagic",
 #if TAG_MAJOR_VERSION == 34
     "fading_away", "preparing_resurrect",
 #endif
@@ -2063,9 +2085,12 @@ static const char *enchant_names[] =
 #endif
     "temporarily pacified",
 #if TAG_MAJOR_VERSION == 34
-    "withdrawn", "attached",
+    "withdrawn", "attached", "guardian_timer",
 #endif
-    "guardian_timer", "flight", "liquefying", "polar_vortex", "fake_abjuration",
+    "flight", "liquefying", "polar_vortex",
+#if TAG_MAJOR_VERSION == 34
+    "fake_abjuration",
+#endif
     "dazed", "mute", "blind", "dumb", "mad", "silver_corona", "recite timer",
     "inner_flame",
 #if TAG_MAJOR_VERSION == 34
@@ -2079,22 +2104,25 @@ static const char *enchant_names[] =
 #if TAG_MAJOR_VERSION == 34
     "ozocubus_armour",
 #endif
-    "wretched", "screamed", "rune_of_recall",
-    "injury bond", "drowning", "flayed", "haunting",
+    "wretched", "ability_cooldown", "rune_of_recall",
+    "injury bond",
+#if TAG_MAJOR_VERSION == 34
+    "drowning",
+#endif
+    "flayed", "haunting",
 #if TAG_MAJOR_VERSION == 34
     "retching",
 #endif
-    "weak", "dimension_anchor", "awaken vines",
+    "weak", "dimension_anchor",
 #if TAG_MAJOR_VERSION == 34
-    "control_winds", "wind_aided",
+     "awaken vines", "control_winds", "wind_aided", "summon_capped",
 #endif
-    "summon_capped",
     "toxic_radiance",
 #if TAG_MAJOR_VERSION == 34
     "grasping_roots_source",
 #endif
-    "grasping_roots",
-    "iood_charged", "fire_vuln", "polar_vortex_cooldown", "merfolk_avatar_song",
+    "constricted",
+    "spell_charged", "fire_vuln", "polar_vortex_cooldown", "merfolk_avatar_song",
     "barbs",
 #if TAG_MAJOR_VERSION == 34
     "building_charge",
@@ -2108,7 +2136,7 @@ static const char *enchant_names[] =
 #if TAG_MAJOR_VERSION == 34
     "ephemeral_infusion",
 #endif
-    "black_mark",
+    "sign_of_ruin",
 #if TAG_MAJOR_VERSION == 34
     "grand_avatar",
 #endif
@@ -2117,9 +2145,13 @@ static const char *enchant_names[] =
     "shroud",
 #endif
     "phantom_mirror", "bribed", "permabribed",
-    "corrosion", "gold_lust", "drained", "repel missiles",
+    "corrosion",
 #if TAG_MAJOR_VERSION == 34
-    "deflect missiles",
+    "gold_lust",
+#endif
+    "drained", "deflect_missiles",
+#if TAG_MAJOR_VERSION == 34
+    "deflect missiles old",
     "negative_vuln", "condensation_shield",
 #endif
     "resistant", "hexed",
@@ -2131,16 +2163,16 @@ static const char *enchant_names[] =
     "idealised", "bound_soul", "infestation",
     "stilling the winds", "thunder_ringed",
 #if TAG_MAJOR_VERSION == 34
-    "pinned_by_whirlwind", "vortex", "vortex_cooldown",
+    "pinned_by_whirlwind", "vortex", "vortex_cooldown", "vile_clutch",
 #endif
-    "vile_clutch", "waterlogged", "ring_of_flames",
+    "flooded", "ring_of_flames",
     "ring_chaos", "ring_mutation", "ring_fog", "ring_ice", "ring_neg",
     "ring_acid", "ring_miasma", "concentrate_venom", "fire_champion",
     "anguished",
 #if TAG_MAJOR_VERSION == 34
-    "simulacra",
+    "simulacra", "necrotising",
 #endif
-    "necrotizing", "glowing",
+     "glowing",
 #if TAG_MAJOR_VERSION == 34
     "pursuing",
 #endif
@@ -2151,6 +2183,15 @@ static const char *enchant_names[] =
     "rimeblight",
     "magnetised",
     "armed",
+    "misdirected", "changed appearance", "shadowless", "doubled_vigour",
+    "grapnel", "tempered", "hatching", "blinkitis", "chaos_laced", "vexed",
+    "deep_sleep", "drowsy",
+    "vampire_thrall", "pyrrhic_recollection", "clockwork_bee_cast",
+    "phalanx_barrier", "figment", "paradox-touched", "warding",
+    "diminished_spells", "orb_cooldown", "sunder_charge",
+    "exposed", "briar_cooldown", "stampeding",
+    "preparing_to_lurk", "phase_shift", "divine_shield",
+    "insubstantial", "mostly_harmless", "maybe_fake",
     "buggy", // NUM_ENCHANTMENTS
 };
 
@@ -2172,8 +2213,8 @@ enchant_type name_to_ench(const char *name)
     return ENCH_NONE;
 }
 
-mon_enchant::mon_enchant(enchant_type e, int deg, const actor* a,
-                         int dur, ench_aura_type is_aura)
+mon_enchant::mon_enchant(enchant_type e, const actor* a, int dur, int deg,
+                         ench_aura_type is_aura)
     : ench(e), degree(deg), duration(dur), maxduration(0), ench_is_aura(is_aura)
 {
     if (a)
@@ -2216,12 +2257,12 @@ void mon_enchant::merge_killer(kill_category k, mid_t m)
 void mon_enchant::cap_degree()
 {
     // Sickness & draining are not capped.
-    if (ench == ENCH_SICK || ench == ENCH_DRAINED)
+    if (ench == ENCH_SICK || ench == ENCH_DRAINED || ench == ENCH_DAZED)
         return;
 
     // Hard cap to simulate old enum behaviour, we should really throw this
     // out entirely.
-    const int max = (ench == ENCH_ABJ || ench == ENCH_FAKE_ABJURATION) ?
+    const int max = (ench == ENCH_SUMMON_TIMER) ?
             MAX_ENCH_DEGREE_ABJURATION : MAX_ENCH_DEGREE_DEFAULT;
     if (degree > max)
         degree = max;
@@ -2252,7 +2293,7 @@ killer_type mon_enchant::killer() const
 {
     return who == KC_YOU      ? KILL_YOU :
            who == KC_FRIENDLY ? KILL_MON
-                              : KILL_MISC;
+                              : KILL_NON_ACTOR;
 }
 
 int mon_enchant::kill_agent() const
@@ -2290,7 +2331,7 @@ int mon_enchant::calc_duration(const monster* mons,
     case ENCH_WEAK:
     case ENCH_INVIS:
     case ENCH_AGILE:
-    case ENCH_BLACK_MARK:
+    case ENCH_SIGN_OF_RUIN:
     case ENCH_RESISTANCE:
     case ENCH_IDEALISED:
     case ENCH_BOUND_SOUL:
@@ -2339,12 +2380,7 @@ int mon_enchant::calc_duration(const monster* mons,
         break;
     case ENCH_CORONA:
     case ENCH_SILVER_CORONA:
-        if (deg > 1)
-            cturn = 1000 * (deg - 1) / _mod_speed(200, mons->speed);
         cturn += 1000 / _mod_speed(100, mons->speed);
-        break;
-    case ENCH_SHORT_LIVED:
-        cturn = 1200 / _mod_speed(200, mons->speed);
         break;
     case ENCH_SLOWLY_DYING:
     {
@@ -2365,12 +2401,7 @@ int mon_enchant::calc_duration(const monster* mons,
         // Must be set by creature.
         return 0;
 
-    case ENCH_PORTAL_TIMER:
-        cturn = 30 * 10 / _mod_speed(10, mons->speed);
-        break;
-
-    case ENCH_FAKE_ABJURATION:
-    case ENCH_ABJ:
+    case ENCH_SUMMON_TIMER:
         // The duration is:
         // deg = 1     90 aut
         // deg = 2    180 aut
@@ -2395,12 +2426,10 @@ int mon_enchant::calc_duration(const monster* mons,
     case ENCH_SLEEP_WARY:
         cturn = 1000 / _mod_speed(50, mons->speed);
         break;
-    case ENCH_LIFE_TIMER:
-        cturn = 20 * (4 + random2(4)) / _mod_speed(10, mons->speed);
-        break;
     case ENCH_INNER_FLAME:
         return random_range(25, 35) * 10;
     case ENCH_BERSERK:
+    case ENCH_DOUBLED_VIGOUR:
         return (16 + random2avg(13, 2)) * 10;
     case ENCH_ROLLING:
         return random_range(10 * BASELINE_DELAY, 15 * BASELINE_DELAY);
@@ -2416,8 +2445,8 @@ int mon_enchant::calc_duration(const monster* mons,
     case ENCH_EMPOWERED_SPELLS:
         cturn = 35 * 10 / _mod_speed(10, mons->speed);
         break;
-    case ENCH_NECROTISE:
-        return 10;
+    case ENCH_PREPARING_TO_LURK:
+        return random_range(100, 500);
     case ENCH_RING_OF_THUNDER:
     case ENCH_RING_OF_FLAMES:
     case ENCH_RING_OF_CHAOS:
@@ -2460,4 +2489,19 @@ void mon_enchant::set_duration(const monster* mons, const mon_enchant *added)
 
     if (duration > maxduration)
         maxduration = duration;
+}
+
+// Converts a given summon duration category into a duration in aut (with random
+// fuzzing).
+int summ_dur(int degree)
+{
+    int aut = 0;
+
+    if (degree >= 6)
+        aut = 1000;
+    if (degree >= 5)
+        aut += 500;
+    aut += 100 * min(4, degree);
+
+    return fuzz_value(aut, 60, 40);
 }

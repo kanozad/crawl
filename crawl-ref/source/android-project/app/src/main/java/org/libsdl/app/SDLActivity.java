@@ -8,6 +8,7 @@ import java.util.Objects;
 
 import android.app.*;
 import android.content.*;
+import android.content.res.Resources;
 import android.text.InputType;
 import android.view.*;
 import android.view.inputmethod.BaseInputConnection;
@@ -69,10 +70,11 @@ public class SDLActivity extends AppCompatActivity {
     protected static int keyboardOption;
     protected static int extraKeyboardOption;
     protected static int keyboardSize;
+    protected static boolean fullScreen;
     protected static View mTextEdit;
     protected static boolean mScreenKeyboardShown;
-    protected static boolean mScreenExtraKeyboardShown;
     protected static ViewGroup mLayout;
+    protected static LinearLayout keyboardsLayout;
     protected static SDLClipboardHandler mClipboardHandler;
 
     // This is what SDL runs in. It invokes SDL_main(), eventually
@@ -147,8 +149,10 @@ public class SDLActivity extends AppCompatActivity {
         keyboardOption = 0;
         extraKeyboardOption = 0;
         keyboardSize = 0;
+        fullScreen = true;
         mTextEdit = null;
         mLayout = null;
+        keyboardsLayout = null;
         mClipboardHandler = null;
         mSDLThread = null;
         mExitCalledFromJava = false;
@@ -160,7 +164,6 @@ public class SDLActivity extends AppCompatActivity {
         mCurrentNativeState = NativeState.INIT;
         // CRAWL HACK: Custom keyboard
         mScreenKeyboardShown = false;
-        mScreenExtraKeyboardShown = false;
     }
 
     // Setup
@@ -232,28 +235,33 @@ public class SDLActivity extends AppCompatActivity {
         Log.i(TAG, "Extra keyboard option: " + extraKeyboardOption);
         keyboardSize = intent.getIntExtra("keyboard_size", 0);
         Log.i(TAG, "Extra keyboard option: " + keyboardSize);
+        fullScreen = intent.getBooleanExtra("full_screen", false);
+        Log.i(TAG, "Full screen: " + fullScreen);
 
         mLayout = new RelativeLayout(this);
+        mLayout.setFitsSystemWindows(true);
         mLayout.setBackgroundColor(getResources().getColor(R.color.black));
         mSurface = new SDLSurface(getApplication());
         mKeyboard = new DCSSKeyboard(this);
+        mKeyboard.setVisibility(View.INVISIBLE);
         mKeyboard.initKeyboard(keyboardOption, keyboardSize);
         mKeyboardExtra = new DCSSKeyboardExtra(this);
+        mKeyboardExtra.setVisibility(View.INVISIBLE);
         mKeyboardExtra.initKeyboard(extraKeyboardOption, keyboardSize);
 
         // Add the SDLSurface to the main layout aligned top
         RelativeLayout.LayoutParams sdlLParams = new RelativeLayout.LayoutParams(
-                RelativeLayout.LayoutParams.MATCH_PARENT, RelativeLayout.LayoutParams.WRAP_CONTENT);
+                RelativeLayout.LayoutParams.MATCH_PARENT, RelativeLayout.LayoutParams.MATCH_PARENT);
         sdlLParams.addRule(RelativeLayout.ALIGN_PARENT_TOP);
         mSurface.setLayoutParams(sdlLParams);
         mLayout.addView(mSurface);
 
         // Main keyboard at the bottom and extra keyboard at the top
-        LinearLayout keyboardsLayout = new LinearLayout(this);
+        keyboardsLayout = new LinearLayout(this);
         keyboardsLayout.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams extraKeyLParams = new LinearLayout.LayoutParams(
                 RelativeLayout.LayoutParams.MATCH_PARENT, RelativeLayout.LayoutParams.WRAP_CONTENT);
-        if (extraKeyboardOption == 3 || extraKeyboardOption == 4) {
+        if (extraKeyboardOption == 0 || extraKeyboardOption >= 3) {
             // Space between keyboards
             Space space = new Space(this);
             LinearLayout.LayoutParams spaceLParams = new LinearLayout.LayoutParams(
@@ -266,7 +274,7 @@ public class SDLActivity extends AppCompatActivity {
         }
         mKeyboardExtra.setLayoutParams(extraKeyLParams);
         keyboardsLayout.addView(mKeyboardExtra);
-        if (keyboardOption == 0 || keyboardOption == 1) {
+        if (keyboardOption == 1 || keyboardOption == 2) {
             LinearLayout.LayoutParams mainKeyLParams = new LinearLayout.LayoutParams(
                     RelativeLayout.LayoutParams.MATCH_PARENT, RelativeLayout.LayoutParams.WRAP_CONTENT);
             mKeyboard.setLayoutParams(mainKeyLParams);
@@ -280,45 +288,6 @@ public class SDLActivity extends AppCompatActivity {
         keyboardsLayout.setLayoutParams(keyLParams);
         mLayout.addView(keyboardsLayout);
         setContentView(mLayout);
-
-        // Calculate SDL Surface height
-        mLayout.addOnLayoutChangeListener(
-                (v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
-
-            if (mScreenKeyboardShown) {
-                if (mKeyboard.getVisibility() != View.VISIBLE || oldBottom != mLayout.getHeight()) {
-                    mKeyboard.setVisibility(View.VISIBLE);
-                    ViewGroup.LayoutParams lParams = mSurface.getLayoutParams();
-                    if (keyboardOption == 0) {
-                        lParams.height = mLayout.getHeight() - mKeyboard.getHeight();
-                    } else {
-                        lParams.height = mLayout.getHeight();
-                    }
-                    mSurface.setLayoutParams(lParams);
-                }
-            }
-            else {
-                if (mKeyboard.getVisibility() != View.INVISIBLE || oldBottom != mLayout.getHeight()) {
-                    mKeyboard.setVisibility(View.INVISIBLE);
-                    ViewGroup.LayoutParams lParams = mSurface.getLayoutParams();
-                    lParams.height = mLayout.getHeight();
-                    mSurface.setLayoutParams(lParams);
-                }
-            }
-
-            if (mScreenExtraKeyboardShown) {
-                mKeyboardExtra.setVisibility(View.VISIBLE);
-            } else {
-                mKeyboardExtra.setVisibility(View.INVISIBLE);
-            }
-
-            // Init the TextEdit
-            // Transfer the task to the main thread as a Runnable
-            // Delay the initialization if using the soft keyboard
-            if (keyboardOption != 2) {
-                mSingleton.commandHandler.post(new ShowTextInputTask(left, top, right, bottom));
-            }
-        });
         // CRAWL HACK: Custom keyboard (END)
 
         // Get filename from "Open with" of another application
@@ -362,9 +331,6 @@ public class SDLActivity extends AppCompatActivity {
         }
 
         SDLActivity.handleNativeState();
-
-        // CRAWL HACK: Force screen update
-        updateScreen();
     }
 
     @Override
@@ -376,10 +342,18 @@ public class SDLActivity extends AppCompatActivity {
            return;
         }
 
+        // CRAWL HACK: Full screen
+        // Once UI flags have been cleared (for example, by navigating away from the activity),
+        // your app needs to reset them if you want to hide the bars again
+        if (fullScreen) {
+            View decorView = getWindow().getDecorView();
+            int uiOptions = View.SYSTEM_UI_FLAG_FULLSCREEN;
+            decorView.setSystemUiVisibility(uiOptions);
+        }
+
         SDLActivity.mHasFocus = hasFocus;
         if (hasFocus) {
            mNextNativeState = NativeState.RESUMED;
-
         } else {
            mNextNativeState = NativeState.PAUSED;
         }
@@ -476,6 +450,14 @@ public class SDLActivity extends AppCompatActivity {
             }
             return true;
         }
+        // TV devices send DPAD_CENTER instead of ENTER
+        else if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                SDLActivity.onNativeKeyDown(KeyEvent.KEYCODE_ENTER);
+            } else {
+                SDLActivity.onNativeKeyUp(KeyEvent.KEYCODE_ENTER);
+            }
+        }
 
         // Ignore certain special keys so they're handled by Android
         if (keyCode == KeyEvent.KEYCODE_CAMERA ||
@@ -563,6 +545,7 @@ public class SDLActivity extends AppCompatActivity {
     static final int COMMAND_UNUSED = 2;
     static final int COMMAND_TEXTEDIT_HIDE = 3;
     static final int COMMAND_SET_KEEP_SCREEN_ON = 5;
+    static final int COMMAND_UPDATE_KEYBOARD_VISIBILITY = 10;
 
     protected static final int COMMAND_USER = 0x8000;
 
@@ -622,6 +605,33 @@ public class SDLActivity extends AppCompatActivity {
                         } else {
                             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                         }
+                    }
+                }
+                break;
+            }
+            case COMMAND_UPDATE_KEYBOARD_VISIBILITY:
+            {
+                Log.v(TAG, "command update keyboard visibility");
+                if (context instanceof Activity) {
+                    if (mScreenKeyboardShown && (keyboardOption == 1 || keyboardOption == 2)) {
+                        mKeyboard.setVisibility(View.VISIBLE);
+                    } else {
+                        mKeyboard.setVisibility(View.GONE);
+                    }
+                    if (mScreenKeyboardShown && extraKeyboardOption > 0) {
+                        mKeyboardExtra.setVisibility(View.VISIBLE);
+                    } else {
+                        mKeyboardExtra.setVisibility(View.GONE);
+                    }
+                    // Update SDL Surface heigh
+                    if (keyboardOption == 1) {
+                        ViewGroup.LayoutParams lParams = mSurface.getLayoutParams();
+                        if (mScreenKeyboardShown) {
+                            lParams.height = keyboardsLayout.getHeight() - mKeyboard.getHeight();
+                        } else {
+                            lParams.height = ViewGroup.LayoutParams.MATCH_PARENT;
+                        }
+                        mSurface.setLayoutParams(lParams);
                     }
                 }
                 break;
@@ -801,7 +811,7 @@ public class SDLActivity extends AppCompatActivity {
             mTextEdit.setVisibility(View.VISIBLE);
             mTextEdit.requestFocus();
 
-            if (keyboardOption == 2) {
+            if (keyboardOption == 3) {
                 InputMethodManager imm = (InputMethodManager) SDL.getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
                 imm.showSoftInput(mTextEdit, InputMethodManager.SHOW_IMPLICIT);
             }
@@ -817,48 +827,46 @@ public class SDLActivity extends AppCompatActivity {
      * This method is called by SDL using JNI.
      */
     public static boolean showTextInput(int x, int y, int w, int h) {
-        // CRAWL HACK: Task already created on layout update
-        return true;
         // Transfer the task to the main thread as a Runnable
-        //return mSingleton.commandHandler.post(new ShowTextInputTask(x, y, w, h));
+        return mSingleton.commandHandler.post(new ShowTextInputTask(x, y, w, h));
+    }
+
+    // CRAWL HACK: Function used to get the reference display size
+    // This method is called using JNI
+    public static int jniRefDisplaySize() {
+        int width = Resources.getSystem().getDisplayMetrics().widthPixels;
+        int height = Resources.getSystem().getDisplayMetrics().heightPixels;
+        return Math.min(width, height);
     }
 
     // CRAWL HACK: Function used to toggle the keyboard
     // This method is called using JNI
-    public static boolean jniKeyboardControl(boolean toggle) {
-        Log.i(TAG, "jniKeyboardControl. Toggle = " + toggle);
-        // Custom keyboards
-        if (extraKeyboardOption > 0 && !toggle) {
-            mScreenExtraKeyboardShown = true;
+    public static boolean jniKeyboardControl(int action) {
+        Log.i(TAG, "jniKeyboardControl. Action = " + action);
+        if (action == 0) { // Hide keyboard
+            mScreenKeyboardShown = false;
+        } else if (action == 1) { // Show keyboard
+            mScreenKeyboardShown = true;
+        } else if (action == 2) { // Toggle keyboard
+            mScreenKeyboardShown = !mScreenKeyboardShown;
         }
-        if (keyboardOption == 0 || keyboardOption == 1) {
-            if (toggle) {
-                mScreenKeyboardShown = !mScreenKeyboardShown;
-            } else {
-                mScreenKeyboardShown = true;
-            }
-            return mScreenKeyboardShown;
+        mSingleton.sendCommand(COMMAND_UPDATE_KEYBOARD_VISIBILITY, null);
+        // This function always shows the system keyboard, it can be hidden with the back key
+        if (keyboardOption == 3 && action > 0) {
+            mSingleton.commandHandler.post(new ShowTextInputTask((int)mSurface.getX(), (int)mSurface.getY(), mSurface.getWidth(), mSurface.getHeight()));
         }
-        // System keyboard
-        if (keyboardOption == 2) {
-            if (mTextEdit == null) {
-                mSingleton.commandHandler.post(new ShowTextInputTask((int)mSurface.getX(), (int)mSurface.getY(), mSurface.getWidth(), mSurface.getHeight()));
-            }
-            else if (mTextEdit.requestFocus()) {
-                InputMethodManager imm = (InputMethodManager) SDL.getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
-                imm.showSoftInput(mTextEdit, InputMethodManager.SHOW_IMPLICIT);
-                return true;
-            }
-        }
-        return false;
+        return mScreenKeyboardShown;
     }
 
     // CRAWL HACK: Function to force a screen update
     public static void updateScreen() {
-        SDLActivity.onNativeKeyDown(KeyEvent.KEYCODE_CTRL_LEFT);
-        SDLActivity.onNativeKeyDown(KeyEvent.KEYCODE_R);
-        SDLActivity.onNativeKeyUp(KeyEvent.KEYCODE_R);
-        SDLActivity.onNativeKeyUp(KeyEvent.KEYCODE_CTRL_LEFT);
+        final Handler handler = new Handler(Looper.getMainLooper());
+        handler.postDelayed(() -> {
+            SDLActivity.onNativeKeyDown(KeyEvent.KEYCODE_CTRL_LEFT);
+            SDLActivity.onNativeKeyDown(KeyEvent.KEYCODE_R);
+            SDLActivity.onNativeKeyUp(KeyEvent.KEYCODE_R);
+            SDLActivity.onNativeKeyUp(KeyEvent.KEYCODE_CTRL_LEFT);
+        }, 1000);
     }
 
     public static boolean isTextInputEvent(KeyEvent event) {
@@ -1243,6 +1251,8 @@ class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
 
     // CRAWL HACK: Long press as right click
     protected static long touchStart = 0L;
+    protected static float touchStartX = 0;
+    protected static float touchStartY = 0;
 
     // Startup
     public SDLSurface(Context context) {
@@ -1414,7 +1424,8 @@ class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
 
         SDLActivity.handleNativeState();
 
-        // CRAWL HACK: Force screen update
+        // CRAWL HACK: Update SDL Surface heigh
+        SDLActivity.mSingleton.sendCommand(SDLActivity.COMMAND_UPDATE_KEYBOARD_VISIBILITY, null);
         SDLActivity.updateScreen();
     }
 
@@ -1475,16 +1486,12 @@ class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
     @Override
     public boolean onTouch(View v, MotionEvent event) {
         /* Ref: http://developer.android.com/training/gestures/multi.html */
-        int touchDevId = event.getDeviceId();
         int pointerCount = event.getPointerCount();
         int action = event.getActionMasked();
-        int pointerFingerId;
         int mouseButton;
-        int i = -1;
-        float x,y,p;
 
         // !!! FIXME: dump this SDK check after 2.0.4 ships and require API14.
-        if (event.getSource() == InputDevice.SOURCE_MOUSE && SDLActivity.mSeparateMouseAndTouch) {
+        if (event.isFromSource(InputDevice.SOURCE_MOUSE) && SDLActivity.mSeparateMouseAndTouch) {
             if (Build.VERSION.SDK_INT < 14) {
                 mouseButton = 1; // all mouse buttons are the left button
             } else {
@@ -1494,13 +1501,22 @@ class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
                     mouseButton = 1;    // oh well.
                 }
             }
-            SDLActivity.onNativeMouse(mouseButton, action, event.getX(0), event.getY(0));
+            // CRAWL HACK: Fix touchpad scrolling
+            if (action == MotionEvent.ACTION_MOVE && mouseButton == 0) {
+                int historySize = event.getHistorySize();
+                if (historySize > 0) {
+                    float scroll = event.getY(0) - event.getHistoricalY(0, 0);
+                    SDLActivity.onNativeMouse(MotionEvent.BUTTON_PRIMARY, MotionEvent.ACTION_SCROLL, 0, scroll*0.1f);
+                }
+            } else {
+                SDLActivity.onNativeMouse(mouseButton, action, event.getX(0), event.getY(0));
+            }
         } else {
             switch(action) {
                 case MotionEvent.ACTION_MOVE:
 
                     // CRAWL HACK: Scroll with 2 fingers
-                    if (pointerCount == 2) {
+                    if (pointerCount > 1) {
                         int historySize = event.getHistorySize();
                         if (historySize > 0) {
                             float scroll0 = event.getY(0) - event.getHistoricalY(0, 0);
@@ -1525,15 +1541,23 @@ class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
                 // CRAWL HACK: Long press as right click
                 case MotionEvent.ACTION_DOWN:
                     touchStart = System.currentTimeMillis();
+                    touchStartX = event.getX();
+                    touchStartY = event.getY();
                     break;
 
                 // CRAWL HACK: Long press as right click
                 case MotionEvent.ACTION_UP:
                     if (!scrolling) {
-                        if (touchStart+500 > System.currentTimeMillis()) {
-                            SDLActivity.onNativeMouse(MotionEvent.BUTTON_PRIMARY, MotionEvent.ACTION_DOWN, event.getX(0), event.getY(0));
-                        } else {
-                            SDLActivity.onNativeMouse(MotionEvent.BUTTON_SECONDARY, MotionEvent.ACTION_DOWN, event.getX(0), event.getY(0));
+                        // Don't perform a click if the finger moved more than 1%
+                        float margin = Math.min(mWidth, mHeight) / 100;
+                        if (event.getX() + margin >= touchStartX && event.getX() - margin <= touchStartX &&
+                            event.getY() + margin >= touchStartY && event.getY() - margin <= touchStartY)
+                        {
+                            if (touchStart + 500 > System.currentTimeMillis()) {
+                                SDLActivity.onNativeMouse(MotionEvent.BUTTON_PRIMARY, MotionEvent.ACTION_DOWN, event.getX(0), event.getY(0));
+                            } else {
+                                SDLActivity.onNativeMouse(MotionEvent.BUTTON_SECONDARY, MotionEvent.ACTION_DOWN, event.getX(0), event.getY(0));
+                            }
                         }
                         SDLActivity.onNativeMouse(0, MotionEvent.ACTION_UP, event.getX(0), event.getY(0));
                     }
@@ -1611,7 +1635,7 @@ class DummyEdit extends View implements View.OnKeyListener {
     public DummyEdit(Context context, int keyboardOption) {
         super(context);
         // CRAWL HACK: Focusable=false disables the soft keyboard
-        if (keyboardOption != 2) {
+        if (keyboardOption != 3) {
             setFocusableInTouchMode(false);
             setFocusable(false);
         } else {

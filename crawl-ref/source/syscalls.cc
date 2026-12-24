@@ -51,7 +51,22 @@ Java_org_libsdl_app_SDLActivity_nativeSaveGame(
         save_game(false);
 }
 
-bool jni_keyboard_control(bool toggle)
+int jni_ref_display_size()
+{
+    JNIEnv *env = Android_JNI_GetEnv();
+    jclass sdlClass = env->FindClass("org/libsdl/app/SDLActivity");
+
+    if (!sdlClass)
+        return 0;
+
+    jmethodID mid =
+        env->GetStaticMethodID(sdlClass, "jniRefDisplaySize", "()I");
+    jint size = env->CallStaticIntMethod(sdlClass, mid);
+
+    return size;
+}
+
+bool jni_keyboard_control(int action)
 {
     JNIEnv *env = Android_JNI_GetEnv();
     jclass sdlClass = env->FindClass("org/libsdl/app/SDLActivity");
@@ -60,8 +75,8 @@ bool jni_keyboard_control(bool toggle)
         return false;
 
     jmethodID mid =
-        env->GetStaticMethodID(sdlClass, "jniKeyboardControl", "(Z)Z");
-    jboolean shown = env->CallStaticBooleanMethod(sdlClass, mid, toggle);
+        env->GetStaticMethodID(sdlClass, "jniKeyboardControl", "(I)Z");
+    jboolean shown = env->CallStaticBooleanMethod(sdlClass, mid, action);
 
     return shown;
 }
@@ -247,7 +262,7 @@ int fdatasync(int fd)
 
 // The old school way of doing short delays via low level I/O sync.
 // Good for systems like old versions of Solaris that don't have usleep.
-#ifdef NEED_USLEEP
+#ifndef CRAWL_HAVE_USLEEP
 
 # ifdef TARGET_OS_WINDOWS
 void usleep(unsigned long time)

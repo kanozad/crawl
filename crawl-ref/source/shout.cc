@@ -20,6 +20,7 @@
 #include "env.h"
 #include "exercise.h"
 #include "ghost.h"
+#include "god-passive.h"
 #include "hints.h"
 #include "item-status-flag-type.h"
 #include "jobs.h"
@@ -29,6 +30,7 @@
 #include "mon-behv.h"
 #include "mon-place.h"
 #include "mon-poly.h"
+#include "mon-tentacle.h"
 #include "prompt.h"
 #include "religion.h"
 #include "state.h"
@@ -38,13 +40,13 @@
 #include "viewchar.h"
 
 static noise_grid _noise_grid;
-static void _actor_apply_noise(actor *act,
-                               const coord_def &apparent_source,
-                               int noise_intensity_millis);
+static void _monster_apply_noise(monster *mons,
+                                 const coord_def &apparent_source,
+                                 int noise_intensity_millis);
 
 /// By default, what database lookup key corresponds to each shout type?
 static const map<shout_type, string> default_msg_keys = {
-    { S_SILENT,         "" },
+    { S_SILENT,         "__SILENT" }, // this needs a key to allow forced sounds
     { S_SHOUT,          "__SHOUT" },
     { S_BARK,           "__BARK" },
     { S_HOWL,           "__HOWL" },
@@ -69,7 +71,49 @@ static const map<shout_type, string> default_msg_keys = {
     { S_LOUD_ROAR,      "__LOUD_ROAR" },
     { S_RUSTLE,         "__RUSTLE" },
     { S_SQUEAK,         "__SQUEAK" },
+    { S_CAW,            "__CAW" },
+    { S_LAUGH,          "__LAUGH" },
 };
+
+string get_says_type(shout_type shout)
+{
+    const string key = lookup(default_msg_keys, shout, "__BUGGY");
+
+    if (key == "__BUGGY")
+        return "buggily says";
+
+    string message = getShoutString(key, " says");
+
+    if (message.empty())
+    {
+        message = "says";
+        msg::streams(MSGCH_DIAGNOSTICS)
+            << "No says entry for default shout type '"
+            << key << "'" << endl;
+    }
+
+    return message;
+}
+
+string get_speaking_type(shout_type shout)
+{
+    const string key = lookup(default_msg_keys, shout, "__BUGGY");
+
+    if (key == "__BUGGY")
+        return "buggily speaking";
+
+    string message = getShoutString(key, " speaking");
+
+    if (message.empty())
+    {
+        message = "speaking";
+        msg::streams(MSGCH_DIAGNOSTICS)
+            << "No speaking entry for default shout type '"
+            << key << "'" << endl;
+    }
+
+    return message;
+}
 
 /**
  * What's the appropriate DB lookup key for a given monster's shouts?
@@ -136,7 +180,7 @@ bool monster_attempt_shout(monster &mon)
         return false;
     }
 
-    monster_shout(&mon, shout);
+    monster_shout(mon, shout);
     return true;
 }
 
@@ -145,36 +189,36 @@ bool monster_attempt_shout(monster &mon)
  * Have a monster perform a specific shout.
  *
  * @param mons      The monster in question.
- *                  TODO: use a reference, not a pointer
  * @param shout    The shout_type to use.
  */
-void monster_shout(monster* mons, int shout)
+void monster_shout(monster &mons, int shout)
 {
     shout_type s_type = static_cast<shout_type>(shout);
-    mon_acting mact(mons);
+    mon_acting mact(&mons);
 
     // less specific, more specific.
     const string default_msg_key
-        = mons->type == MONS_PLAYER_GHOST ?
+        = mons.type == MONS_PLAYER_GHOST ?
                  "player ghost" :
                  lookup(default_msg_keys, s_type, "__BUGGY");
-    const string key = _shout_key(*mons);
+    const string key = _shout_key(mons);
 
     // Now that we have the message key, get a random verb and noise level
     // for pandemonium lords.
     if (s_type == S_DEMON_TAUNT)
-        s_type = mons_shouts(mons->type, true);
+        s_type = mons_shouts(mons.type, true);
 
     // Tries to find an entry for "name seen" or "name unseen",
     // and if no such entry exists then looks simply for "name".
-    const string suffix = you.can_see(*mons) ? " seen" : " unseen";
+    const bool seen = you.can_see(mons);
+    const string suffix = seen ? " seen" : " unseen";
     string message = getShoutString(key, suffix);
 
     if (message == "__DEFAULT" || message == "__NEXT")
         message = getShoutString(default_msg_key, suffix);
     else if (message.empty())
     {
-        char mchar = mons_base_char(mons->type);
+        char32_t mchar = mons_base_char(mons.type);
 
         // See if there's a shout for all monsters using the
         // same glyph/symbol
@@ -184,7 +228,7 @@ void monster_shout(monster* mons, int shout)
         if (isaupper(mchar))
             glyph_key += "cap-";
 
-        glyph_key += mchar;
+        glyph_key += stringize_glyph(mchar);
         glyph_key += "'";
         message = getShoutString(glyph_key, suffix);
 
@@ -224,26 +268,38 @@ void monster_shout(monster* mons, int shout)
 
         strip_channel_prefix(message, channel);
 
-        if (channel != MSGCH_TALK_VISUAL || you.can_see(*mons))
+        if (channel != MSGCH_TALK_VISUAL || seen)
         {
-            // Otherwise it can move away with no feedback.
-            if (you.can_see(*mons))
-            {
-                if (!(mons->flags & MF_WAS_IN_VIEW))
-                    handle_seen_interrupt(mons);
-                seen_monster(mons);
-            }
-
-            message = do_mon_str_replacements(message, *mons, s_type);
+            message = do_mon_str_replacements(message, mons, s_type);
             msg::streams(channel) << message << endl;
         }
     }
 
     const int  noise_level = get_shout_noise_level(s_type);
-    const bool heard       = noisy(noise_level, mons->pos(), mons->mid);
+    const bool heard       = noisy(noise_level, mons.pos(), mons.mid);
 
-    if (crawl_state.game_is_hints() && (heard || you.can_see(*mons)))
-        learned_something_new(HINT_MONSTER_SHOUT, mons->pos());
+    if (crawl_state.game_is_hints() && (heard || you.can_see(mons)))
+        learned_something_new(HINT_MONSTER_SHOUT, mons.pos());
+}
+
+int monster_perception(monster* mons)
+{
+    if (!you.visible_to(mons))
+        return 5;
+
+    return monster_perception(mons->get_hit_dice(), mons_intel(*mons), mons->asleep());
+}
+
+int monster_perception(int HD, mon_intel_type intel, bool is_asleep)
+{
+    // Intelligent monsters are better at noticing the player, and those who are
+    // awake are significantly moreso.
+    static const int intel_factor[] = {15, 20, 30};
+    const int perc_mult = intel_factor[intel] + (!is_asleep ? 15 : 0);
+    const int perc = (5 + HD * 3 / 2) * perc_mult / 20;
+
+    // Very low HD enemies still have a minimum perception.
+    return max(12, perc);
 }
 
 bool check_awaken(monster* mons, int stealth)
@@ -253,9 +309,9 @@ bool check_awaken(monster* mons, int stealth)
     if (!mons->see_cell(you.pos()))
         return false;
 
-    // Monsters put to sleep by ensorcelled hibernation will sleep
-    // at least one turn.
-    if (mons_just_slept(*mons))
+    // Monsters forcibly put to sleep should never wake up of their own accord
+    // until it wears off.
+    if (mons_is_deep_asleep(*mons))
         return false;
 
     // Berserkers aren't really concerned about stealth.
@@ -267,44 +323,9 @@ bool check_awaken(monster* mons, int stealth)
         return true;
 
 
-    int mons_perc = 10 + (mons_intel(*mons) * 4) + mons->get_hit_dice();
+    int mons_perc = monster_perception(mons);
 
-    bool unnatural_stealthy = false; // "stealthy" only because of invisibility?
-
-    // Critters that are wandering but still have MHITYOU as their foe are
-    // still actively on guard for the player, even if they can't see you.
-    // Give them a large bonus -- handle_behaviour() will nuke 'foe' after
-    // a while, removing this bonus.
-    if (mons_is_wandering(*mons) && mons->foe == MHITYOU)
-        mons_perc += 15;
-
-    if (!you.visible_to(mons))
-    {
-        mons_perc -= 75;
-        unnatural_stealthy = true;
-    }
-
-    if (mons->asleep())
-    {
-        if (mons->holiness() & MH_NATURAL)
-        {
-            // Monster is "hibernating"... reduce chance of waking.
-            if (mons->has_ench(ENCH_SLEEP_WARY))
-                mons_perc -= 10;
-        }
-        else // unnatural creature
-        {
-            // Unnatural monsters don't actually "sleep", they just
-            // haven't noticed an intruder yet... we'll assume that
-            // they're diligently on guard.
-            mons_perc += 10;
-        }
-    }
-
-    if (mons_perc < 4)
-        mons_perc = 4;
-
-    if (x_chance_in_y(mons_perc + 1, stealth))
+    if (x_chance_in_y(mons_perc, stealth))
         return true; // Oops, the monster wakes up!
 
     // You didn't wake the monster!
@@ -313,7 +334,7 @@ bool check_awaken(monster* mons, int stealth)
         && !mons->neutral() // include pacified monsters
         && mons_class_gives_xp(mons->type))
     {
-        practise_sneaking(unnatural_stealthy);
+        practise_sneaking();
     }
 
     return false;
@@ -410,8 +431,7 @@ void noisy_equipment(const item_def &weapon)
 
     if (is_unrandom_artefact(weapon))
     {
-        string name = weapon.name(DESC_PLAIN, false, true, false, false,
-                                  ISFLAG_IDENT_MASK);
+        string name = weapon.name(DESC_QUALNAME, false, true, false, false);
         msg = getSpeakString(name);
         if (msg == "NONE")
             return;
@@ -427,10 +447,17 @@ void noisy_equipment(const item_def &weapon)
 static bool _follows_orders(monster* mon)
 {
     return mon->friendly()
-           && mon->type != MONS_BALLISTOMYCETE_SPORE
            && !mon->berserk_or_frenzied()
-           && !mons_is_conjured(mon->type)
-           && !mon->has_ench(ENCH_HAUNTING);
+           && !mon->is_peripheral()
+           // Tentacles don't follow orders. Removing this won't make orders
+           // work without further effort, because the tentacle code ignores
+           // the monster's foe and other such behavioural state.
+           && !mons_is_tentacle_or_tentacle_segment(mon->type)
+           // Inactive clockwork bees can't do anything.
+           && mon->type != MONS_CLOCKWORK_BEE_INACTIVE
+           && mon->type != MONS_MANNEQUIN
+           && !mon->has_ench(ENCH_HAUNTING)
+           && !mon->has_ench(ENCH_VEXED);
 }
 
 // Sets foe target of friendly monsters.
@@ -488,10 +515,17 @@ static void _set_allies_withdraw(const coord_def &target)
     }
 }
 
-/// Does the player have a 'previous target' to issue targeting orders at?
-static bool _can_target_prev()
+static bool _have_orderable_allies()
 {
-    return !(you.prev_targ == MHITNOT || you.prev_targ == MHITYOU);
+    for (monster_near_iterator mi(you.pos()); mi; ++mi)
+        if (_follows_orders(*mi))
+            return true;
+    return false;
+}
+
+static bool _can_order()
+{
+    return !you.berserk() && !you.confused() && _have_orderable_allies();
 }
 
 /// Prompt the player to issue orders. Returns the key pressed.
@@ -505,17 +539,9 @@ static int _issue_orders_prompt()
         mprf(" t - %s!", cap_shout.c_str());
     }
 
-    if (!you.berserk() && !you.confused())
+    if (_can_order())
     {
-        string previous;
-        if (_can_target_prev())
-        {
-            const monster* target = &env.mons[you.prev_targ];
-            if (target->alive() && you.can_see(*target))
-                previous = "   p - Attack previous target.";
-        }
-
-        mprf("Orders for allies: a - Attack new target.%s", previous.c_str());
+        mpr("Orders for allies: a - Attack new target.");
         mpr("                   r - Retreat!             s - Stop attacking.");
         mpr("                   g - Guard the area.      f - Follow me.");
     }
@@ -550,7 +576,7 @@ static bool _allies_can_see(const monster &mon)
  */
 static bool _issue_order(int keyn, int &mons_targd)
 {
-    if (you.berserk() || you.confused())
+    if (!_can_order())
     {
         canned_msg(MSG_OK);
         return false;
@@ -571,33 +597,13 @@ static bool _issue_order(int keyn, int &mons_targd)
                 mpr("Stop fighting!");
             break;
 
-        case 'w':
         case 'g':
             mpr("Guard this area!");
             mons_targd = MHITNOT;
             _set_allies_patrol_point();
             break;
 
-        case 'p':
-
-            if (_can_target_prev())
-            {
-                mons_targd = you.prev_targ;
-                break;
-            }
-
-            // fall through
         case 'a':
-            if (env.sanctuary_time > 0)
-            {
-                if (!yesno("An ally attacking under your orders might violate "
-                           "sanctuary; order anyway?", false, 'n'))
-                {
-                    canned_msg(MSG_OK);
-                    return false;
-                }
-            }
-
         {
             direction_chooser_args args;
             args.restricts = DIR_TARGET;
@@ -620,7 +626,7 @@ static bool _issue_order(int keyn, int &mons_targd)
             }
 
             const monster* m = monster_at(targ.target);
-            if (!m || !you.can_see(*m))
+            if (!m || !you.aware_of(*m))
             {
                 canned_msg(MSG_NOTHING_THERE);
                 return false;
@@ -642,7 +648,7 @@ static bool _issue_order(int keyn, int &mons_targd)
         {
             direction_chooser_args args;
             args.restricts = DIR_TARGET;
-            args.mode = TARG_ANY;
+            args.mode = TARG_NON_ACTOR;
             args.needs_path = false;
             args.top_prompt = "Retreat in which direction?";
             dist targ;
@@ -736,8 +742,8 @@ void issue_orders()
 
     you.turn_is_over = true;
     you.pet_target = mons_targd;
-    // Allow patrolling for "Stop fighting!" and "Wait here!"
-    _set_friendly_foes(keyn == 's' || keyn == 'w');
+    // Allow patrolling for "Stop fighting!"
+    _set_friendly_foes(keyn == 's');
 
     if (mons_targd != MHITNOT && mons_targd != MHITYOU)
     {
@@ -747,31 +753,31 @@ void issue_orders()
 }
 
 /**
- * Make the player yell, either at a monster or at nothing in particular.
+ * Make the player yell, either at a monster, themselves, or at nothing in particular.
  *
- * @mon     The monster to yell at; may be null.
+ * @target     The target to yell at; may be null.
  */
-void yell(const actor* mon)
+void yell(const actor* target)
 {
     ASSERT(!crawl_state.game_is_arena());
 
-    const string shout_verb = you.shout_verb(mon != nullptr);
+    const string shout_verb = you.shout_verb(target != nullptr);
     const int noise_level = you.shout_volume();
 
     if (you.cannot_speak())
     {
-        if (mon)
+        if (target)
         {
-            if (you.paralysed() || you.duration[DUR_WATER_HOLD])
+            if (silenced(you.pos()))
             {
-                mprf("You feel a strong urge to %s, but "
-                     "you are unable to make a sound!",
-                     shout_verb.c_str());
+                mprf("You feel %s rip itself from your throat, "
+                     "but you make no sound!",
+                     article_a(shout_verb).c_str());
             }
             else
             {
-                mprf("You feel a %s rip itself from your throat, "
-                     "but you make no sound!",
+                mprf("You feel a strong urge to %s, but "
+                     "you are unable to make a sound!",
                      shout_verb.c_str());
             }
         }
@@ -781,12 +787,13 @@ void yell(const actor* mon)
         return;
     }
 
-    if (mon)
+    if (target)
     {
         mprf("You %s%s at %s!",
              shout_verb.c_str(),
              you.duration[DUR_RECITE] ? " your recitation" : "",
-             mon->name(DESC_THE).c_str());
+             target && target->is_player() ? "yourself"
+                                           : target->name(DESC_THE).c_str());
     }
     else
     {
@@ -832,9 +839,14 @@ bool noisy(int original_loudness, const coord_def& where,
         ambient < 0 ? original_loudness + random2avg(abs(ambient), 3)
                     : original_loudness - random2avg(abs(ambient), 3);
 
-    const int adj_loudness = ((you.has_mutation(MUT_NOISE_DAMPENING)
-                               || player_equip_unrand(UNRAND_THIEF))
-                && you.see_cell(where)) ? div_rand_round(loudness, 2) : loudness;
+    int adj_loudness = loudness;
+    if (you.see_cell(where))
+    {
+        if (have_passive(passive_t::dampen_noise))
+            adj_loudness = div_rand_round(adj_loudness, 2);
+        if (you.unrand_equipped(UNRAND_THIEF))
+            adj_loudness = div_rand_round(adj_loudness, 2);
+    }
 
     dprf(DIAG_NOISE, "Noise %d (orig: %d; ambient: %d) at pos(%d,%d)",
          adj_loudness, original_loudness, ambient, where.x, where.y);
@@ -1104,43 +1116,30 @@ void noise_grid::apply_noise_effects(const coord_def &pos,
 
     if (you.pos() == pos)
     {
-        // The bizarre arrangement of those code into two functions that each
-        // check whether the actor is the player, but work at different types,
-        // probably ought to be refactored. I put the noise updating code here
-        // because the type is correct here.
-
-        _actor_apply_noise(&you, noise.noise_source,
-                           noise_intensity_millis);
-
-        // The next bit stores noise heard at the player's position for
+        // This stores noise heard at the player's position for
         // display in the HUD. A more interesting (and much more complicated)
         // way of doing this might be to sample from the noise grid at
         // selected distances from the player. Dealing with terrain is a bit
         // nightmarish for this alternative, though, so I'm going to keep it
         // simple.
-        you.los_noise_level = you.asleep()
-                            // noise may awaken the player but this should be
-                            // dealt with in `_actor_apply_noise`. We want only
-                            // noises after awakening (or the awakening noise)
-                            // to be shown.
-                            ? 0
-                            : max(you.los_noise_level, noise_intensity_millis);
-        ++affected_actor_count;
+        you.los_noise_level = max(you.los_noise_level, noise_intensity_millis);
     }
 
     if (monster *mons = monster_at(pos))
     {
         if (mons->alive()
-            && !mons_just_slept(*mons)
+            && !mons_is_deep_asleep(*mons)
             && mons->mid != noise.noise_producer_mid)
         {
             const coord_def perceived_position =
                 noise_perceived_position(mons, pos, noise);
-            _actor_apply_noise(mons, perceived_position,
-                               noise_intensity_millis);
+            _monster_apply_noise(mons, perceived_position,
+                                 noise_intensity_millis);
             ++affected_actor_count;
         }
     }
+
+    alert_lurker_at(pos, true);
 }
 
 // Given an actor at affected_pos and a given noise, calculates where
@@ -1328,9 +1327,9 @@ void noise_grid::dump_noise_grid(const string &filename) const
 }
 #endif
 
-static void _actor_apply_noise(actor *act,
-                               const coord_def &apparent_source,
-                               int noise_intensity_millis)
+static void _monster_apply_noise(monster *mons,
+                                 const coord_def &apparent_source,
+                                 int noise_intensity_millis)
 {
 #ifdef DEBUG_NOISE_PROPAGATION
     dprf(DIAG_NOISE, "[NOISE] Actor %s (%d,%d) perceives noise (%d) "
@@ -1342,34 +1341,26 @@ static void _actor_apply_noise(actor *act,
          noise.noise_source.x, noise.noise_source.y,
          grid_distance(act->pos(), noise.noise_source),
          noise_travel_distance);
+#else
+    UNUSED(noise_intensity_millis);
 #endif
 
-    const bool player = act->is_player();
-    if (player)
-    {
-        const int loudness = div_rand_round(noise_intensity_millis, 1000);
-        act->check_awaken(loudness);
-    }
+    // If the perceived noise came from within the player's LOS, any
+    // monster that hears it will have a chance to guess that the
+    // noise was triggered by the player, depending on how close it was to
+    // the player. This happens independently of actual noise source.
+    //
+    // The probability is calculated as p(x) = (-90/R)x + 100, which is
+    // linear from p(0) = 100 to p(R) = 10. This replaces a version that
+    // was 100% from 0 to 3, and 0% outward.
+    //
+    // behaviour around the old breakpoint for R=8: p(3) = 66, p(4) = 55.
+
+    const int player_distance = grid_distance(apparent_source, you.pos());
+    const int alert_prob = max(player_distance * -90 / LOS_RADIUS + 100, 0);
+
+    if (x_chance_in_y(alert_prob, 100))
+        behaviour_event(mons, ME_ALERT, &you, apparent_source); // shout + set you as foe
     else
-    {
-        monster *mons = act->as_monster();
-        // If the perceived noise came from within the player's LOS, any
-        // monster that hears it will have a chance to guess that the
-        // noise was triggered by the player, depending on how close it was to
-        // the player. This happens independently of actual noise source.
-        //
-        // The probability is calculated as p(x) = (-90/R)x + 100, which is
-        // linear from p(0) = 100 to p(R) = 10. This replaces a version that
-        // was 100% from 0 to 3, and 0% outward.
-        //
-        // behaviour around the old breakpoint for R=8: p(3) = 66, p(4) = 55.
-
-        const int player_distance = grid_distance(apparent_source, you.pos());
-        const int alert_prob = max(player_distance * -90 / LOS_RADIUS + 100, 0);
-
-        if (x_chance_in_y(alert_prob, 100))
-            behaviour_event(mons, ME_ALERT, &you, apparent_source); // shout + set you as foe
-        else
-            behaviour_event(mons, ME_DISTURB, 0, apparent_source); // wake
-    }
+        behaviour_event(mons, ME_DISTURB, 0, apparent_source); // wake
 }

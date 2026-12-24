@@ -6,6 +6,7 @@
 #
 ###############################################################################
 
+: crawl_require("dlua/vault.lua")
 : crawl_require("dlua/layout/zonify.lua")
 : crawl_require("dlua/layout/theme.lua")
 : crawl_require("dlua/layout/minimum_map_area.lua")
@@ -50,10 +51,6 @@
             mapgrd[x][y] = glyph
 
             apply_circle(x, y, 4, 1, 1, 1, make_floor)
-
-            if in_slime then
-                apply_circle(x, y, 8, 2, 1, 1, make_floor)
-            end
 
             if elevator and glyph == '}' then
                 mapgrd[x + 1][y] = '{'
@@ -874,6 +871,9 @@ TAGS:   overwritable layout allow_dup unrand layout_type_open_caves
         if you.at_branch_bottom() then
             iterations = 600 + crawl.random2(600)
             connected = true
+        elseif you.in_branch("slime") then
+            iterations = 350 + crawl.random2(250)
+            connected = true
         else
             iterations = 100 + crawl.random2(500)
         end
@@ -1307,10 +1307,7 @@ TAGS:   no_rotate no_vmirror no_hmirror
 validate {{
     return minimum_map_area.is_map_big_enough(_G, minimum_map_area.DIVISIONS)
 }}
-KFEAT:   G = metal_statue
-COLOUR:  G : cyan
-TILE:    G = dngn_statue_iron_golem
-: set_feature_name("metal_statue", "iron statue")
+: vault_metal_statue_setup(_G, "G", "iron statue")
 MAP
 ENDMAP
 

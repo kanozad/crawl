@@ -2,9 +2,6 @@
 
 """
 Generate species-data.h, aptitudes.h, species-groups.h, and species-type.h
-
-Works with both Python 2 & 3. If that changes, update how the Makefile calls
-this.
 """
 
 from __future__ import print_function
@@ -22,11 +19,7 @@ else:
 
 import yaml  # pip install pyyaml
 
-def quote_or_nullptr(key, d):
-    if key in d:
-        return quote(d[key])
-    else:
-        return 'nullptr'
+from genutil import *
 
 class Species(MutableMapping):
     """Parser for YAML definition files.
@@ -42,7 +35,8 @@ class Species(MutableMapping):
             'undead_type', 'size', 'str', 'int', 'dex', 'levelup_stats',
             'levelup_stat_frequency', 'recommended_jobs', 'recommended_weapons',
             'difficulty', 'difficulty_priority', 'create_enum', 'walking_verb',
-            'altar_action', 'mutations', 'child_name', 'orc_name'}
+            'altar_action', 'mutations', 'child_name', 'orc_name',
+            'orcification_msg'}
 
     def __init__(self, yaml_dict):
         self.backing_dict = dict()
@@ -69,11 +63,15 @@ class Species(MutableMapping):
             return
         if not weapons:
             weapons = list(ALL_WEAPON_SKILLS)
-            weapons.remove('SK_SHORT_BLADES')
-            weapons.remove('SK_UNARMED_COMBAT')
-        self.backing_dict['recommended_weapons'] = ', '.join(
-                        validate_string(weap, 'Weapon Skill', 'SK_[A-Z_]+')
-                                                        for weap in weapons)
+            weapons.remove('short blades')
+            weapons.remove('unarmed combat')
+        out = []
+        for weap in weapons:
+            if weap.lower() == "maces and flails":
+                weap = "maces flails"
+            out.append(enumify(validate_string(weap, 'Weapon Skill',
+                                          '[A-Za-z_ ]+'), SKILL_ENUM))
+        self.backing_dict['recommended_weapons'] = ", ".join(out)
 
     def print_unknown_warnings(self, s):
         for key in s:
@@ -127,7 +125,7 @@ class Species(MutableMapping):
         self['wl'] = validate_int_range(s['aptitudes']['wl'], 'wl', 0, 20)
         self['aptitudes'] = aptitudes(s['aptitudes'])
         self['habitat'] = 'HT_LAND' if not s.get('can_swim') else 'HT_WATER'
-        self['undead'] = undead_type(s.get('undead_type', 'US_ALIVE'))
+        self['undead'] = undead_type(s.get('undead_type', 'alive'))
         self['size'] = size(s.get('size', 'medium'))
         self['str'] = validate_int_range(s['str'], 'str', 1, 100)
         self['int'] = validate_int_range(s['int'], 'int', 1, 100)
@@ -150,6 +148,7 @@ class Species(MutableMapping):
         self['altar_action'] = quote_or_nullptr('altar_action', s)
         self['child_name']   = quote_or_nullptr('child_name', s)
         self['orc_name']     = quote_or_nullptr('orc_name', s)
+        self['orcification_msg'] = quote_or_nullptr('orcification_msg', s)
 
         if 'TAG_MAJOR_VERSION' in s:
             self['tag_major_version_opener'] = (
@@ -161,18 +160,17 @@ class Species(MutableMapping):
         self.print_unknown_warnings(s)
 
 SpeciesGroup = collections.namedtuple('SpeciesGroup',
-                                            ['position', 'width', 'species'])
+                                            ['position', 'species'])
 SpeciesGroupEntry = collections.namedtuple('SpeciesGroupEntry',
                                             ['priority', 'enum'])
 SPECIES_GROUPS_TEMPLATE = collections.OrderedDict()
-SPECIES_GROUPS_TEMPLATE['Simple'] = SpeciesGroup('coord_def(0, 0)', '50', [])
-SPECIES_GROUPS_TEMPLATE['Intermediate'] = SpeciesGroup('coord_def(1, 0)', '20', [])
-SPECIES_GROUPS_TEMPLATE['Advanced'] = SpeciesGroup('coord_def(2, 0)', '20', [])
+SPECIES_GROUPS_TEMPLATE['Simple'] = SpeciesGroup('coord_def(0, 0)', [])
+SPECIES_GROUPS_TEMPLATE['Intermediate'] = SpeciesGroup('coord_def(1, 0)', [])
+SPECIES_GROUPS_TEMPLATE['Advanced'] = SpeciesGroup('coord_def(2, 0)', [])
 SPECIES_GROUP_TEMPLATE = """
     {{
         "{name}",
         {position},
-        {width},
         {{ {species} }}
     }},
 """
@@ -180,53 +178,28 @@ ALL_APTITUDES = ('fighting', 'short_blades', 'long_blades', 'axes',
     'maces_and_flails', 'polearms', 'staves', 'ranged weapons',
     'throwing', 'armour', 'dodging', 'stealth', 'shields', 'unarmed_combat',
     'spellcasting', 'conjurations', 'hexes', 'summoning',
-    'necromancy', 'translocations', 'fire_magic',
+    'necromancy', 'forgecraft', 'translocations', 'fire_magic',
     'ice_magic', 'air_magic', 'earth_magic', 'alchemy', 'invocations',
     'evocations', 'shapeshifting')
-UNDEAD_TYPES = ('US_ALIVE', 'US_UNDEAD', 'US_SEMI_UNDEAD')
+UNDEAD_TYPES = ('alive', 'undead', 'semi_undead')
 SIZES = ('SIZE_TINY', 'SIZE_LITTLE', 'SIZE_SMALL', 'SIZE_MEDIUM', 'SIZE_LARGE',
     'SIZE_GIANT')
 ALL_STATS = ('str', 'int', 'dex')
-ALL_WEAPON_SKILLS = ('SK_SHORT_BLADES', 'SK_LONG_BLADES', 'SK_AXES',
-    'SK_MACES_FLAILS', 'SK_POLEARMS', 'SK_STAVES', 'SK_RANGED_WEAPONS', 'SK_UNARMED_COMBAT')
+ALL_WEAPON_SKILLS = ('short blades', 'long blades', 'axes',
+    'maces and flails', 'polearms', 'staves', 'unarmed combat')
 
-ALL_SPECIES_FLAGS = {'SPF_NO_HAIR', 'SPF_DRACONIAN', 'SPF_SMALL_TORSO',
-    'SPF_NO_BONES', 'SPF_BARDING'}
+ALL_SPECIES_FLAGS = {'draconian', 'no_hair', 'no_bones',
+    'small_torso', 'barding', 'no_feet',
+    'no_blood', 'no_ears'}
+
+JOB_ENUM = 'JOB'
+UNDEAD_TYPE_ENUM = 'US'
+SPECIES_FLAG_ENUM = 'SPF'
+SKILL_ENUM = 'SK'
 
 def recommended_jobs(jobs):
-    return ', '.join(validate_string(job, 'Job', 'JOB_[A-Z_]+') for job in jobs)
-
-
-def validate_string(val, name, pattern):
-    '''
-    Validate a string.
-
-    Note that re.match anchors to the start of the string, so you don't need to
-    prefix the pattern with '^'. But it doesn't require matching to the end, so
-    you'll probably want to suffix '$'.
-    '''
-    if not isinstance(val, str):
-        raise ValueError('%s isn\'t a string' % name)
-    if re.match(pattern, val):
-        return val
-    else:
-        raise ValueError('%s doesn\'t match pattern %s' % (val, pattern))
-    return val
-
-
-def validate_bool(val, name):
-    '''Validate a boolean.'''
-    if not isinstance(val, bool):
-        raise ValueError('%s isn\'t a boolean' % name)
-    return val
-
-
-def validate_int_range(val, name, min, max):
-    if not isinstance(val, int):
-        raise ValueError('%s isn\'t an integer' % name)
-    if not min <= val <= max:
-        raise ValueError('%s isn\'t between %s and %s' % (name, min, max))
-    return val
+    return ', '.join(enumify(validate_string(job, 'Job', '[A-Za-z_ ]+'),
+                             JOB_ENUM) for job in jobs)
 
 
 def size(size):
@@ -237,21 +210,13 @@ def size(size):
     return val
 
 
-def enumify(s):
-    return s.replace(' ', '_').upper()
-
-def quote(s):
-    if not isinstance(s, str):
-        raise ValueError('Expected a string but got %s' % repr(s))
-    return '"%s"' % s
-
 def species_flags(flags):
     global ALL_SPECIES_FLAGS
     out = set()
     for f in flags:
         if f not in ALL_SPECIES_FLAGS:
             raise ValueError("Unknown species flag %s" % f)
-        out.add(f)
+        out.add(enumify(f, SPECIES_FLAG_ENUM))
     if not out:
         out.add('SPF_NONE')
     return ' | '.join(out)
@@ -260,7 +225,7 @@ def species_flags(flags):
 def undead_type(type):
     if type not in UNDEAD_TYPES:
         raise ValueError('Unknown undead type %s' % type)
-    return type
+    return enumify(type, UNDEAD_TYPE_ENUM)
 
 
 def levelup_stats(stats):
@@ -280,19 +245,6 @@ def levelup_stats(stats):
     else:
         return make_list(', '.join("STAT_%s" % s.upper() for s in stats))
 
-global LIST_TEMPLATE
-LIST_TEMPLATE = """    {{ {list} }}"""
-
-def empty_set(typ):
-    return "    set<%s>()" % typ
-
-def make_list(list_str):
-    global LIST_TEMPLATE
-    #TODO: add linebreaks + indents to obey 80 chars?
-    if len(list_str.strip()) == 0:
-        return "    {}"
-    else:
-        return LIST_TEMPLATE.format(list=list_str)
 
 def mutations(mut_def):
     out = []
@@ -379,7 +331,6 @@ def generate_species_groups(sg):
         out += SPECIES_GROUP_TEMPLATE.format(
             name = name,
             position = group.position,
-            width = group.width,
             species = ', '.join(
                 e.enum for e in reversed(sorted(group.species))),
         )
@@ -393,8 +344,16 @@ def generate_species_type_data(s):
         return '    %s,\n' % s['enum']
 
 
-def load_template(templatedir, name):
-    return open(os.path.join(templatedir, name)).read()
+def maybe_write(filename, text):
+    """Write `text` to `filename`, but only if the file would be created or changed"""
+    if os.path.exists(filename):
+        with open(filename, 'r', encoding='utf-8') as f:
+            cur = f.read()
+        if cur == text:
+            return
+
+    with open(filename, 'w', encoding='utf-8') as f:
+        f.write(text)
 
 
 def main():
@@ -424,7 +383,7 @@ def main():
             continue
         f_path = os.path.join(args.datadir, f_name)
         try:
-            species_spec = yaml.safe_load(open(f_path))
+            species_spec = yaml.safe_load(open(f_path, encoding='utf-8'))
         except yaml.YAMLError as e:
             print("Failed to load %s: %s" % (f_name, e))
             sys.exit(1)
@@ -448,7 +407,29 @@ def main():
                                                 'species-data-species.txt')
     aptitude_template = load_template(args.templatedir, 'aptitude-species.txt')
     species_groups = SPECIES_GROUPS_TEMPLATE
-    for species in all_species:
+
+    # Determine hard-coded enum order from species-type-header.txt
+    enum_order = []
+    header_lines = species_type_out_text.splitlines()
+    for ln in header_lines:
+        #print(ln)
+        trimmed = ln.lstrip()
+        if trimmed.startswith("SP_"):
+            enum_name = re.split(',|/s+', trimmed)[0]
+            if enum_name == "SP_FIRST_NONBASE_DRACONIAN" or enum_name == "SP_LAST_NONBASE_DRACONIAN":
+                continue
+            enum_order.append(enum_name)
+            #print(enum_name)
+
+    sorted_species = []
+    for enum_name in enum_order:
+        for species in all_species:
+            if species['enum'] == enum_name:
+                sorted_species.append(species)
+                #print("Appended " + enum_name)
+                break
+
+    for species in sorted_species:
         # species-data.h
         species_data_out_text += species_data_template.format(**species)
         # aptitudes.h
@@ -460,23 +441,16 @@ def main():
         species_groups = update_species_group(species_groups, species)
 
     species_data_out_text += load_template(args.templatedir,
-                                        'species-data-deprecated-species.txt')
-    species_data_out_text += load_template(args.templatedir,
                                         'species-data-footer.txt')
-    with open(args.species_data, 'w') as f:
-        f.write(species_data_out_text)
+    maybe_write(args.species_data, species_data_out_text)
 
     aptitudes_out_text += load_template(args.templatedir,
-                                        'aptitudes-deprecated-species.txt')
-    aptitudes_out_text += load_template(args.templatedir,
                                         'aptitudes-footer.txt')
-    with open(args.aptitudes, 'w') as f:
-        f.write(aptitudes_out_text)
+    maybe_write(args.aptitudes, aptitudes_out_text)
 
     species_type_out_text += load_template(args.templatedir,
                                         'species-type-footer.txt')
-    with open(args.species_type, 'w') as f:
-        f.write(species_type_out_text)
+    maybe_write(args.species_type, species_type_out_text)
 
     species_groups_out_text = ''
     species_groups_out_text += load_template(args.templatedir,
@@ -484,8 +458,7 @@ def main():
     species_groups_out_text += generate_species_groups(species_groups)
     species_groups_out_text += load_template(args.templatedir,
                                         'species-groups-footer.txt')
-    with open(args.species_groups, 'w') as f:
-        f.write(species_groups_out_text)
+    maybe_write(args.species_groups, species_groups_out_text)
 
 
 if __name__ == '__main__':

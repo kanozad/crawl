@@ -85,9 +85,9 @@ enum armour_type
 #endif
     ARM_STORM_DRAGON_ARMOUR,
 #if TAG_MAJOR_VERSION == 34
-    ARM_GOLD_DRAGON_HIDE,
+    ARM_GOLDEN_DRAGON_HIDE,
 #endif
-    ARM_GOLD_DRAGON_ARMOUR,
+    ARM_GOLDEN_DRAGON_ARMOUR,
 #if TAG_MAJOR_VERSION == 34
     ARM_SWAMP_DRAGON_HIDE,
 #endif
@@ -126,6 +126,7 @@ enum armour_property_type
 
 const int SP_FORBID_EGO   = -1;
 const int SP_FORBID_BRAND = -1;
+const int SUNDERING_THRESHOLD = 5;
 
 // Be sure to update _debug_acquirement_stats and _str_to_ego to match.
 enum brand_type // item_def.special
@@ -146,8 +147,8 @@ enum brand_type // item_def.special
     SPWPN_SPEED,
     SPWPN_HEAVY,
 #if TAG_MAJOR_VERSION == 34
-    SPWPN_FLAME,   // ranged, only
-    SPWPN_FROST,   // ranged, only
+    SPWPN_FLAME_OLD,   // ranged, only
+    SPWPN_FROST_OLD,   // ranged, only
 #endif
     SPWPN_VAMPIRISM,
     SPWPN_PAIN,
@@ -166,23 +167,29 @@ enum brand_type // item_def.special
 #endif
 
 #if TAG_MAJOR_VERSION == 34
-    SPWPN_CONFUSE, // XXX not a real weapon brand, only for Confusing Touch
+    SPWPN_CONFUSING_TOUCH, // XXX not a real weapon brand, only for Confusing Touch
 #endif
     SPWPN_PENETRATION,
     SPWPN_REAPING,
     SPWPN_SPECTRAL,
+    SPWPN_REBUKE,
+    SPWPN_VALOUR,
+    SPWPN_ENTANGLING,
+    SPWPN_SUNDERING,
+    SPWPN_CONCUSSION,
+    SPWPN_DEVIOUS,
 
 // From this point on save compat is irrelevant.
     NUM_REAL_SPECIAL_WEAPONS,
 
     SPWPN_ACID,    // acid bite and Punk
 #if TAG_MAJOR_VERSION > 34
-    SPWPN_CONFUSE, // Confusing Touch only for the moment
+    SPWPN_CONFUSING_TOUCH, // Confusing Touch only
 #endif
-    SPWPN_WEAKNESS,
-    SPWPN_VULNERABILITY,
-    SPWPN_FOUL_FLAME,
-    SPWPN_DEBUG_RANDART,
+    SPWPN_WEAKNESS,  // Weakness Stinger
+    SPWPN_VULNERABILITY, // Demonic Touch
+    SPWPN_FOUL_FLAME, // Pan lords and Brilliance
+    SPWPN_CONFUSING_SPORES, // Fungus form
     NUM_SPECIAL_WEAPONS,
 };
 
@@ -226,11 +233,11 @@ enum jewellery_type
     RING_WIZARDRY,
     RING_MAGICAL_POWER,
     RING_FLIGHT,
-    RING_LIFE_PROTECTION,
+    RING_POSITIVE_ENERGY,
     RING_WILLPOWER,
+#if TAG_MAJOR_VERSION == 34
     RING_FIRE,
     RING_ICE,
-#if TAG_MAJOR_VERSION == 34
     RING_TELEPORT_CONTROL,
 #endif
     NUM_RINGS,                         //   keep as last ring; should not overlap
@@ -263,16 +270,11 @@ enum jewellery_type
     AMU_FAITH,
     AMU_REFLECTION,
     AMU_REGENERATION,
+    AMU_WILDSHAPE,
+    AMU_CHEMISTRY,
+    AMU_DISSIPATION,
 
     NUM_JEWELLERY
-};
-
-enum class launch_retval
-{
-    BUGGY = -1, // could be 0 maybe? TODO: test
-    FUMBLED,
-    LAUNCHED,
-    THROWN,
 };
 
 enum misc_item_type
@@ -322,6 +324,7 @@ enum misc_item_type
     MISC_TIN_OF_TREMORSTONES,
     MISC_CONDENSER_VANE,
     MISC_GRAVITAMBOURINE,
+    MISC_SHOP_VOUCHER,
 
     NUM_MISCELLANY,
     MISC_DECK_UNKNOWN = NUM_MISCELLANY,
@@ -354,6 +357,7 @@ const vector<misc_item_type> misc_types =
     MISC_TIN_OF_TREMORSTONES,
     MISC_CONDENSER_VANE,
     MISC_GRAVITAMBOURINE,
+    MISC_SHOP_VOUCHER,
 };
 
 enum missile_type
@@ -361,21 +365,24 @@ enum missile_type
     MI_DART,
 #if TAG_MAJOR_VERSION == 34
     MI_NEEDLE,
-#endif
     MI_ARROW,
     MI_BOLT,
+#endif
     MI_JAVELIN,
 
     MI_STONE,
     MI_LARGE_ROCK,
+#if TAG_MAJOR_VERSION == 34
     MI_SLING_BULLET,
+#endif
     MI_THROWING_NET,
     MI_BOOMERANG,
 
+#if TAG_MAJOR_VERSION == 34
     MI_SLUG,
+#endif
 
     NUM_MISSILES,
-    MI_NONE             // was MI_EGGPLANT... used for launch type detection
 };
 
 enum rune_type
@@ -470,6 +477,8 @@ enum scroll_type
 #endif
     SCR_POISON,
     SCR_BUTTERFLIES,
+    SCR_FROG,
+    SCR_PLINKING,
     NUM_SCROLLS
 };
 
@@ -484,6 +493,9 @@ enum special_armour_type
     SPARM_FIRE_RESISTANCE,
     SPARM_COLD_RESISTANCE,
     SPARM_POISON_RESISTANCE,
+#if TAG_MAJOR_VERSION > 34
+    SPARM_CORROSION_RESISTANCE,
+#endif
     SPARM_SEE_INVISIBLE,
     SPARM_INVISIBILITY,
     SPARM_STRENGTH,
@@ -497,7 +509,9 @@ enum special_armour_type
     SPARM_RESISTANCE,
     SPARM_POSITIVE_ENERGY,
     SPARM_ARCHMAGI,
-    SPARM_PRESERVATION,
+#if TAG_MAJOR_VERSION == 34
+    SPARM_CORROSION_RESISTANCE,
+#endif
     SPARM_REFLECTION,
     SPARM_SPIRIT_SHIELD,
     SPARM_HURLING,
@@ -517,6 +531,21 @@ enum special_armour_type
     SPARM_MAYHEM,
     SPARM_GUILE,
     SPARM_ENERGY,
+    SPARM_SNIPING,
+    SPARM_ICE,
+    SPARM_FIRE,
+    SPARM_AIR,
+    SPARM_EARTH,
+    SPARM_ARCHERY,
+    SPARM_COMMAND,
+    SPARM_DEATH,
+    SPARM_RESONANCE,
+    SPARM_PARRYING,
+    SPARM_GLASS,
+    SPARM_PYROMANIA,
+    SPARM_STARDUST,
+    SPARM_MESMERISM,
+    SPARM_ATTUNEMENT,
     NUM_REAL_SPECIAL_ARMOURS,
     NUM_SPECIAL_ARMOURS,
 };
@@ -538,8 +567,8 @@ enum special_missile_type // to separate from weapons in general {dlb}
     SPMSL_PENETRATION,
 #endif
     SPMSL_DISPERSAL,
-    SPMSL_EXPLODING,                   // Only used by Damnation crossbow
 #if TAG_MAJOR_VERSION == 34
+    SPMSL_EXPLODING,
     SPMSL_STEEL,
 #endif
     SPMSL_SILVER,
@@ -552,6 +581,7 @@ enum special_missile_type // to separate from weapons in general {dlb}
 #endif
     SPMSL_FRENZY,                      // Datura
     SPMSL_BLINDING,                    // Atropa
+    SPMSL_DISJUNCTION,
     NUM_REAL_SPECIAL_MISSILES,
     NUM_SPECIAL_MISSILES = NUM_REAL_SPECIAL_MISSILES,
 };
@@ -569,12 +599,13 @@ enum stave_type
     STAFF_POWER,
 #endif
     STAFF_FIRE,
+    STAFF_FIRST_STAFF = STAFF_FIRE,
     STAFF_COLD,
     STAFF_ALCHEMY,
 #if TAG_MAJOR_VERSION == 34
     STAFF_ENERGY,
 #endif
-    STAFF_DEATH,
+    STAFF_NECROMANCY,
     STAFF_CONJURATION,
 #if TAG_MAJOR_VERSION == 34
     STAFF_ENCHANTMENT,
@@ -583,7 +614,7 @@ enum stave_type
     STAFF_AIR,
     STAFF_EARTH,
 #if TAG_MAJOR_VERSION == 34
-    STAFF_CHANNELING,
+    STAFF_CHANNELLING,
 #endif
     NUM_STAVES,
 };
@@ -626,6 +657,10 @@ enum weapon_type
     WPN_QUICK_BLADE,
     WPN_SHORT_SWORD,
     WPN_RAPIER,
+#if TAG_MAJOR_VERSION > 34
+    WPN_ATHAME,
+    WPN_CENTIPEDE,
+#endif
 
     WPN_FALCHION,
     WPN_LONG_SWORD,
@@ -675,6 +710,9 @@ enum weapon_type
     WPN_TRIPLE_SWORD,
 
     WPN_DEMON_TRIDENT,
+#if TAG_MAJOR_VERSION > 34
+    WPN_PARTISAN,
+#endif
 #if TAG_MAJOR_VERSION == 34
     WPN_SCYTHE,
 #endif
@@ -706,6 +744,9 @@ enum weapon_type
 
     WPN_CUTLASS,
     WPN_ORCBOW,
+    WPN_PARTISAN,
+    WPN_ATHAME,
+    WPN_CENTIPEDE,
 #endif
 
     NUM_WEAPONS,
@@ -846,7 +887,7 @@ enum item_set_type
 
 enum talisman_type
 {
-    TALISMAN_BEAST,
+    TALISMAN_QUILL,
     TALISMAN_MAW,
     TALISMAN_SERPENT,
     TALISMAN_BLADE,
@@ -854,15 +895,40 @@ enum talisman_type
     TALISMAN_DRAGON,
     TALISMAN_DEATH,
     TALISMAN_STORM,
-    TALISMAN_FLUX,
+    TALISMAN_PROTEAN,
+    TALISMAN_VAMPIRE,
+    TALISMAN_RIMEHORN,
+    TALISMAN_SPIDER,
+    TALISMAN_HIVE,
+    TALISMAN_AQUA,
+    TALISMAN_SPHINX,
+    TALISMAN_WEREWOLF,
+    TALISMAN_INKWELL,
+    TALISMAN_FORTRESS,
+    TALISMAN_SCARAB,
+    TALISMAN_MEDUSA,
+    TALISMAN_EEL,
+    TALISMAN_SPORE,
+    TALISMAN_VISION,
+    TALISMAN_JADE,
+    TALISMAN_GECKO,
+    TALISMAN_MIST,
     NUM_TALISMANS,
+};
+
+enum bauble_type
+{
+    BAUBLE_FLUX,
+    BAUBLE_CENTIPEDE,
+    NUM_BAUBLES,
 };
 
 enum special_gizmo_type
 {
     SPGIZMO_NORMAL,
-    SPGIZMO_MANAREV,
+    SPGIZMO_SPELLMOTOR,
     SPGIZMO_GADGETEER,
-    SPGIZMO_PARRYREV,
+    SPGIZMO_REVGUARD,
     SPGIZMO_AUTODAZZLE,
+    NUM_GIZMOS,
 };

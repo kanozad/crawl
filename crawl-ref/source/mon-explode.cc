@@ -27,13 +27,14 @@
 #include "stringutil.h"
 #include "target.h"
 #include "terrain.h"
+#include "rltiles/tiledef-main.h"
 #include "torment-source-type.h"
 #include "view.h"
 #include "viewchar.h"
 
 static void _setup_base_explosion(bolt & beam, const monster& origin)
 {
-    beam.is_tracer    = false;
+    beam.set_is_tracer(false);
     beam.is_explosion = true;
     beam.is_death_effect = true;
     beam.source_id    = origin.mid;
@@ -43,24 +44,25 @@ static void _setup_base_explosion(bolt & beam, const monster& origin)
     beam.target       = origin.pos();
     beam.explode_noise_msg = "You hear an explosion!";
 
-    if (!crawl_state.game_is_arena() && origin.attitude == ATT_FRIENDLY
-        && !origin.is_summoned())
+    if (!crawl_state.game_is_arena() && origin.friendly())
     {
-        beam.thrower = KILL_YOU;
+        // Prisms, ball lightning, etc. are considered to have been damage
+        // caused by the player directly.
+        if (!origin.is_abjurable() && origin.was_created_by(you))
+            beam.thrower = KILL_YOU;
+        else
+            beam.thrower = KILL_MON;
     }
     else
         beam.thrower = KILL_MON;
 
     beam.aux_source.clear();
-    beam.attitude = origin.attitude;
-
-    // Cache a copy of the exploding monster so we can look up blame info after it dies.
-    env.final_effect_monster_cache.push_back(origin);
+    beam.attitude = origin.attitude();
 }
 
-static int _inferno_power(int /*hd*/)
+static int _inferno_power(int hd)
 {
-    return 100; // dubious
+    return min(hd * 10, 200);
 }
 
 static dice_def _inferno_damage(int hd)
@@ -80,7 +82,7 @@ static void _setup_inferno_explosion(bolt & beam, const monster& origin)
 
 static dice_def _blazeheart_damage(int hd)
 {
-    return dice_def(3, 5 + hd);
+    return dice_def(3, 6 + hd);
 }
 
 static void _setup_blazeheart_core_explosion(bolt & beam, const monster& origin)
@@ -93,14 +95,10 @@ static void _setup_blazeheart_core_explosion(bolt & beam, const monster& origin)
     beam.colour       = RED;
     beam.ex_size      = 1;
     beam.source_name  = origin.name(DESC_PLAIN, true);
-
-    // Don't place the player under penance for their golem exploding,
-    // but DO give them xp for its kills.
     beam.thrower      = KILL_MON;
-    beam.source_id    = MID_PLAYER;
 
     // This is so it places flame clouds under the explosion
-    beam.origin_spell = SPELL_SUMMON_BLAZEHEART_GOLEM;
+    beam.origin_spell = SPELL_FORGE_BLAZEHEART_GOLEM;
 }
 
 static dice_def _spore_damage(int hd)
@@ -132,18 +130,16 @@ static void _setup_lightning_explosion(bolt & beam, const monster& origin)
     beam.name      = "blast of lightning";
     beam.explode_noise_msg = "You hear a clap of thunder!";
     beam.colour    = LIGHTCYAN;
+    beam.tile_explode = TILE_BOLT_ELECTRIC_BLAST;
     beam.ex_size   = x_chance_in_y(origin.get_hit_dice(), 24) ? 3 : 2;
     if (origin.summoner)
         beam.origin_spell = SPELL_CONJURE_BALL_LIGHTNING;
-    // Don't credit the player for ally-summoned ball lightning explosions.
-    if (origin.summoner && origin.summoner != MID_PLAYER)
-        beam.thrower = KILL_MON;
 }
 
-dice_def prism_damage(int hd, bool fully_powered)
+dice_def prism_damage(int hd, bool fully_powered, bool random)
 {
     const int dice = fully_powered ? 3 : 2;
-    return dice_def(dice, 5 + div_rand_round(hd * 7, 4));
+    return dice_def(dice, 5 + (random ? div_rand_round(hd * 7, 4) : hd * 7 / 4));
 }
 
 static void _setup_prism_explosion(bolt& beam, const monster& origin)
@@ -154,10 +150,21 @@ static void _setup_prism_explosion(bolt& beam, const monster& origin)
     beam.name    = "blast of energy";
     beam.colour  = MAGENTA;
     beam.ex_size = origin.prism_charge;
-    if (origin.summoner)
-        beam.origin_spell = SPELL_FULMINANT_PRISM;
+    beam.origin_spell = SPELL_FULMINANT_PRISM;
     dprf("prism hd: %d, damage: %dd%d", origin.get_hit_dice(),
          beam.damage.num, beam.damage.size);
+}
+
+static void _setup_shadow_prism_explosion(bolt& beam, const monster& origin)
+{
+    _setup_base_explosion(beam, origin);
+    beam.flavour = BEAM_MMISSILE;
+    beam.damage  = prism_damage(origin.get_hit_dice(), origin.prism_charge == 2);
+    beam.name    = "blast of shadow";
+    beam.colour  = MAGENTA;
+    beam.tile_explode = TILE_BOLT_SHADOW_BLAST;
+    beam.ex_size = origin.prism_charge;
+    beam.origin_spell = SPELL_SHADOW_PRISM;
 }
 
 static dice_def _bennu_damage(int hd)
@@ -196,6 +203,21 @@ static void _setup_inner_flame_explosion(bolt & beam, const monster& origin,
         beam.source_id = agent->mid;
 }
 
+static void _setup_haemoclasm_explosion(bolt& beam, const monster& origin)
+{
+    _setup_base_explosion(beam, origin);
+    beam.flavour     = BEAM_HAEMOCLASM;
+    beam.damage      = dice_def(3, 5 + origin.max_hit_points / 3);
+    beam.name        = "rain of gore";
+    beam.hit_verb    = "batters";
+    beam.colour      = RED;
+    beam.tile_explode= TILE_BOLT_HAEMOCLASM;
+    beam.ex_size     = 1;
+    beam.source_name = origin.name(DESC_PLAIN, true);
+    beam.thrower     = KILL_YOU_MISSILE;
+    beam.source_id   = MID_PLAYER;
+}
+
 static dice_def _bloated_husk_damage(int hd)
 {
     return dice_def(8, hd);
@@ -211,6 +233,23 @@ static void _setup_bloated_husk_explosion(bolt & beam, const monster& origin)
     beam.colour  = GREEN;
     beam.ex_size = 2;
 
+}
+
+static dice_def _sporangium_damage(int)
+{
+    return dice_def(3, 20);
+}
+
+static void _setup_sporangium_explosion(bolt & beam, const monster& origin)
+{
+    _setup_base_explosion(beam, origin);
+    beam.flavour = BEAM_ACID;
+    beam.damage  = _sporangium_damage(0);
+    beam.name    = "caustic explosion";
+    beam.explode_noise_msg = "You hear an extremely violent squelch.";
+    beam.colour  = YELLOW;
+    beam.ex_size = 3;
+    beam.origin_spell = SPELL_LAUNCH_SPORANGIUM;
 }
 
 struct monster_explosion {
@@ -235,7 +274,11 @@ static const map<monster_type, monster_explosion> explosions {
     } },
     { MONS_FULMINANT_PRISM, {
         _setup_prism_explosion,
-        [](int hd){ return prism_damage(hd, true); }
+        [](int hd){ return prism_damage(hd, true, false); }
+    } },
+    { MONS_SHADOW_PRISM, {
+        _setup_shadow_prism_explosion,
+        [](int hd){ return prism_damage(hd, true, false); }
     } },
     { MONS_BENNU, {
         _setup_bennu_explosion,
@@ -253,6 +296,10 @@ static const map<monster_type, monster_explosion> explosions {
     { MONS_BLAZEHEART_CORE, {
         _setup_blazeheart_core_explosion,
         _blazeheart_damage,
+    } },
+    { MONS_CAUSTIC_SPORANGIUM, {
+        _setup_sporangium_explosion,
+        _sporangium_damage,
     } }
 };
 
@@ -265,6 +312,8 @@ bool mon_explodes_on_death(monster_type mc)
 bool monster_explodes(const monster &mons)
 {
     if (mons.has_ench(ENCH_INNER_FLAME))
+        return true;
+    else if (mons.props.exists(MAKHLEB_HAEMOCLASM_KEY))
         return true;
     if (!mon_explodes_on_death(mons.type))
         return false;
@@ -280,15 +329,15 @@ dice_def mon_explode_dam(monster_type mc, int hd)
     return it->second.damage(hd);
 }
 
-bool explode_monster(monster* mons, killer_type killer,
-                             bool pet_kill, bool wizard)
+bool explode_monster(monster* mons, killer_type killer, bool pet_kill)
 {
-    if (mons->hit_points > 0 || mons->hit_points <= -15 || wizard
-        || killer == KILL_RESET || killer == KILL_DISMISSED
-        || killer == KILL_BANISHED)
+    if (mons->hit_points <= -15
+        || killer == KILL_RESET || killer == KILL_RESET_KEEP_ITEMS
+        || killer == KILL_BANISHED
+    // Ball lightning explode on timeout, but more conventional summons should not
+        || (killer == KILL_TIMEOUT && !((mons->flags & MF_PERSISTS))))
     {
-        if (killer != KILL_TIMEOUT)
-            return false;
+        return false;
     }
 
     bolt beam;
@@ -296,7 +345,10 @@ bool explode_monster(monster* mons, killer_type killer,
     string sanct_msg = "";
     string boom_msg = make_stringf("%s explodes!", mons->full_name(DESC_THE).c_str());
     actor* agent = nullptr;
-    bool inner_flame = false;
+
+    string poof_msg = "";
+    if (mons->is_abjurable())
+        poof_msg = "The " + mons->name(DESC_PLAIN) + " residue " + summoned_poof_msg(*mons) + ".";
 
     auto it = explosions.find(type);
     if (it != explosions.end())
@@ -313,15 +365,13 @@ bool explode_monster(monster* mons, killer_type killer,
         if (type == MONS_BENNU)
             boom_msg = make_stringf("%s blazes out!", mons->full_name(DESC_THE).c_str());
     }
-    else
+    else if (mons->has_ench(ENCH_INNER_FLAME))
     {
-        if (!mons->has_ench(ENCH_INNER_FLAME))
-        {
-            msg::streams(MSGCH_DIAGNOSTICS) << "Unknown spore type: "
-                                            << static_cast<int>(type)
-                                            << endl;
+        // Timeout is a valid reason for things like ball lightning to explode,
+        // but not inner flamed monsters.
+        if (killer == KILL_TIMEOUT)
             return false;
-        }
+
         mon_enchant i_f = mons->get_ench(ENCH_INNER_FLAME);
         ASSERT(i_f.ench == ENCH_INNER_FLAME);
         agent = actor_by_mid(i_f.source);
@@ -335,7 +385,13 @@ bool explode_monster(monster* mons, killer_type killer,
         mons->flags    |= MF_EXPLODE_KILL;
         sanct_msg       = "By Zin's power, the fiery explosion is contained.";
         beam.aux_source = "ignited by their inner flame";
-        inner_flame = true;
+    }
+    else if (mons->props.exists(MAKHLEB_HAEMOCLASM_KEY))
+    {
+        _setup_haemoclasm_explosion(beam, *mons);
+        mons->flags |= MF_EXPLODE_KILL;
+        boom_msg = make_stringf("%s shudders for a moment, then explodes violently!",
+                                mons->name(DESC_THE).c_str());
     }
 
     if (beam.aux_source.empty())
@@ -366,18 +422,6 @@ bool explode_monster(monster* mons, killer_type killer,
     if (type == MONS_LURKING_HORROR)
         torment(mons, TORMENT_LURKING_HORROR, mons->pos());
 
-    // Detach monster from the grid first, so it doesn't get hit by
-    // its own explosion. (GDL)
-    // Unless it's a phoenix, where this isn't much of a concern.
-    env.mgrid(mons->pos()) = NON_MONSTER;
-
-    // The explosion might cause a monster to be placed where the bomb
-    // used to be, so make sure that env.mgrid() doesn't get cleared a second
-    // time (causing the new monster to become floating) when
-    // mons->reset() is called.
-    if (type == MONS_BALLISTOMYCETE_SPORE)
-        mons->set_position(coord_def(0,0));
-
     // Exploding kills the monster a bit earlier than normal.
     mons->hit_points = -16;
 
@@ -385,15 +429,14 @@ bool explode_monster(monster* mons, killer_type killer,
     if (type == MONS_LURKING_HORROR)
     {
         targeter_radius hitfunc(mons, LOS_SOLID);
-        flash_view_delay(UA_MONSTER, DARKGRAY, 300, &hitfunc);
+        flash_view_delay(UA_MONSTER, DARKGRAY, 300, 0, &hitfunc);
     }
     else
     {
-        const auto typ = inner_flame ? EXPLOSION_FINEFF_INNER_FLAME
-                                     : EXPLOSION_FINEFF_GENERIC;
-        explosion_fineff::schedule(beam, boom_msg, sanct_msg, typ, agent);
+        schedule_explosion_fineff(beam, boom_msg, sanct_msg,
+                                  EXPLOSION_FINEFF_GENERIC, agent, poof_msg);
     }
 
-    // Monster died in explosion, so don't re-attach it to the grid.
+    // Monster died in explosion, so don't print a death message for it.
     return true;
 }

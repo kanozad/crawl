@@ -2,6 +2,7 @@
 
 #include "tilepick.h"
 
+#include "ability.h"
 #include "artefact.h"
 #include "art-enum.h"
 #include "branch.h" // vaults_is_locked
@@ -11,6 +12,7 @@
 #include "coordit.h"
 #include "describe.h"
 #include "debug.h"
+#include "duration-type.h"
 #include "env.h"
 #include "tile-env.h"
 #include "files.h"
@@ -21,12 +23,16 @@
 #include "level-state-type.h"
 #include "libutil.h"
 #include "misc.h" // december_holidays
+#include "mon-abil.h"
 #include "mon-death.h"
 #include "mon-tentacle.h"
 #include "mon-util.h"
+#include "mutation.h"
 #include "options.h"
 #include "player.h"
 #include "shopping.h"
+#include "showsymb.h"
+#include "spl-book.h"
 #include "state.h"
 #include "stringutil.h"
 #include "terrain.h"
@@ -39,6 +45,7 @@
 #include "rltiles/tiledef-unrand.h"
 #include "tag-version.h"
 #include "tilemcache.h"
+#include "tilepick-p.h"
 #include "tileview.h"
 #include "transform.h"
 #include "traps.h"
@@ -86,50 +93,9 @@ TextureID get_tile_texture(tileidx_t idx)
     else if (idx < TILEI_ICONS_MAX)
         return TEX_ICONS;
     else
-        die("Cannot get texture for bad tileidx %" PRIu64, idx);
+        die("Cannot get texture for bad tileidx %u", (unsigned)idx);
 }
 #endif
-
-tileidx_t tileidx_trap(trap_type type)
-{
-    switch (type)
-    {
-#if TAG_MAJOR_VERSION == 34
-    case TRAP_ARROW:
-        return TILE_DNGN_TRAP_ARROW;
-    case TRAP_SPEAR:
-        return TILE_DNGN_TRAP_SPEAR;
-    case TRAP_BLADE:
-        return TILE_DNGN_TRAP_BLADE;
-    case TRAP_BOLT:
-        return TILE_DNGN_TRAP_BOLT;
-    case TRAP_DART:
-        return TILE_DNGN_TRAP_DART;
-#endif
-    case TRAP_DISPERSAL:
-        return TILE_DNGN_TRAP_DISPERSAL;
-    case TRAP_TELEPORT:
-        return TILE_DNGN_TRAP_TELEPORT;
-    case TRAP_TELEPORT_PERMANENT:
-        return TILE_DNGN_TRAP_TELEPORT_PERMANENT;
-    case TRAP_ALARM:
-        return TILE_DNGN_TRAP_ALARM;
-    case TRAP_NET:
-        return TILE_DNGN_TRAP_NET;
-    case TRAP_ZOT:
-        return TILE_DNGN_TRAP_ZOT;
-    case TRAP_SHAFT:
-        return TILE_DNGN_TRAP_SHAFT;
-    case TRAP_GOLUBRIA:
-        return TILE_DNGN_TRAP_GOLUBRIA;
-    case TRAP_PLATE:
-        return TILE_DNGN_TRAP_PLATE;
-    case TRAP_WEB:
-        return TILE_DNGN_TRAP_WEB;
-    default:
-        return TILE_DNGN_ERROR;
-    }
-}
 
 tileidx_t tileidx_shop(const shop_struct *shop)
 {
@@ -218,6 +184,19 @@ tileidx_t tileidx_feature_base(dungeon_feature_type feat)
         return TILE_DNGN_METAL_STATUE;
     case DNGN_GRANITE_STATUE:
         return TILE_DNGN_GRANITE_STATUE;
+    case DNGN_ZOT_STATUE:
+        if (you.zot_orb_monster_known)
+        {
+            switch (you.zot_orb_monster)
+            {
+                case MONS_ORB_OF_FIRE:    return TILE_DNGN_ZOT_FIRE_STATUE;
+                case MONS_ORB_OF_WINTER:  return TILE_DNGN_ZOT_WINTER_STATUE;
+                case MONS_ORB_OF_ENTROPY: return TILE_DNGN_ZOT_ENTROPY_STATUE;
+                default: break;
+            }
+        }
+        else
+            return TILE_DNGN_PETRIFIED_TREE;
     case DNGN_LAVA:
         return TILE_DNGN_LAVA;
     case DNGN_LAVA_SEA:
@@ -232,6 +211,21 @@ tileidx_t tileidx_feature_base(dungeon_feature_type feat)
         return TILE_DNGN_TOXIC_BOG;
     case DNGN_MUD:
         return TILE_LIQUEFACTION;
+    case DNGN_DRAGON_VEIN_AIR:
+        return TILE_DNGN_DRAGON_VEIN_AIR;
+    case DNGN_DRAGON_VEIN_EARTH:
+        return TILE_DNGN_DRAGON_VEIN_EARTH;
+    case DNGN_DRAGON_VEIN_FIRE:
+        return TILE_DNGN_DRAGON_VEIN_FIRE;
+    case DNGN_DRAGON_VEIN_ICE:
+        return TILE_DNGN_DRAGON_VEIN_ICE;
+    case DNGN_ICE_THORNS:
+        return TILE_DNGN_ICE_THORNS;
+    case DNGN_MOULD_PATCH:
+        if (player_in_branch(BRANCH_GULCH))
+            return TILE_DNGN_MOULD_PATCH_GULCH;
+        else
+            return TILE_DNGN_MOULD_PATCH;
     case DNGN_FLOOR:
         return TILE_FLOOR_NORMAL;
     case DNGN_ENDLESS_SALT:
@@ -253,15 +247,9 @@ tileidx_t tileidx_feature_base(dungeon_feature_type feat)
         return TILE_DNGN_BROKEN_CLEAR_DOOR;
 #if TAG_MAJOR_VERSION == 34
     case DNGN_TRAP_MECHANICAL:
-        return TILE_DNGN_TRAP_ARROW;
-    case DNGN_TRAP_ARROW:
-        return TILE_DNGN_TRAP_ARROW;
+        return TILE_DNGN_TRAP_BOLT;
     case DNGN_TRAP_SPEAR:
         return TILE_DNGN_TRAP_SPEAR;
-    case DNGN_TRAP_BLADE:
-        return TILE_DNGN_TRAP_BLADE;
-    case DNGN_TRAP_DART:
-        return TILE_DNGN_TRAP_DART;
     case DNGN_TRAP_BOLT:
         return TILE_DNGN_TRAP_BOLT;
 #endif
@@ -271,10 +259,20 @@ tileidx_t tileidx_feature_base(dungeon_feature_type feat)
         return TILE_DNGN_TRAP_PLATE;
     case DNGN_TRAP_DISPERSAL:
         return TILE_DNGN_TRAP_DISPERSAL;
+    case DNGN_TRAP_DISPERSAL_INACTIVE:
+        return TILE_DNGN_TRAP_DISPERSAL_INACTIVE;
     case DNGN_TRAP_TELEPORT:
         return TILE_DNGN_TRAP_TELEPORT;
     case DNGN_TRAP_TELEPORT_PERMANENT:
         return TILE_DNGN_TRAP_TELEPORT_PERMANENT;
+    case DNGN_TRAP_TYRANT:
+        return TILE_DNGN_TRAP_TYRANT;
+    case DNGN_TRAP_ARCHMAGE:
+        return TILE_DNGN_TRAP_ARCHMAGE;
+    case DNGN_TRAP_HARLEQUIN:
+        return TILE_DNGN_TRAP_HARLEQUIN;
+    case DNGN_TRAP_DEVOURER:
+        return TILE_DNGN_TRAP_DEVOURER;
     case DNGN_TRAP_ALARM:
         return TILE_DNGN_TRAP_ALARM;
     case DNGN_TRAP_ZOT:
@@ -386,6 +384,8 @@ tileidx_t tileidx_feature_base(dungeon_feature_type feat)
         return TILE_DNGN_PORTAL_BAZAAR;
     case DNGN_ENTER_TROVE:
         return TILE_DNGN_PORTAL_TROVE;
+    case DNGN_ENTER_NECROPOLIS:
+        return TILE_DNGN_PORTAL_NECROPOLIS;
     case DNGN_ENTER_SEWER:
         return TILE_DNGN_PORTAL_SEWER;
     case DNGN_ENTER_OSSUARY:
@@ -396,6 +396,8 @@ tileidx_t tileidx_feature_base(dungeon_feature_type feat)
         return TILE_DNGN_PORTAL_ICE_CAVE;
     case DNGN_ENTER_VOLCANO:
         return TILE_DNGN_PORTAL_VOLCANO;
+    case DNGN_ENTER_GULCH:
+        return TILE_DNGN_PORTAL_GULCH;
     case DNGN_ENTER_WIZLAB:
         return TILE_DNGN_PORTAL_WIZARD_LAB;
     case DNGN_ENTER_DESOLATION:
@@ -441,18 +443,29 @@ tileidx_t tileidx_feature_base(dungeon_feature_type feat)
     case DNGN_EXIT_ZIGGURAT:
     case DNGN_EXIT_BAZAAR:
     case DNGN_EXIT_TROVE:
-    case DNGN_EXIT_SEWER:
-    case DNGN_EXIT_OSSUARY:
-    case DNGN_EXIT_BAILEY:
-    case DNGN_EXIT_DESOLATION:
     case DNGN_EXIT_ARENA:
+    case DNGN_EXIT_XOM_ARENA:
         return TILE_DNGN_PORTAL;
+    case DNGN_EXIT_NECROPOLIS:
+        return TILE_DNGN_EXIT_NECROPOLIS;
+    case DNGN_EXIT_SEWER:
+        return TILE_DNGN_EXIT_SEWER;
+    case DNGN_EXIT_OSSUARY:
+        return TILE_DNGN_EXIT_OSSUARY;
+    case DNGN_EXIT_BAILEY:
+        return TILE_DNGN_EXIT_BAILEY;
     case DNGN_EXIT_ICE_CAVE:
         return TILE_DNGN_PORTAL_ICE_CAVE;
     case DNGN_EXIT_VOLCANO:
         return TILE_DNGN_EXIT_VOLCANO;
+    case DNGN_EXIT_GULCH:
+        return TILE_DNGN_EXIT_GULCH;
+    case DNGN_EXIT_DESOLATION:
+        return TILE_DNGN_EXIT_DESOLATION;
     case DNGN_EXIT_WIZLAB:
         return TILE_DNGN_PORTAL_WIZARD_LAB;
+    case DNGN_EXIT_CRUCIBLE:
+        return TILE_DNGN_EXIT_CRUCIBLE;
 
 #if TAG_MAJOR_VERSION == 34
     case DNGN_ENTER_PORTAL_VAULT:
@@ -529,12 +542,18 @@ tileidx_t tileidx_feature_base(dungeon_feature_type feat)
         return TILE_DNGN_SPARKLING_FOUNTAIN;
     case DNGN_FOUNTAIN_BLOOD:
         return TILE_DNGN_BLOOD_FOUNTAIN;
+    case DNGN_FOUNTAIN_EYES:
+        return TILE_DNGN_EYES_FOUNTAIN;
     case DNGN_DRY_FOUNTAIN:
         return TILE_DNGN_DRY_FOUNTAIN;
+    case DNGN_DECORATIVE_FLOOR:
+        return TILE_DNGN_DECORATIVE_FLOOR;
     case DNGN_CACHE_OF_FRUIT:
         return TILE_DNGN_CACHE_OF_FRUIT;
     case DNGN_CACHE_OF_MEAT:
         return TILE_DNGN_CACHE_OF_MEAT;
+    case DNGN_CACHE_OF_BAKED_GOODS:
+        return TILE_DNGN_CACHE_OF_BAKED_GOODS;
     case DNGN_RUNELIGHT:
         return TILE_DNGN_RUNELIGHT;
     case DNGN_PASSAGE_OF_GOLUBRIA:
@@ -545,107 +564,356 @@ tileidx_t tileidx_feature_base(dungeon_feature_type feat)
         return TILE_DNGN_UNKNOWN_PORTAL;
     case DNGN_BINDING_SIGIL:
         return TILE_DNGN_BINDING_SIGIL;
+    case DNGN_ORB_DAIS:
+        return TILE_DNGN_ORB_DAIS;
+    case DNGN_SPIKE_LAUNCHER:
+        return TILE_DNGN_SPIKE_LAUNCHER;
+    case DNGN_FRIGID_WALL:
+        return TILE_DNGN_WALL_FRIGID;
+    case DNGN_PURIFIED_MUTATION_CATALYST:
+        return TILE_DNGN_PURIFIED_MUTATION_CATALYST;
     default:
         return TILE_DNGN_ERROR;
     }
 }
 
-#ifdef USE_TILE
+bool is_torch_tile(tileidx_t tile)
+{
+    return tile == TILE_WALL_BRICK_DARK_2_TORCH
+           || tile == TILE_WALL_BRICK_DARK_4_TORCH
+           || tile == TILE_WALL_BRICK_DARK_6_TORCH;
+}
+
 bool is_door_tile(tileidx_t tile)
 {
     return tile >= TILE_DNGN_CLOSED_DOOR &&
         tile < TILE_DNGN_STONE_ARCH;
 }
-#endif
 
-tileidx_t tileidx_feature(const coord_def &gc)
+// Specifically for vault-overwritten doors. We have three "sets" of tiles that
+// can be dealt with. The tile sets should have size 2, 3, 8, or 9. They are:
+//  2. Closed, open.
+//  3. Closed, open, broken.
+//  8. Closed, open, gate left closed, gate middle closed, gate right closed,
+//     gate left open, gate middle open, gate right open.
+//  9. Runed, closed, open, gate left closed, gate middle closed, gate right
+//     closed, gate left open, gate middle open, gate right open.
+static int _get_door_offset(tileidx_t base_tile,
+                            bool opened, bool runed, bool broken,
+                            int gateway_type)
 {
-    dungeon_feature_type feat = env.map_knowledge(gc).feat();
+    int count = tile_dngn_count(base_tile);
+    if (count == 1)
+        return 0;
 
-    tileidx_t override = tile_env.flv(gc).feat;
-    bool can_override = !feat_is_door(feat)
-                        && feat != DNGN_FLOOR
-                        && feat != DNGN_UNSEEN
-                        && feat != DNGN_PASSAGE_OF_GOLUBRIA
-                        && feat != DNGN_MALIGN_GATEWAY
-                        && feat != DNGN_BINDING_SIGIL
-                        && feat != DNGN_UNKNOWN_PORTAL
-                        && feat != DNGN_TREE; // summon forest spell
-    if (override && can_override)
-        return override;
+    // The location of the default "closed" tile.
+    int offset = 0;
 
-    // Any grid-specific tiles.
-    switch (feat)
+    switch (count)
     {
-    case DNGN_FLOOR:
-        if (env.level_state & LSTATE_SLIMY_WALL)
-            for (adjacent_iterator ai(gc); ai; ++ai)
-                if (env.map_knowledge(*ai).feat() == DNGN_SLIMY_WALL)
-                    return TILE_FLOOR_SLIME_ACIDIC;
-
-        if (env.level_state & LSTATE_ICY_WALL
-            && env.map_knowledge(gc).flags & MAP_ICY)
-        {
-            return TILE_FLOOR_ICY;
-        }
-        // deliberate fall-through
-    case DNGN_ROCK_WALL:
-    case DNGN_CLEAR_ROCK_WALL:
-    case DNGN_STONE_WALL:
-    case DNGN_CRYSTAL_WALL:
-    case DNGN_PERMAROCK_WALL:
-    case DNGN_CLEAR_PERMAROCK_WALL:
-    {
-        unsigned colour = env.map_knowledge(gc).feat_colour();
-        if (colour == 0)
-        {
-            colour = feat == DNGN_FLOOR     ? env.floor_colour :
-                     feat == DNGN_ROCK_WALL ? env.rock_colour
-                                            : 0; // meh
-        }
-        if (colour >= ETC_FIRST)
-        {
-            tileidx_t idx = (feat == DNGN_FLOOR) ? tile_env.flv(gc).floor :
-                (feat == DNGN_ROCK_WALL) ? tile_env.flv(gc).wall
-                : tileidx_feature_base(feat);
-
-#ifdef USE_TILE
-            if (feat == DNGN_STONE_WALL)
-                apply_variations(tile_env.flv(gc), &idx, gc);
-#endif
-
-            tileidx_t base = tile_dngn_basetile(idx);
-            tileidx_t spec = idx - base;
-            unsigned rc = real_colour(colour, gc);
-            return tile_dngn_coloured(base, rc) + spec; // XXX
-        }
-        // If there's an unseen change here, the old (remembered) flavour is
-        // available in the terrain change marker
-        if (!you.see_cell(gc))
-            if (map_marker *mark = env.markers.find(gc, MAT_TERRAIN_CHANGE))
-            {
-                map_terrain_change_marker *marker =
-                    dynamic_cast<map_terrain_change_marker*>(mark);
-                if (marker->flv_old_feature)
-                    return marker->flv_old_feature;
-            }
-        return tileidx_feature_base(feat);
+    case 2:
+        ASSERT(!runed);
+        return opened ? 1: 0;
+    case 3:
+        if (broken)
+            return 2;
+        if (opened)
+            return 1;
+        return 0;
+    case 8:
+        ASSERT(!runed);
+        // The closed door is at BASE_TILE for sets without runed doors
+        offset = 0;
+        break;
+    case 9:
+        // But is at BASE_TILE+1 for sets with them.
+        offset = 1;
+        break;
+    default:
+        // Passed a non-door tile base, pig out now.
+        die("non-door tile");
     }
 
-#if TAG_MAJOR_VERSION == 34
-    // New trap-type-specific features are handled in default case.
-    case DNGN_TRAP_MECHANICAL:
-    case DNGN_TRAP_TELEPORT:
-        return tileidx_trap(env.map_knowledge(gc).trap());
-#endif
+    // If we've reached this point, we're dealing with a gate.
+    if (runed)
+        return 0;
 
-    case DNGN_TRAP_WEB:
+    if (!opened && !runed && gateway_type == 0)
+        return 0;
+
+    return offset + gateway_type;
+}
+
+static tileidx_t _apply_branch_tile_overrides(tileidx_t orig, coord_def gc)
+{
+    // TODO: allow the stone type to be set in a cleaner way.
+    if (player_in_branch(BRANCH_GAUNTLET))
     {
-        /*
-        trap_type this_trap_type = get_trap_type(gc);
-        // There's room here to have different types of webs (acid? fire? ice? different strengths?)
-        if (this_trap_type==TRAP_WEB) {*/
+        if (orig == TILE_DNGN_STONE_WALL)
+            orig = TILE_WALL_LAB_STONE;
+        else if (orig == TILE_DNGN_METAL_WALL)
+            orig = TILE_WALL_LAB_METAL;
+    }
+    else if (player_in_branch(BRANCH_CRYPT))
+    {
+        if (orig == TILE_DNGN_STONE_WALL)
+            orig = TILE_WALL_CRYPT;
+        else if (orig == TILE_DNGN_METAL_WALL)
+            orig = TILE_WALL_CRYPT_METAL;
+        else if (orig == TILE_DNGN_OPEN_DOOR)
+            orig = TILE_DNGN_OPEN_DOOR_CRYPT;
+        else if (orig == TILE_DNGN_CLOSED_DOOR)
+            orig = TILE_DNGN_CLOSED_DOOR_CRYPT;
+        else if (orig == TILE_DNGN_BROKEN_DOOR)
+            orig = TILE_DNGN_BROKEN_DOOR_CRYPT;
+    }
+    else if (player_in_branch(BRANCH_TOMB))
+    {
+        if (orig == TILE_DNGN_STONE_WALL)
+            orig = TILE_WALL_TOMB;
+    }
+    else if (player_in_branch(BRANCH_DIS))
+    {
+        if (orig == TILE_DNGN_METAL_WALL)
+            orig = TILE_DNGN_METAL_IRON;
+        else if (orig == TILE_DNGN_CRYSTAL)
+            orig = TILE_WALL_EMERALD;
+    }
+    else if (player_in_branch(BRANCH_COCYTUS))
+    {
+        if (orig == TILE_DNGN_STONE_WALL)
+            orig = TILE_WALL_ICY_STONE;
+    }
+    else if (player_in_branch(BRANCH_TARTARUS))
+    {
+        if (orig == TILE_DNGN_STONE_WALL)
+            orig = TILE_WALL_COBALT_STONE;
+        else if (orig == TILE_DNGN_CRYSTAL)
+            orig = TILE_WALL_EMERALD;
+    }
+    else if (player_in_branch(BRANCH_GEHENNA))
+    {
+        if (orig == TILE_DNGN_STONE_WALL)
+            orig = TILE_STONE_WALL_PYRE;
+    }
+    else if (player_in_branch(BRANCH_BAILEY))
+    {
+        if (orig == TILE_DNGN_STONE_WALL)
+            orig = TILE_WALL_STONE_SMOOTH;
+    }
+    else if (player_in_branch(BRANCH_SLIME))
+    {
+        if (orig == TILE_DNGN_STONE_WALL)
+            orig = TILE_STONE_WALL_SLIME;
+    }
+    else if (player_in_branch(BRANCH_LAIR))
+    {
+        if (orig == TILE_DNGN_STONE_WALL)
+            orig = TILE_STONE_WALL_LAIR;
+    }
+    else if (player_in_branch(BRANCH_ORC))
+    {
+        if (orig == TILE_DNGN_STONE_WALL)
+            orig = TILE_STONE_WALL_ORC;
+    }
+    else if (player_in_branch(BRANCH_ELF))
+    {
+        if (orig == TILE_DNGN_STONE_WALL)
+        {
+            if (gc.x % 2 == gc.y % 2)
+                orig = TILE_STONE_WALL_ELF;
+            else
+                orig = TILE_STONE_WALL_ELF_RUNIC;
+        }
+    }
+    else if (player_in_branch(BRANCH_VAULTS))
+    {
+        if (orig == TILE_DNGN_STONE_WALL)
+            orig = TILE_STONE_WALL_VAULT;
+        else if (orig == TILE_DNGN_METAL_WALL)
+            orig = TILE_WALL_VAULTS_METAL;
+        else if (orig == TILE_DNGN_CRYSTAL_WALL)
+            orig = TILE_WALL_VAULTS_CRYSTAL;
+    }
+    else if (player_in_branch(BRANCH_SPIDER))
+    {
+        if (orig == TILE_DNGN_STONE_WALL)
+            orig = TILE_STONE_WALL_SPIDER;
+    }
+    else if (player_in_branch(BRANCH_SNAKE))
+    {
+        if (orig == TILE_DNGN_STONE_WALL)
+            orig = TILE_STONE_WALL_SNAKE;
+    }
+    else if (player_in_branch(BRANCH_SWAMP)
+             || player_in_branch(BRANCH_SEWER))
+    {
+        if (orig == TILE_DNGN_STONE_WALL)
+            orig = TILE_WALL_STONE_MOSSY;
+    }
+    else if (player_in_branch(BRANCH_SHOALS))
+    {
+        if (orig == TILE_DNGN_STONE_WALL)
+            orig = TILE_STONE_WALL_SHOALS;
+        else if (orig == TILE_DNGN_DEEP_WATER)
+            orig = TILE_SHOALS_DEEP_WATER;
+        else if (orig == TILE_DNGN_SHALLOW_WATER)
+            orig = TILE_SHOALS_SHALLOW_WATER;
+        else if (orig == TILE_DNGN_SHALLOW_WATER_DISTURBANCE)
+            orig = TILE_SHOALS_SHALLOW_WATER_DISTURBANCE;
+    }
+    else if (player_in_branch(BRANCH_DEPTHS))
+    {
+        if (orig == TILE_DNGN_STONE_WALL)
+            orig = TILE_STONE_WALL_DEPTHS;
+        else if (orig == TILE_DNGN_METAL_WALL)
+        {
+            if (!((gc.x + gc.y) % 3) == !((gc.x - gc.y) % 3))
+                orig = TILE_WALL_DEPTHS_METAL;
+            else
+                orig = TILE_WALL_DEPTHS_METAL_LEAFY;
+        }
+        else if (orig == TILE_DNGN_CRYSTAL_WALL)
+            orig = TILE_WALL_DEPTHS_CRYSTAL;
+        else if  (orig == TILE_DNGN_GRANITE_STATUE)
+        {
+            int hash = hash3(gc.x * gc.x * 10, gc.y * gc.y * 10,
+                             you.depth * gc.x * gc.y * 27);
+            if (hash % 2 && hash % 7)
+                orig = TILE_DNGN_GRANITE_STATUE_DEPTHS_ZOT;
+            else
+                orig = TILE_DNGN_GRANITE_STATUE_DEPTHS;
+        }
+    }
+    else if (player_in_branch(BRANCH_ABYSS))
+    {
+        if (orig == TILE_DNGN_STONE_WALL)
+        {
+            tileidx_t choices[3] = {TILE_STONE_WALL_ABYSS_A,
+                                    TILE_STONE_WALL_ABYSS_B,
+                                    TILE_STONE_WALL_ABYSS_C};
+            orig = choices[you.birth_time % 3];
+        }
+    }
+    else if (player_in_branch(BRANCH_PANDEMONIUM))
+    {
+        if (orig == TILE_DNGN_STONE_WALL)
+            orig = TILE_STONE_WALL_PANDEMONIUM;
+    }
+    else if (player_in_branch(BRANCH_ZOT))
+    {
+        if (orig == TILE_DNGN_CRYSTAL_WALL)
+            orig = TILE_CRYSTAL_WALL_ZOT;
+        else if (orig == TILE_DNGN_METAL_WALL)
+            orig = TILE_DNGN_METAL_ZOT;
+        else if (orig == TILE_DNGN_GRANITE_STATUE)
+        {
+            int hash = hash3(gc.x * gc.x * 10, gc.y * gc.y * 10,
+                             you.depth * gc.x * gc.y * 27);
+            if (hash % 2 && hash % 3 && hash % 7)
+                orig = TILE_DNGN_GRANITE_STATUE_ZOT;
+            else
+                orig = TILE_DNGN_GRANITE_STATUE_DEPTHS_ZOT;
+        }
+    }
+    return orig;
+}
 
+static colour_t _feat_colour(coord_def gc)
+{
+    colour_t colour = env.map_knowledge(gc).feat_colour();
+    if (colour != COLOUR_UNDEF)
+        return colour;
+    dungeon_feature_type feat = env.map_knowledge(gc).feat();
+    switch (feat)
+    {
+        // Floor and rock tiles already have a colour e.g. a red floor might
+        // have the tile floor_rough_red and this is often different from
+        // env.floor_colour or env.rock_colour as these are the colours for
+        // console. However, animated colours can't be specified this way so if
+        // console has an animated colour use it for tiles to.
+    case DNGN_FLOOR:
+        if (env.floor_colour >= ETC_FIRST)
+            return env.floor_colour;
+        return COLOUR_UNDEF;
+    case DNGN_ROCK_WALL:
+        if (env.rock_colour >= ETC_FIRST)
+            return env.rock_colour;
+        return COLOUR_UNDEF;
+    case DNGN_STONE_WALL:
+        switch (you.where_are_you)
+        {
+        case BRANCH_OSSUARY:
+            return BROWN;
+        case BRANCH_ZOT:
+            /* Matches hall_of_zot 2 through 5. */
+            if (you.depth == 2)
+                return BLUE;
+            if (you.depth == 3)
+                return LIGHTBLUE;
+            if (you.depth == 4)
+                return MAGENTA;
+            if (you.depth == 5)
+                return LIGHTMAGENTA;
+            return COLOUR_UNDEF;
+        default:
+            return COLOUR_UNDEF;
+        }
+    case DNGN_PERMAROCK_WALL:
+        if (player_in_branch(BRANCH_GAUNTLET))
+            return BROWN;
+        return COLOUR_UNDEF;
+    case DNGN_METAL_WALL:
+        switch (you.where_are_you)
+        {
+        case BRANCH_TARTARUS:
+            return DARKGRAY;
+        case BRANCH_GEHENNA:
+            return RED;
+        default:
+            return COLOUR_UNDEF;
+        }
+    default:
+        return COLOUR_UNDEF;
+    }
+}
+
+void apply_variations(const tile_flavour &flv, tileidx_t *bg,
+                      const coord_def &gc)
+{
+    tileidx_t tile = *bg;
+
+    if (tile == TILE_DNGN_UNSEEN)
+        return;
+
+    bool needs_tile_picking = false;
+    if (tile == TILE_FLOOR_NORMAL)
+        tile = flv.floor;
+    else if (tile == TILE_WALL_NORMAL)
+    {
+        tile = flv.wall;
+        needs_tile_picking = is_torch_tile(tile);
+    }
+    else if (is_door_tile(tile))
+    {
+        unsigned short door_connect = env.map_knowledge(gc).door_connect();
+        ASSERT(door_connect < 7);
+        tileidx_t override = flv.feat;
+        // For vaults overriding door tiles, like Cigotuvi's Fleshworks.
+        if (is_door_tile(override))
+        {
+            bool opened = (tile == TILE_DNGN_OPEN_DOOR);
+            bool runed = (tile == TILE_DNGN_RUNED_DOOR);
+            bool broken = (tile == TILE_DNGN_BROKEN_DOOR);
+            int offset = _get_door_offset(override, opened, runed, broken,
+                                          door_connect);
+            tile = override + offset;
+        }
+        else
+            tile = tile + door_connect;
+    }
+    else if (tile == TILE_DNGN_TRAP_WEB)
+    {
         // Determine web connectivity on all sides
         const coord_def neigh[4] =
         {
@@ -657,49 +925,103 @@ tileidx_t tileidx_feature(const coord_def &gc)
         int solid = 0;
         for (int i = 0; i < 4; i++)
             if (feat_is_solid(env.map_knowledge(neigh[i]).feat())
-                || env.map_knowledge(neigh[i]).trap() == TRAP_WEB)
+                || env.map_knowledge(neigh[i]).feat() == DNGN_TRAP_WEB)
             {
                 solid |= 1 << i;
             }
         if (solid)
-            return TILE_DNGN_TRAP_WEB_N - 1 + solid;
-        return TILE_DNGN_TRAP_WEB;
+            tile = TILE_DNGN_TRAP_WEB_N - 1 + solid;
     }
+    else
+        needs_tile_picking = true;
+
+    tileidx_t base = tile_dngn_basetile(tile);
+    tileidx_t variety = tile - base;
+    colour_t colour = _feat_colour(gc);
+    tile = tile_dngn_coloured(base, real_colour(colour, gc));
+    unsigned int count = tile_dngn_count(tile);
+    if (variety < count)
+        tile += variety;
+
+    if (!needs_tile_picking)
+    {
+        *bg = tile;
+        return;
+    }
+
+    if (tile == TILE_DNGN_PORTAL_WIZARD_LAB
+        || tile == TILE_DNGN_EXIT_NECROPOLIS
+        || tile == TILE_DNGN_TRAP_HARLEQUIN)
+    {
+        tile = tile + flv.special % tile_dngn_count(tile);
+    }
+    else if ((tile == TILE_SHOALS_SHALLOW_WATER
+              || tile == TILE_SHOALS_DEEP_WATER)
+             && element_colour(ETC_WAVES, gc, false) == LIGHTCYAN)
+    {
+        tile = tile + 6 + flv.special % 6;
+    }
+    else if (tile < TILE_DNGN_MAX)
+        tile = pick_dngn_tile(tile, flv.special);
+
+    *bg = tile;
+}
+
+static tileidx_t _tileidx_feature_no_overrides(const coord_def &gc)
+{
+    dungeon_feature_type feat = env.map_knowledge(gc).feat();
+
+    tileidx_t override = tile_env.remembered_flavour.feat_flavour(gc);
+    // Door tile overrides get special handling in apply_variations
+    if (override && !feat_is_door(feat)
+        && env.map_knowledge(gc).feat_known()
+        // XXX: level generation creates floors with wall feat flavour
+        && feat != DNGN_FLOOR)
+    {
+        return override;
+    }
+
+    // Any grid-specific tiles.
+    switch (feat)
+    {
+    case DNGN_FLOOR:
+        if (env.map_knowledge(gc).flags & MAP_CORRODING)
+            return TILE_FLOOR_SLIME_ACIDIC;
+
+        if (env.map_knowledge(gc).flags & MAP_ICY)
+            return TILE_FLOOR_ICY;
+
+        return tileidx_feature_base(feat);
+
     case DNGN_ENTER_SHOP:
         return tileidx_shop(shop_at(gc));
 
-    case DNGN_DEEP_WATER:
-        if (env.map_knowledge(gc).feat_colour() == GREEN
-            || env.map_knowledge(gc).feat_colour() == LIGHTGREEN)
-        {
-            return TILE_DNGN_DEEP_WATER_MURKY;
-        }
-        else if (player_in_branch(BRANCH_SHOALS))
-            return TILE_SHOALS_DEEP_WATER;
-
-        return TILE_DNGN_DEEP_WATER;
     case DNGN_SHALLOW_WATER:
-        {
-            tileidx_t t = TILE_DNGN_SHALLOW_WATER;
-            if (env.map_knowledge(gc).feat_colour() == GREEN
-                || env.map_knowledge(gc).feat_colour() == LIGHTGREEN)
-            {
-                t = TILE_DNGN_SHALLOW_WATER_MURKY;
-            }
-            else if (player_in_branch(BRANCH_SHOALS))
-                t = TILE_SHOALS_SHALLOW_WATER;
+        if (env.map_knowledge(gc).invisible_monster())
+            return TILE_DNGN_SHALLOW_WATER_DISTURBANCE;
+        return TILE_DNGN_SHALLOW_WATER;
 
-            if (env.map_knowledge(gc).invisible_monster())
-            {
-                // Add disturbance to tile.
-                t += tile_dngn_count(t);
-            }
-
-            return t;
-        }
     default:
         return tileidx_feature_base(feat);
     }
+}
+
+/*
+* Similar to tileidx_feature but doesn't include animations and effects that
+* depend on neighboring squares as these make invalidating the cache harder.
+* Use apply_variations on its result to apply these effects.
+*/
+tileidx_t tileidx_feature_for_cache(coord_def gc)
+{
+    tileidx_t tile = _tileidx_feature_no_overrides(gc);
+    return _apply_branch_tile_overrides(tile, gc);
+}
+
+tileidx_t tileidx_feature(const coord_def& gc)
+{
+    tileidx_t tile = tileidx_feature_for_cache(gc);
+    apply_variations(tile_env.flv(gc), &tile, gc);
+    return tile;
 }
 
 static tileidx_t _mon_random(tileidx_t tile, int mon_id)
@@ -730,19 +1052,15 @@ tileidx_t tileidx_tentacle(const monster_info& mon)
         // Get the parent tentacle's location.
         h_pos = t_pos + mon.props[INWARDS_KEY].get_coord();
     }
-    if (no_head_connect && (mon.type == MONS_SNAPLASHER_VINE
-                            || mon.type == MONS_SNAPLASHER_VINE_SEGMENT))
+    // Vines next to trees don't have an inwards key, but they remember
+    // the position of the tree they spawned from.
+    if (no_head_connect
+        && (mon.type == MONS_SNAPLASHER_VINE
+            || mon.type == MONS_SNAPLASHER_VINE_SEGMENT)
+        && mon.props.exists(TREE_POSITION_KEY))
     {
-        // Find an adjacent tree to pretend we're connected to.
-        for (adjacent_iterator ai(t_pos); ai; ++ai)
-        {
-            if (feat_is_tree(env.grid(*ai)))
-            {
-                h_pos = *ai;
-                no_head_connect = false;
-                break;
-            }
-        }
+        h_pos = mon.props[TREE_POSITION_KEY].get_coord();
+        no_head_connect = false;
     }
 
     // Is there a connection to the given direction?
@@ -966,7 +1284,7 @@ tileidx_t tileidx_tentacle(const monster_info& mon)
 }
 
 #ifdef USE_TILE
-tileidx_t tileidx_out_of_bounds(int branch)
+tile_with_flags_t tileidx_out_of_bounds(int branch)
 {
     if (branch == BRANCH_SHOALS)
         return TILE_DNGN_OPEN_SEA | TILE_FLAG_UNSEEN;
@@ -974,37 +1292,29 @@ tileidx_t tileidx_out_of_bounds(int branch)
         return TILE_DNGN_UNSEEN | TILE_FLAG_UNSEEN;
 }
 
-void tileidx_out_of_los(tileidx_t *fg, tileidx_t *bg, tileidx_t *cloud, const coord_def& gc)
+void tileidx_out_of_los(tile_with_flags_t *fg,
+                        tile_with_flags_t *bg,
+                        tileidx_t *cloud,
+                        const coord_def& gc)
 {
     // Player memory.
-    tileidx_t mem_fg = tile_env.bk_fg(gc);
-    tileidx_t mem_bg = tile_env.bk_bg(gc);
+    tile_with_flags_t mem_fg = tile_env.bk_fg(gc);
+    tile_with_flags_t mem_bg = tile_env.bk_bg(gc);
     tileidx_t mem_cloud = tile_env.bk_cloud(gc);
 
     // Detected info is just stored in map_knowledge and doesn't get
     // written to what the player remembers. We'll feather that in here.
 
-    // save any rays, which will get overwritten by mapped terrain
-    auto rays = *bg & (TILE_FLAG_RAY_MULTI | TILE_FLAG_RAY_OOR | TILE_FLAG_RAY
-                        | TILE_FLAG_LANDING);
-
     const map_cell &cell = env.map_knowledge(gc);
 
-    // Override terrain for magic mapping.
-    if (!cell.seen() && env.map_knowledge(gc).mapped())
-        *bg = tileidx_feature_base(cell.feat());
-    else
-        *bg = mem_bg;
+    // Set unseen flag.
+    *bg = mem_bg;
     *bg |= tileidx_unseen_flag(gc);
-
-    // if out-of-los rays are getting shown that shouldn't be, the bug isn't
-    // here -- fix it in the targeter
-    *bg |= rays;
 
     // Override foreground for monsters/items
     if (env.map_knowledge(gc).detected_monster())
     {
-        ASSERT(cell.monster() == MONS_SENSED);
+        ASSERT(cell.mon_type() == MONS_SENSED);
         *fg = tileidx_monster_base(cell.monsterinfo()->base_type, 0);
     }
     else if (env.map_knowledge(gc).detected_item())
@@ -1015,20 +1325,51 @@ void tileidx_out_of_los(tileidx_t *fg, tileidx_t *bg, tileidx_t *cloud, const co
     *cloud = mem_cloud;
 }
 
-static tileidx_t _zombie_tile_to_spectral(const tileidx_t z_tile)
+static tileidx_t _zombie_tile_to_spectral(const tileidx_t z_tile, const monster_info& mon)
 {
+    // Unique tiles that don't or can't have matching zombies.
+    if (mons_genus(mon.base_type) == MONS_TENGU)
+        return TILEP_MONS_SPECTRAL_TENGU;
+    else if (mon.base_type == MONS_TWO_HEADED_OGRE || mon.base_type == MONS_ETTIN)
+        return TILEP_MONS_SPECTRAL_TWO_HEADED;
+    else if (mons_genus(mon.base_type) == MONS_GIANT
+            && mon_type_has_spells(mon.base_type))
+    {
+        return TILEP_MONS_SPECTRAL_ELEMENTAL_GIANT;
+    }
+    else if (mon.base_type == MONS_BALL_PYTHON || mon.base_type == MONS_ANACONDA)
+        return TILEP_MONS_SPECTRAL_CONSTRICTOR;
+    else if (mons_base_char(mon.base_type) == '5')
+        return TILEP_MONS_SPECTRAL_MINOR_DEMON;
+    else if (mons_base_char(mon.base_type) == '4'
+             || mons_base_char(mon.base_type) == '3')
+    {
+        if (monster_class_flies(mon.base_type))
+            return TILEP_MONS_SPECTRAL_COMMON_DEMON_FLYING;
+        else
+            return TILEP_MONS_SPECTRAL_COMMON_DEMON;
+    }
+    else if (mons_base_char(mon.base_type) == '2'
+             || mons_base_char(mon.base_type) == '1')
+    {
+        if (monster_class_flies(mon.base_type))
+            return TILEP_MONS_SPECTRAL_GREATER_DEMON_FLYING;
+        else
+            return TILEP_MONS_SPECTRAL_GREATER_DEMON;
+    }
+    else if ((mons_class_holiness(mon.base_type) & MH_HOLY)
+            && get_mon_shape(mon.base_type) == MON_SHAPE_HUMANOID_WINGED)
+    {
+        return TILEP_MONS_SPECTRAL_ANGEL;
+    }
+
     switch (z_tile)
     {
     case TILEP_MONS_ZOMBIE_SMALL:
-    case TILEP_MONS_ZOMBIE_SPRIGGAN:
-    case TILEP_MONS_ZOMBIE_GOBLIN:
-    case TILEP_MONS_ZOMBIE_HOBGOBLIN:
     case TILEP_MONS_ZOMBIE_GNOLL:
     case TILEP_MONS_ZOMBIE_KOBOLD:
     case TILEP_MONS_ZOMBIE_ORC:
     case TILEP_MONS_ZOMBIE_HUMAN:
-    case TILEP_MONS_ZOMBIE_DRACONIAN:
-    case TILEP_MONS_ZOMBIE_ELF:
     case TILEP_MONS_ZOMBIE_FAUN:
     case TILEP_MONS_ZOMBIE_MERFOLK:
     case TILEP_MONS_ZOMBIE_MINOTAUR:
@@ -1037,29 +1378,43 @@ static tileidx_t _zombie_tile_to_spectral(const tileidx_t z_tile)
     case TILEP_MONS_ZOMBIE_LARGE:
     case TILEP_MONS_ZOMBIE_OGRE:
     case TILEP_MONS_ZOMBIE_TROLL:
-    case TILEP_MONS_ZOMBIE_JUGGERNAUT:
     case TILEP_MONS_ZOMBIE_UGLY_THING:
         return TILEP_MONS_SPECTRAL_LARGE;
+    case TILEP_MONS_ZOMBIE_GOBLIN:
+    case TILEP_MONS_ZOMBIE_HOBGOBLIN:
+        return TILEP_MONS_SPECTRAL_GOBLIN;
+    case TILEP_MONS_ZOMBIE_SPRIGGAN:
+        return TILEP_MONS_SPECTRAL_SPRIGGAN;
+    case TILEP_MONS_ZOMBIE_ELF:
+        return TILEP_MONS_SPECTRAL_ELF;
+    case TILEP_MONS_ZOMBIE_DRACONIAN:
+        return TILEP_MONS_SPECTRAL_DRACONIAN;
+    case TILEP_MONS_ZOMBIE_JUGGERNAUT:
+        return TILEP_MONS_SPECTRAL_JUGGERNAUT;
     case TILEP_MONS_ZOMBIE_QUADRUPED_SMALL:
     case TILEP_MONS_ZOMBIE_RAT:
     case TILEP_MONS_ZOMBIE_QUOKKA:
     case TILEP_MONS_ZOMBIE_JACKAL:
     case TILEP_MONS_ZOMBIE_HOUND:
     case TILEP_MONS_ZOMBIE_CRAB:
-    case TILEP_MONS_ZOMBIE_TURTLE:
     case TILEP_MONS_ZOMBIE_BEAR:
         return TILEP_MONS_SPECTRAL_QUADRUPED_SMALL;
-    case TILEP_MONS_ZOMBIE_QUADRUPED_LARGE:
-    case TILEP_MONS_ZOMBIE_ELEPHANT:
+    case TILEP_MONS_ZOMBIE_TURTLE:
+        return TILEP_MONS_SPECTRAL_TURTLE;
     case TILEP_MONS_ZOMBIE_YAK:
-    case TILEP_MONS_ZOMBIE_QUADRUPED_WINGED:
         return TILEP_MONS_SPECTRAL_QUADRUPED_LARGE;
+    case TILEP_MONS_ZOMBIE_QUADRUPED_WINGED:
+        return TILEP_MONS_SPECTRAL_QUADRUPED_WINGED;
+    case TILEP_MONS_ZOMBIE_ELEPHANT:
+        return TILEP_MONS_SPECTRAL_ELEPHANT;
     case TILEP_MONS_ZOMBIE_FROG:
         return TILEP_MONS_SPECTRAL_FROG;
     case TILEP_MONS_ZOMBIE_BAT:
-    case TILEP_MONS_ZOMBIE_BIRD: /* no bird spectral tile */
-    case TILEP_MONS_ZOMBIE_HARPY:
         return TILEP_MONS_SPECTRAL_BAT;
+    case TILEP_MONS_ZOMBIE_BIRD:
+        return TILEP_MONS_SPECTRAL_BIRD;
+    case TILEP_MONS_ZOMBIE_HARPY:
+        return TILEP_MONS_SPECTRAL_HUMANOID_WINGED;
     case TILEP_MONS_ZOMBIE_BEE:
     case TILEP_MONS_ZOMBIE_MELIAI:
     case TILEP_MONS_ZOMBIE_HORNET:
@@ -1069,6 +1424,7 @@ static tileidx_t _zombie_tile_to_spectral(const tileidx_t z_tile)
     case TILEP_MONS_ZOMBIE_BUG:
         return TILEP_MONS_SPECTRAL_BUG;
     case TILEP_MONS_ZOMBIE_FISH:
+    case TILEP_MONS_ZOMBIE_SKY_BEAST:
     case TILEP_MONS_ZOMBIE_SKYSHARK:
         return TILEP_MONS_SPECTRAL_FISH;
     case TILEP_MONS_ZOMBIE_CENTAUR:
@@ -1086,20 +1442,34 @@ static tileidx_t _zombie_tile_to_spectral(const tileidx_t z_tile)
         return TILEP_MONS_SPECTRAL_SNAKE;
     case TILEP_MONS_ZOMBIE_LIZARD:
         return TILEP_MONS_SPECTRAL_LIZARD;
-    case TILEP_MONS_ZOMBIE_SCORPION:
     case TILEP_MONS_ZOMBIE_SPIDER_LARGE:
     case TILEP_MONS_ZOMBIE_SPIDER_SMALL:
         return TILEP_MONS_SPECTRAL_SPIDER;
+    case TILEP_MONS_ZOMBIE_SCORPION:
+        return TILEP_MONS_SPECTRAL_SCORPION;
     case TILEP_MONS_ZOMBIE_DRAGON:
-    case TILEP_MONS_ZOMBIE_IRON_DRAGON:
     case TILEP_MONS_ZOMBIE_GOLDEN_DRAGON:
-    case TILEP_MONS_ZOMBIE_QUICKSILVER_DRAGON:
         return TILEP_MONS_SPECTRAL_DRAGON;
+    case TILEP_MONS_ZOMBIE_IRON_DRAGON:
+        return TILEP_MONS_SPECTRAL_IRON_DRAGON;
+    case TILEP_MONS_ZOMBIE_QUICKSILVER_DRAGON:
+        return TILEP_MONS_SPECTRAL_QUICKSILVER_DRAGON;
     case TILEP_MONS_ZOMBIE_DRAKE:
     case TILEP_MONS_ZOMBIE_WYVERN:
         return TILEP_MONS_SPECTRAL_DRAKE;
     case TILEP_MONS_ZOMBIE_KRAKEN:
         return TILEP_MONS_SPECTRAL_KRAKEN;
+    case TILEP_MONS_ZOMBIE_JELLY:
+        return TILEP_MONS_SPECTRAL_JELLY;
+    case TILEP_MONS_ZOMBIE_ORB:
+        return TILEP_MONS_SPECTRAL_ORB;
+    case TILEP_MONS_ZOMBIE_X:
+        return TILEP_MONS_SPECTRAL_X;
+    case TILEP_MONS_ZOMBIE_PLANT:
+    case TILEP_MONS_ZOMBIE_TREE:
+        return TILEP_MONS_SPECTRAL_TREE;
+    case TILEP_MONS_ZOMBIE_FUNGUS:
+        return TILEP_MONS_SPECTRAL_FUNGUS;
     default:
         if (tile_player_basetile(z_tile) == TILEP_MONS_ZOMBIE_HYDRA)
         {
@@ -1155,6 +1525,7 @@ static tileidx_t _zombie_tile_to_bound_soul(const tileidx_t z_tile)
     case TILEP_MONS_ZOMBIE_BAT:
     case TILEP_MONS_ZOMBIE_BIRD:
     case TILEP_MONS_ZOMBIE_FISH:
+    case TILEP_MONS_ZOMBIE_SKY_BEAST:
     case TILEP_MONS_ZOMBIE_SKYSHARK:
     case TILEP_MONS_ZOMBIE_GUARDIAN_SERPENT:
     case TILEP_MONS_ZOMBIE_SNAKE:
@@ -1181,6 +1552,9 @@ static tileidx_t _zombie_tile_to_bound_soul(const tileidx_t z_tile)
     case TILEP_MONS_ZOMBIE_SCORPION:
     case TILEP_MONS_ZOMBIE_SPIDER_LARGE:
     case TILEP_MONS_ZOMBIE_SPIDER_SMALL:
+    case TILEP_MONS_ZOMBIE_TREE:
+    case TILEP_MONS_ZOMBIE_PLANT:
+    case TILEP_MONS_ZOMBIE_FUNGUS:
         return TILEP_MONS_BOUND_STRANGE;
     default:
         if (tile_player_basetile(z_tile) == TILEP_MONS_ZOMBIE_HYDRA)
@@ -1212,11 +1586,11 @@ static tileidx_t _zombie_tile_to_simulacrum(const tileidx_t z_tile)
     case TILEP_MONS_ZOMBIE_LARGE:
     case TILEP_MONS_ZOMBIE_OGRE:
     case TILEP_MONS_ZOMBIE_TROLL:
-    case TILEP_MONS_ZOMBIE_JUGGERNAUT:
     case TILEP_MONS_ZOMBIE_UGLY_THING:
         return TILEP_MONS_SIMULACRUM_LARGE;
+    case TILEP_MONS_ZOMBIE_JUGGERNAUT:
+        return TILEP_MONS_SIMULACRUM_JUGGERNAUT;
     case TILEP_MONS_ZOMBIE_QUADRUPED_SMALL:
-    case TILEP_MONS_ZOMBIE_BEAR:
     case TILEP_MONS_ZOMBIE_DREAM_SHEEP:
     case TILEP_MONS_ZOMBIE_RAT:
     case TILEP_MONS_ZOMBIE_QUOKKA:
@@ -1229,8 +1603,9 @@ static tileidx_t _zombie_tile_to_simulacrum(const tileidx_t z_tile)
     case TILEP_MONS_ZOMBIE_FROG:
     case TILEP_MONS_ZOMBIE_ELEPHANT:
     case TILEP_MONS_ZOMBIE_YAK:
-    case TILEP_MONS_ZOMBIE_QUADRUPED_WINGED:
         return TILEP_MONS_SIMULACRUM_QUADRUPED_LARGE;
+    case TILEP_MONS_ZOMBIE_QUADRUPED_WINGED:
+        return TILEP_MONS_SIMULACRUM_QUADRUPED_WINGED;
     case TILEP_MONS_ZOMBIE_BAT:
     case TILEP_MONS_ZOMBIE_HARPY: // much less dangerous than shrikes
         return TILEP_MONS_SIMULACRUM_BAT;
@@ -1244,7 +1619,10 @@ static tileidx_t _zombie_tile_to_simulacrum(const tileidx_t z_tile)
     case TILEP_MONS_ZOMBIE_ROACH:
     case TILEP_MONS_ZOMBIE_BUG:
         return TILEP_MONS_SIMULACRUM_BUG;
+    case TILEP_MONS_ZOMBIE_BEAR:
+        return TILEP_MONS_SIMULACRUM_BEAR;
     case TILEP_MONS_ZOMBIE_FISH:
+    case TILEP_MONS_ZOMBIE_SKY_BEAST:
     case TILEP_MONS_ZOMBIE_SKYSHARK:
         return TILEP_MONS_SIMULACRUM_FISH;
     case TILEP_MONS_ZOMBIE_CENTAUR:
@@ -1267,10 +1645,11 @@ static tileidx_t _zombie_tile_to_simulacrum(const tileidx_t z_tile)
     case TILEP_MONS_ZOMBIE_SPIDER_SMALL:
         return TILEP_MONS_SIMULACRUM_SPIDER;
     case TILEP_MONS_ZOMBIE_DRAGON:
-    case TILEP_MONS_ZOMBIE_IRON_DRAGON:
     case TILEP_MONS_ZOMBIE_GOLDEN_DRAGON:
     case TILEP_MONS_ZOMBIE_QUICKSILVER_DRAGON:
         return TILEP_MONS_SIMULACRUM_DRAGON;
+    case TILEP_MONS_ZOMBIE_IRON_DRAGON:
+        return TILEP_MONS_SIMULACRUM_IRON_DRAGON;
     case TILEP_MONS_ZOMBIE_DRAKE:
     case TILEP_MONS_ZOMBIE_WYVERN:
         return TILEP_MONS_SIMULACRUM_DRAKE;
@@ -1282,6 +1661,11 @@ static tileidx_t _zombie_tile_to_simulacrum(const tileidx_t z_tile)
         return TILEP_MONS_SIMULACRUM_EYE;
     case TILEP_MONS_ZOMBIE_X:
         return TILEP_MONS_SIMULACRUM_X;
+    case TILEP_MONS_ZOMBIE_PLANT:
+    case TILEP_MONS_ZOMBIE_TREE:
+        return TILEP_MONS_SIMULACRUM_TREE;
+    case TILEP_MONS_ZOMBIE_FUNGUS:
+        return TILEP_MONS_SIMULACRUM_FUNGUS;
     default:
         if (tile_player_basetile(z_tile) == TILEP_MONS_ZOMBIE_HYDRA)
         {
@@ -1301,7 +1685,7 @@ static tileidx_t _zombie_tile_to_skeleton(const tileidx_t z_tile)
     case TILEP_MONS_ZOMBIE_GOBLIN:
     case TILEP_MONS_ZOMBIE_KOBOLD:
     case TILEP_MONS_ZOMBIE_MONKEY:
-        return TILEP_MONS_SKELETON_SMALL;
+        return TILEP_MONS_DRAUGR_SMALL;
     case TILEP_MONS_ZOMBIE_HOBGOBLIN:
     case TILEP_MONS_ZOMBIE_GNOLL:
     case TILEP_MONS_ZOMBIE_ORC:
@@ -1310,14 +1694,14 @@ static tileidx_t _zombie_tile_to_skeleton(const tileidx_t z_tile)
     case TILEP_MONS_ZOMBIE_MERFOLK:
     case TILEP_MONS_ZOMBIE_MINOTAUR:
     case TILEP_MONS_ZOMBIE_FAUN:
-        return TILEP_MONS_SKELETON_MEDIUM;
+        return TILEP_MONS_DRAUGR_MEDIUM;
     case TILEP_MONS_ZOMBIE_TROLL:
-        return TILEP_MONS_SKELETON_TROLL;
+        return TILEP_MONS_DRAUGR_TROLL;
     case TILEP_MONS_ZOMBIE_LARGE:
     case TILEP_MONS_ZOMBIE_OGRE:
-        return TILEP_MONS_SKELETON_LARGE;
+        return TILEP_MONS_DRAUGR_LARGE;
     case TILEP_MONS_ZOMBIE_JUGGERNAUT:
-        return TILEP_MONS_SKELETON_JUGGERNAUT;
+        return TILEP_MONS_DRAUGR_JUGGERNAUT;
     case TILEP_MONS_ZOMBIE_QUADRUPED_SMALL:
     case TILEP_MONS_ZOMBIE_RAT:
     case TILEP_MONS_ZOMBIE_QUOKKA:
@@ -1328,66 +1712,65 @@ static tileidx_t _zombie_tile_to_skeleton(const tileidx_t z_tile)
     case TILEP_MONS_ZOMBIE_BEAR:
     case TILEP_MONS_ZOMBIE_DREAM_SHEEP:
     case TILEP_MONS_ZOMBIE_BUG:
-        return TILEP_MONS_SKELETON_QUADRUPED_SMALL;
+        return TILEP_MONS_DRAUGR_QUADRUPED_SMALL;
     case TILEP_MONS_ZOMBIE_LIZARD:
     case TILEP_MONS_ZOMBIE_CRAB:
-        return TILEP_MONS_SKELETON_LIZARD;
+        return TILEP_MONS_DRAUGR_LIZARD;
     case TILEP_MONS_ZOMBIE_TURTLE:
-        return TILEP_MONS_SKELETON_TURTLE;
+        return TILEP_MONS_DRAUGR_TURTLE;
     case TILEP_MONS_ZOMBIE_QUADRUPED_LARGE:
     case TILEP_MONS_ZOMBIE_ELEPHANT:
     case TILEP_MONS_ZOMBIE_YAK:
-        return TILEP_MONS_SKELETON_QUADRUPED_LARGE;
+        return TILEP_MONS_DRAUGR_QUADRUPED_LARGE;
     case TILEP_MONS_ZOMBIE_FROG:
-        return TILEP_MONS_SKELETON_FROG;
+        return TILEP_MONS_DRAUGR_FROG;
+    case TILEP_MONS_ZOMBIE_SKY_BEAST:
+        return TILEP_MONS_DRAUGR_FISH;
     case TILEP_MONS_ZOMBIE_QUADRUPED_WINGED:
-        return TILEP_MONS_SKELETON_QUADRUPED_WINGED;
+        return TILEP_MONS_DRAUGR_QUADRUPED_WINGED;
     case TILEP_MONS_ZOMBIE_BAT:
-        return TILEP_MONS_SKELETON_BAT;
+        return TILEP_MONS_DRAUGR_BAT;
     case TILEP_MONS_ZOMBIE_HARPY:
     case TILEP_MONS_ZOMBIE_BIRD:
-        return TILEP_MONS_SKELETON_BIRD;
+        return TILEP_MONS_DRAUGR_BIRD;
     case TILEP_MONS_ZOMBIE_FISH:
     case TILEP_MONS_ZOMBIE_SKYSHARK:
-        return TILEP_MONS_SKELETON_FISH;
+        return TILEP_MONS_DRAUGR_FISH;
     case TILEP_MONS_ZOMBIE_CENTAUR:
     case TILEP_MONS_ZOMBIE_YAKTAUR:
-        return TILEP_MONS_SKELETON_CENTAUR;
+        return TILEP_MONS_DRAUGR_CENTAUR;
     case TILEP_MONS_ZOMBIE_NAGA:
     case TILEP_MONS_ZOMBIE_GUARDIAN_SERPENT:
     case TILEP_MONS_ZOMBIE_SALAMANDER:
-        return TILEP_MONS_SKELETON_NAGA;
+        return TILEP_MONS_DRAUGR_NAGA;
     case TILEP_MONS_ZOMBIE_SNAKE:
     case TILEP_MONS_ZOMBIE_ADDER:
     case TILEP_MONS_ZOMBIE_WORM:
     case TILEP_MONS_ZOMBIE_LINDWURM:
     case TILEP_MONS_ZOMBIE_SNAIL: // but they have no skeletons...
-        return TILEP_MONS_SKELETON_SNAKE;
+        return TILEP_MONS_DRAUGR_SNAKE;
     case TILEP_MONS_ZOMBIE_DRAGON:
     case TILEP_MONS_ZOMBIE_IRON_DRAGON:
     case TILEP_MONS_ZOMBIE_GOLDEN_DRAGON:
     case TILEP_MONS_ZOMBIE_QUICKSILVER_DRAGON:
-        return TILEP_MONS_SKELETON_DRAGON;
+        return TILEP_MONS_DRAUGR_DRAGON;
     case TILEP_MONS_ZOMBIE_DRAKE:
     case TILEP_MONS_ZOMBIE_WYVERN:
-        return TILEP_MONS_SKELETON_DRAKE;
+        return TILEP_MONS_DRAUGR_DRAKE;
     case TILEP_MONS_ZOMBIE_UGLY_THING:
-        return TILEP_MONS_SKELETON_UGLY_THING;
+        return TILEP_MONS_DRAUGR_UGLY_THING;
+    case TILEP_MONS_ZOMBIE_X:
+        return TILEP_MONS_DRAUGR_X;
     case TILEP_MONS_ZOMBIE_DRACONIAN:
-        return TILEP_MONS_SKELETON_DRACONIAN;
+        return TILEP_MONS_DRAUGR_DRACONIAN;
     default:
         if (tile_player_basetile(z_tile) == TILEP_MONS_ZOMBIE_HYDRA)
         {
-            return TILEP_MONS_SKELETON_HYDRA
+            return TILEP_MONS_DRAUGR_HYDRA
                    + (z_tile - TILEP_MONS_ZOMBIE_HYDRA);
         }
-        if (tile_player_basetile(z_tile) == TILEP_MONS_LERNAEAN_HYDRA_ZOMBIE)
-        {
-            return TILEP_MONS_LERNAEAN_HYDRA_SKELETON
-                   + (z_tile - TILEP_MONS_LERNAEAN_HYDRA_ZOMBIE);
-        }
     }
-    return TILEP_MONS_SKELETON_SMALL;
+    return TILEP_MONS_DRAUGR_SMALL;
 }
 
 /**
@@ -1407,7 +1790,7 @@ static tileidx_t _mon_to_zombie_tile(const monster_info &mon)
     // hydras get special casing
 
     if (subtype == MONS_LERNAEAN_HYDRA && (mon.type == MONS_ZOMBIE
-                                           || mon.type == MONS_SKELETON))
+                                           || mon.type == MONS_DRAUGR))
     {
         // Step down the number of heads to get the appropriate tile:
         // for the last five heads, use tiles 1-5, for greater amounts
@@ -1418,24 +1801,39 @@ static tileidx_t _mon_to_zombie_tile(const monster_info &mon)
                                  4 + (mon.number - 1)/5);
     }
     if (mons_genus(subtype) == MONS_HYDRA)
-        return TILEP_MONS_ZOMBIE_HYDRA + min(mon.num_heads, 5) - 1;
+    {
+        if (mon.num_heads > 16)
+            return TILEP_MONS_ZOMBIE_HYDRA_17_to_20;
+        else if (mon.num_heads > 12)
+            return TILEP_MONS_ZOMBIE_HYDRA_13_to_16;
+        else if (mon.num_heads > 8)
+            return TILEP_MONS_ZOMBIE_HYDRA_9_to_12;
+        else
+            return TILEP_MONS_ZOMBIE_HYDRA + min(mon.num_heads, 5) - 1;
+    }
+    if (subtype == MONS_THORN_HUNTER)
+        return TILEP_MONS_ZOMBIE_PLANT;
 
     // specific per-species zombies - use to override genuses
     static const map<monster_type, tileidx_t> species_tiles = {
+        // XXX: Prince Ribbit is in his human shape after he dies.
+        { MONS_PRINCE_RIBBIT,           TILEP_MONS_ZOMBIE_HUMAN, },
         { MONS_JUGGERNAUT,              TILEP_MONS_ZOMBIE_JUGGERNAUT },
         { MONS_ACID_DRAGON,             TILEP_MONS_ZOMBIE_DRAKE },
         { MONS_STEAM_DRAGON,            TILEP_MONS_ZOMBIE_DRAKE },
         { MONS_JACKAL,                  TILEP_MONS_ZOMBIE_JACKAL },
         { MONS_ADDER,                   TILEP_MONS_ZOMBIE_ADDER },
         { MONS_WOLF_SPIDER,             TILEP_MONS_ZOMBIE_SPIDER_LARGE },
-        { MONS_EMPEROR_SCORPION,        TILEP_MONS_ZOMBIE_SPIDER_LARGE },
         { MONS_HOWLER_MONKEY,           TILEP_MONS_ZOMBIE_MONKEY },
         { MONS_IRON_DRAGON,             TILEP_MONS_ZOMBIE_IRON_DRAGON },
         { MONS_GOLDEN_DRAGON,           TILEP_MONS_ZOMBIE_GOLDEN_DRAGON },
         { MONS_QUICKSILVER_DRAGON,      TILEP_MONS_ZOMBIE_QUICKSILVER_DRAGON },
         { MONS_LINDWURM,                TILEP_MONS_ZOMBIE_LINDWURM, },
+        { MONS_MONGREL_WURM,            TILEP_MONS_ZOMBIE_LINDWURM, },
         { MONS_MELIAI,                  TILEP_MONS_ZOMBIE_MELIAI, },
         { MONS_HORNET,                  TILEP_MONS_ZOMBIE_HORNET, },
+        { MONS_SPARK_WASP,              TILEP_MONS_ZOMBIE_HORNET, },
+        { MONS_SKY_BEAST,               TILEP_MONS_ZOMBIE_SKY_BEAST },
         { MONS_SKYSHARK,                TILEP_MONS_ZOMBIE_SKYSHARK, },
         { MONS_DREAM_SHEEP,             TILEP_MONS_ZOMBIE_DREAM_SHEEP, },
     };
@@ -1464,8 +1862,10 @@ static tileidx_t _mon_to_zombie_tile(const monster_info &mon)
         { MONS_CRAB,                    TILEP_MONS_ZOMBIE_CRAB },
         { MONS_SNAPPING_TURTLE,         TILEP_MONS_ZOMBIE_TURTLE },
         { MONS_RIBBON_WORM,             TILEP_MONS_ZOMBIE_WORM },
-        { MONS_GIANT_COCKROACH,         TILEP_MONS_ZOMBIE_ROACH },
+        { MONS_CLOCKROACH,              TILEP_MONS_ZOMBIE_ROACH },
+        { MONS_RADROACH,                TILEP_MONS_ZOMBIE_ROACH },
         { MONS_SCORPION,                TILEP_MONS_ZOMBIE_SCORPION },
+        { MONS_EMPEROR_SCORPION,        TILEP_MONS_ZOMBIE_SCORPION },
         { MONS_KRAKEN,                  TILEP_MONS_ZOMBIE_KRAKEN },
         { MONS_OCTOPODE,                TILEP_MONS_ZOMBIE_OCTOPODE },
         { MONS_UGLY_THING,              TILEP_MONS_ZOMBIE_UGLY_THING },
@@ -1482,6 +1882,8 @@ static tileidx_t _mon_to_zombie_tile(const monster_info &mon)
         { MONS_YAK,                     TILEP_MONS_ZOMBIE_YAK },
         { MONS_BEAR,                    TILEP_MONS_ZOMBIE_BEAR },
         { MONS_ELEPHANT_SLUG,           TILEP_MONS_ZOMBIE_SNAIL },
+        { MONS_FUNGUS,                  TILEP_MONS_ZOMBIE_FUNGUS },
+        { MONS_PLANT,                   TILEP_MONS_ZOMBIE_TREE },
     };
 
     struct shape_size_tiles
@@ -1538,18 +1940,251 @@ static tileidx_t _mon_to_zombie_tile(const monster_info &mon)
     return TILEP_ERROR;
 }
 
-/// What tile should be used for a given derived undead monster?
-static tileidx_t _tileidx_monster_zombified(const monster_info& mon)
+/**
+ * For a given monster, what tile is appropriate for that monster if it's a
+ * mannequin?
+ *
+ * @param mon   The monster in question.
+ * @return      An appropriate mannequin tile; e.g. TILEP_MONS_ZOMBIE_DRAGON.
+ */
+static tileidx_t _mon_to_mannequin_tile(const monster_info &mon)
 {
+    const monster_type subtype = mon.base_type;
+
+    // hydras get special casing
+    if (mons_genus(subtype) == MONS_HYDRA)
+        return TILEP_MONS_MANNEQUIN_HYDRA + min(mon.num_heads, 5) - 1;
+
+    if (mons_base_char(mon.base_type) == 'z')
+        return TILEP_MONS_MANNEQUIN_SKELETON;
+
+    switch (mons_demon_tier(subtype))
+    {
+        case 1:
+        case 2:
+            return mons_class_flag(subtype, M_FLIES) ? TILEP_MONS_MANNEQUIN_GREATER_DEMON_WINGED
+                                                     : TILEP_MONS_MANNEQUIN_GREATER_DEMON;
+
+        case 3:
+        case 4:
+            return mons_class_flag(subtype, M_FLIES) ? TILEP_MONS_MANNEQUIN_COMMON_DEMON_WINGED
+                                                     : TILEP_MONS_MANNEQUIN_COMMON_DEMON;
+
+        case 5:
+            return TILEP_MONS_MANNEQUIN_MINOR_DEMON;
+
+        default:
+        break;
+    }
+
+    // specific per-species zombies - use to override genuses
+    static const map<monster_type, tileidx_t> species_tiles = {
+        { MONS_BOMBARDIER_BEETLE,           TILEP_MONS_MANNEQUIN_BEETLE },
+        { MONS_BOULDER_BEETLE,              TILEP_MONS_MANNEQUIN_BEETLE },
+        { MONS_DEATH_SCARAB,                TILEP_MONS_MANNEQUIN_BEETLE },
+
+        { MONS_CATOBLEPAS,                  TILEP_MONS_MANNEQUIN_CATOBLEPAS },
+
+        { MONS_CRYSTAL_GUARDIAN,            TILEP_MONS_MANNEQUIN_CRYSTAL },
+        { MONS_SCREAMING_REFRACTION,        TILEP_MONS_MANNEQUIN_CRYSTAL },
+        { MONS_CRYSTAL_ECHIDNA,             TILEP_MONS_MANNEQUIN_CRYSTAL },
+
+        { MONS_DRACONIAN_ANNIHILATOR,       TILEP_MONS_MANNEQUIN_DRACONIAN_NONBASE },
+        { MONS_DRACONIAN_KNIGHT,            TILEP_MONS_MANNEQUIN_DRACONIAN_NONBASE },
+        { MONS_DRACONIAN_MONK,              TILEP_MONS_MANNEQUIN_DRACONIAN_NONBASE },
+        { MONS_DRACONIAN_SCORCHER,          TILEP_MONS_MANNEQUIN_DRACONIAN_NONBASE },
+        { MONS_DRACONIAN_SHIFTER,           TILEP_MONS_MANNEQUIN_DRACONIAN_NONBASE },
+        { MONS_DRACONIAN_STORMCALLER,       TILEP_MONS_MANNEQUIN_DRACONIAN_NONBASE },
+
+        { MONS_ELECTRIC_EEL,                TILEP_MONS_MANNEQUIN_EEL},
+
+        { MONS_JUGGERNAUT,                  TILEP_MONS_MANNEQUIN_JUGGERNAUT },
+        { MONS_GUARDIAN_SERPENT,            TILEP_MONS_MANNEQUIN_GUARDIAN_SERPENT },
+        { MONS_MOUNTAINSHELL,               TILEP_MONS_MANNEQUIN_TURTLE },
+
+        { MONS_FIRE_GIANT,                  TILEP_MONS_MANNEQUIN_GIANT_ELEMENTAL },
+        { MONS_FROST_GIANT,                 TILEP_MONS_MANNEQUIN_GIANT_ELEMENTAL },
+        { MONS_IRON_GIANT,                  TILEP_MONS_MANNEQUIN_GIANT_ELEMENTAL },
+        { MONS_PROTEAN_PROGENITOR,          TILEP_MONS_MANNEQUIN_GIANT_ELEMENTAL },
+        { MONS_TAINTED_LEVIATHAN,           TILEP_MONS_MANNEQUIN_GIANT_ELEMENTAL },
+        { MONS_TITAN,                       TILEP_MONS_MANNEQUIN_GIANT_ELEMENTAL },
+
+        { MONS_ARCANIST,                    TILEP_MONS_MANNEQUIN_HUMAN_MAGE },
+        { MONS_BURIAL_ACOLYTE,              TILEP_MONS_MANNEQUIN_HUMAN_MAGE },
+        { MONS_CLOUD_MAGE,                  TILEP_MONS_MANNEQUIN_HUMAN_MAGE },
+        { MONS_HELLBINDER,                  TILEP_MONS_MANNEQUIN_HUMAN_MAGE },
+        { MONS_NECROMANCER,                 TILEP_MONS_MANNEQUIN_HUMAN_MAGE },
+        { MONS_OCCULTIST,                   TILEP_MONS_MANNEQUIN_HUMAN_MAGE },
+        { MONS_RAGGED_HIEROPHANT,           TILEP_MONS_MANNEQUIN_HUMAN_MAGE },
+        { MONS_SERVANT_OF_WHISPERS,         TILEP_MONS_MANNEQUIN_HUMAN_MAGE },
+
+        { MONS_VAULT_GUARD,                 TILEP_MONS_MANNEQUIN_IRONBOUND },
+        { MONS_VAULT_WARDEN,                TILEP_MONS_MANNEQUIN_IRONBOUND },
+        { MONS_IRONBOUND_BEASTMASTER,       TILEP_MONS_MANNEQUIN_IRONBOUND },
+        { MONS_IRONBOUND_CONVOKER,          TILEP_MONS_MANNEQUIN_IRONBOUND },
+        { MONS_IRONBOUND_FROSTHEART,        TILEP_MONS_MANNEQUIN_IRONBOUND },
+        { MONS_IRONBOUND_PRESERVER,         TILEP_MONS_MANNEQUIN_IRONBOUND },
+
+        { MONS_VAMPIRE_MOSQUITO,            TILEP_MONS_MANNEQUIN_MOSQUITO},
+
+        { MONS_MELIAI,                      TILEP_MONS_MANNEQUIN_MELIAI},
+
+        { MONS_CRAWLING_FLESH_CAGE,         TILEP_MONS_MANNEQUIN_METAL_CONSTRUCT },
+        { MONS_RUSTED_INSPECTOR,            TILEP_MONS_MANNEQUIN_METAL_CONSTRUCT },
+        { MONS_IRON_ELEMENTAL,              TILEP_MONS_MANNEQUIN_METAL_CONSTRUCT },
+        { MONS_IRON_GOLEM,                  TILEP_MONS_MANNEQUIN_METAL_CONSTRUCT },
+        { MONS_LIGHTNING_SPIRE,             TILEP_MONS_MANNEQUIN_METAL_CONSTRUCT },
+        { MONS_PEACEKEEPER,                 TILEP_MONS_MANNEQUIN_METAL_CONSTRUCT },
+        { MONS_WAR_GARGOYLE,                TILEP_MONS_MANNEQUIN_METAL_CONSTRUCT },
+
+        { MONS_QUICKSILVER_DRAGON,          TILEP_MONS_MANNEQUIN_QUICKSILVER_DRAGON },
+
+        { MONS_SKELETAL_WARRIOR,            TILEP_MONS_MANNEQUIN_SKELETON },
+        { MONS_ANCIENT_CHAMPION,            TILEP_MONS_MANNEQUIN_SKELETON },
+
+        { MONS_WEEPING_SKULL,               TILEP_MONS_MANNEQUIN_SKULL },
+        { MONS_LAUGHING_SKULL,              TILEP_MONS_MANNEQUIN_SKULL },
+        { MONS_CURSE_SKULL,                 TILEP_MONS_MANNEQUIN_SKULL },
+
+        { MONS_SALTLING,                    TILEP_MONS_MANNEQUIN_STONE_CONSTRUCT },
+        { MONS_EARTH_ELEMENTAL,             TILEP_MONS_MANNEQUIN_STONE_CONSTRUCT },
+        { MONS_USHABTI,                     TILEP_MONS_MANNEQUIN_STONE_CONSTRUCT },
+        { MONS_GARGOYLE,                    TILEP_MONS_MANNEQUIN_STONE_CONSTRUCT },
+        { MONS_MOLTEN_GARGOYLE,             TILEP_MONS_MANNEQUIN_STONE_CONSTRUCT },
+        { MONS_TOENAIL_GOLEM,               TILEP_MONS_MANNEQUIN_STONE_CONSTRUCT },
+
+        { MONS_TWO_HEADED_OGRE,             TILEP_MONS_MANNEQUIN_TWO_HEADED },
+        { MONS_ETTIN,                       TILEP_MONS_MANNEQUIN_TWO_HEADED },
+
+        { MONS_ANCIENT_ZYME,                TILEP_MONS_MANNEQUIN_UGLY_THING },
+        { MONS_TENTACLED_MONSTROSITY,       TILEP_MONS_MANNEQUIN_UGLY_THING },
+        { MONS_TENTACLED_STARSPAWN,         TILEP_MONS_MANNEQUIN_UGLY_THING },
+        { MONS_THRASHING_HORROR,            TILEP_MONS_MANNEQUIN_UGLY_THING },
+
+        { MONS_DREAM_SHEEP,                 TILEP_MONS_MANNEQUIN_YAK },
+        { MONS_ICE_BEAST,                   TILEP_MONS_MANNEQUIN_YAK },
+
+        { MONS_ORB_GUARDIAN,                TILEP_MONS_MANNEQUIN_X },
+        { MONS_UNSEEN_HORROR,               TILEP_MONS_MANNEQUIN_X },
+
+        { MONS_CURSE_TOE,                   TILEP_MONS_MANNEQUIN_ZOMBIE },
+        { MONS_COGNITOGAUNT,                TILEP_MONS_MANNEQUIN_ZOMBIE },
+        { MONS_WIGHT,                       TILEP_MONS_MANNEQUIN_ZOMBIE },
+    };
+    // per-genus zombies - use by default
+    static const map<monster_type, tileidx_t> genus_tiles = {
+        { MONS_ANGEL,                   TILEP_MONS_MANNEQUIN_ANGEL },
+        { MONS_BEAR,                    TILEP_MONS_MANNEQUIN_BEAR },
+        { MONS_KILLER_BEE,              TILEP_MONS_MANNEQUIN_BEE },
+        { MONS_SCORPION,                TILEP_MONS_MANNEQUIN_BEETLE },
+        { MONS_ENTROPY_WEAVER,          TILEP_MONS_MANNEQUIN_BEETLE },
+        { MONS_PHARAOH_ANT,             TILEP_MONS_MANNEQUIN_BEETLE },
+        { MONS_CENTAUR,                 TILEP_MONS_MANNEQUIN_CENTAUR },
+        { MONS_CRAB,                    TILEP_MONS_MANNEQUIN_CRAB },
+        { MONS_DRACONIAN,               TILEP_MONS_MANNEQUIN_DRACONIAN },
+        { MONS_DRAKE,                   TILEP_MONS_MANNEQUIN_DRAKE },
+        { MONS_WYVERN,                  TILEP_MONS_MANNEQUIN_DRAKE },
+        { MONS_DRAGON,                  TILEP_MONS_MANNEQUIN_DRAGON },
+        { MONS_ELEPHANT,                TILEP_MONS_MANNEQUIN_ELEPHANT },
+        { MONS_ELF,                     TILEP_MONS_MANNEQUIN_ELF },
+        { MONS_FLOATING_EYE,            TILEP_MONS_MANNEQUIN_EYE },
+        { MONS_FAUN,                    TILEP_MONS_MANNEQUIN_FAUN },
+        { MONS_FROG,                    TILEP_MONS_MANNEQUIN_FROG },
+        { MONS_FUNGUS,                  TILEP_MONS_MANNEQUIN_FUNGUS },
+        { MONS_GNOLL,                   TILEP_MONS_MANNEQUIN_GNOLL },
+        { MONS_GOBLIN,                  TILEP_MONS_MANNEQUIN_GOBLIN },
+        { MONS_HARPY,                   TILEP_MONS_MANNEQUIN_BIRD },
+        { MONS_HIPPOGRIFF,              TILEP_MONS_MANNEQUIN_BIRD },
+        { MONS_HOBGOBLIN,               TILEP_MONS_MANNEQUIN_GOBLIN },
+        { MONS_HOG,                     TILEP_MONS_MANNEQUIN_HOG },
+        { MONS_HORNET,                  TILEP_MONS_MANNEQUIN_HORNET },
+        { MONS_HOUND,                   TILEP_MONS_MANNEQUIN_HOUND },
+        { MONS_HUMAN,                   TILEP_MONS_MANNEQUIN_HUMAN },
+        { MONS_KOBOLD,                  TILEP_MONS_MANNEQUIN_KOBOLD },
+        { MONS_LICH,                    TILEP_MONS_MANNEQUIN_LICH },
+        { MONS_GIANT_LIZARD,            TILEP_MONS_MANNEQUIN_LIZARD },
+        { MONS_MERFOLK,                 TILEP_MONS_MANNEQUIN_MERFOLK },
+        { MONS_MINOTAUR,                TILEP_MONS_MANNEQUIN_MINOTAUR },
+        { MONS_MOTH,                    TILEP_MONS_MANNEQUIN_MOTH },
+        { MONS_MUMMY,                   TILEP_MONS_MANNEQUIN_MUMMY },
+        { MONS_NAGA,                    TILEP_MONS_MANNEQUIN_NAGA },
+        { MONS_OGRE,                    TILEP_MONS_MANNEQUIN_OGRE },
+        { MONS_ONI,                     TILEP_MONS_MANNEQUIN_OGRE },
+        { MONS_ORC,                     TILEP_MONS_MANNEQUIN_ORC },
+        { MONS_PLANT,                   TILEP_MONS_MANNEQUIN_PLANT },
+        { MONS_RAT,                     TILEP_MONS_MANNEQUIN_RODENT },
+        { MONS_QUOKKA,                  TILEP_MONS_MANNEQUIN_RODENT },
+        { MONS_SALAMANDER,              TILEP_MONS_MANNEQUIN_SALAMANDER },
+        { MONS_REVENANT,                TILEP_MONS_MANNEQUIN_SKELETON },
+        { MONS_RIBBON_WORM,             TILEP_MONS_MANNEQUIN_SLUG },
+        { MONS_SPIDER,                  TILEP_MONS_MANNEQUIN_SPIDER },
+        { MONS_SPRIGGAN,                TILEP_MONS_MANNEQUIN_SPRIGGAN },
+        { MONS_STATUE,                  TILEP_MONS_MANNEQUIN_STONE_CONSTRUCT },
+        { MONS_TROLL,                   TILEP_MONS_MANNEQUIN_TROLL },
+        { MONS_TENGU,                   TILEP_MONS_MANNEQUIN_TENGU },
+        { MONS_SNAPPING_TURTLE,         TILEP_MONS_MANNEQUIN_TURTLE },
+        { MONS_UGLY_THING,              TILEP_MONS_MANNEQUIN_UGLY_THING },
+        { MONS_YAK,                     TILEP_MONS_MANNEQUIN_YAK },
+        { MONS_YAKTAUR,                 TILEP_MONS_MANNEQUIN_YAKTAUR },
+        { MONS_VAMPIRE,                 TILEP_MONS_MANNEQUIN_VAMPIRE },
+        { MONS_WALKING_TOME,            TILEP_MONS_MANNEQUIN_WALKING_TOME },
+        { MONS_MANTICORE,               TILEP_MONS_MANNEQUIN_WINGED_CAT },
+        { MONS_SPHINX,                  TILEP_MONS_MANNEQUIN_WINGED_CAT },
+        { MONS_GHOUL,                   TILEP_MONS_MANNEQUIN_ZOMBIE },
+        { MONS_ABOMINATION_SMALL,       TILEP_MONS_MANNEQUIN_ZOMBIE },
+    };
+
+    struct shape_size_tiles
+    {
+        tileidx_t small; ///< Z_SMALL and default tile
+        tileidx_t big;   ///< Z_BIG tile
+    };
+    static const map<mon_body_shape, shape_size_tiles> shape_tiles = {
+        { MON_SHAPE_BAT,                {TILEP_MONS_MANNEQUIN_BAT} },
+        { MON_SHAPE_BIRD,               {TILEP_MONS_MANNEQUIN_BIRD} },
+        { MON_SHAPE_FISH,               {TILEP_MONS_MANNEQUIN_FISH} },
+        { MON_SHAPE_SNAKE,              {TILEP_MONS_MANNEQUIN_SNAKE} },
+        { MON_SHAPE_SNAIL,              {TILEP_MONS_MANNEQUIN_SLUG} },
+        { MON_SHAPE_BLOB,               {TILEP_MONS_MANNEQUIN_JELLY}},
+        { MON_SHAPE_HUMANOID,           {TILEP_MONS_MANNEQUIN_HUMAN, TILEP_MONS_MANNEQUIN_HUMANOID_LARGE} },
+    };
+
+    const tileidx_t *subtype_tile = map_find(species_tiles, subtype);
+    if (subtype_tile)
+        return *subtype_tile;
+
+    const tileidx_t *genus_tile = map_find(genus_tiles, mons_genus(subtype));
+    if (genus_tile)
+        return *genus_tile;
+
+    const bool big = mons_class_body_size(subtype) > SIZE_MEDIUM;
+    const shape_size_tiles *shape_tile_pair
+        = map_find(shape_tiles, get_mon_shape(subtype));
+    if (shape_tile_pair)
+    {
+        if (big && shape_tile_pair->big)
+            return shape_tile_pair->big;
+        return shape_tile_pair->small;
+    }
+
+    return TILEP_MONS_MANNEQUIN_HUMAN;
+}
+
+/// What tile should be used for a given derived monster?
+static tileidx_t _tileidx_monster_derived(const monster_info& mon)
+{
+    if (mon.type == MONS_MANNEQUIN)
+        return _mon_to_mannequin_tile(mon);
+
     const tileidx_t zombie_tile = _mon_to_zombie_tile(mon);
     switch (mon.type)
     {
-        case MONS_SKELETON:
+        case MONS_DRAUGR:
             return _zombie_tile_to_skeleton(zombie_tile);
         case MONS_BOUND_SOUL:
             return _zombie_tile_to_bound_soul(zombie_tile);
         case MONS_SPECTRAL_THING:
-            return _zombie_tile_to_spectral(zombie_tile);
+            return _zombie_tile_to_spectral(zombie_tile, mon);
         case MONS_SIMULACRUM:
             return _zombie_tile_to_simulacrum(zombie_tile);
         default:
@@ -1599,18 +2234,13 @@ static tileidx_t _mon_cycle(tileidx_t tile, int offset)
 }
 #endif
 
-static tileidx_t _modrng(int mod, tileidx_t first, tileidx_t last)
-{
-    return first + mod % (last - first + 1);
-}
-
 #ifdef USE_TILE
 // This function allows for getting a monster from "just" the type.
 // To avoid needless duplication of a cases in tileidx_monster, some
 // extra parameters that have reasonable defaults for monsters where
 // only the type is known are pushed here.
 tileidx_t tileidx_monster_base(int type, int mon_id, bool in_water, int colour,
-                               int number, int tile_num_prop, bool vary)
+                            int number, int tile_num_prop, bool vary)
 {
     switch (type)
     {
@@ -1628,11 +2258,41 @@ tileidx_t tileidx_monster_base(int type, int mon_id, bool in_water, int colour,
             return TILEP_MONS_BLINK_FROG_BLINKING;
         break;
 
+    case MONS_GLOBE_OF_ANNIHILATION:
+    {
+        // Max size isn't reached until distance 4 (distance 2-3 look the same)
+        if (tile_num_prop == 3)
+            tile_num_prop--;
+
+        tileidx_t base_tile;
+        switch (colour)
+        {
+            default:
+            case LIGHTRED: base_tile = TILEP_MONS_GLOBE_OF_ANNIHILATION_GEH; break;
+            case LIGHTBLUE: base_tile = TILEP_MONS_GLOBE_OF_ANNIHILATION_COC; break;
+            case LIGHTGREY: base_tile = TILEP_MONS_GLOBE_OF_ANNIHILATION_DIS; break;
+            case CYAN: base_tile = TILEP_MONS_GLOBE_OF_ANNIHILATION_TAR; break;
+        }
+
+        return tileidx_mon_clamp(base_tile, tile_num_prop - 1);
+    }
+
     case MONS_HYDRA:
+    {
         // Number of heads
-        return tileidx_mon_clamp(TILEP_MONS_HYDRA, number - 1);
+        if (number > 16)
+            return TILEP_MONS_HYDRA_17_to_20;
+        else if  (number > 12)
+            return TILEP_MONS_HYDRA_13_to_16;
+        else if  (number > 8)
+            return TILEP_MONS_HYDRA_9_to_12;
+        else
+            return tileidx_mon_clamp(TILEP_MONS_HYDRA, number - 1);
+    }
+
+    case MONS_SLYMDRA:
+        return tileidx_mon_clamp(TILEP_MONS_SLYMDRA, number - 1);
     case MONS_SLIME_CREATURE:
-    case MONS_MERGED_SLIME_CREATURE:
         return tileidx_mon_clamp(TILEP_MONS_SLIME_CREATURE, number - 1);
     case MONS_LERNAEAN_HYDRA:
         // Step down the number of heads to get the appropriate tile:
@@ -1641,6 +2301,34 @@ tileidx_t tileidx_monster_base(int type, int mon_id, bool in_water, int colour,
         return tileidx_mon_clamp(TILEP_MONS_LERNAEAN_HYDRA,
                                  number <= 5 ?
                                  number - 1 : 4 + (number - 1)/5);
+
+    case MONS_SEISMOSAURUS_EGG:
+        return tileidx_mon_clamp(TILEP_MONS_SEISMOSAURUS_EGG, number);
+
+    case MONS_CHAOS_BATTLESHAPE:
+    {
+        switch (number)
+        {
+            default:
+            case 0:
+            case 1:
+                return TILEP_MONS_BATTLEPYRAMID;
+
+            case 2:
+            case 3:
+                return TILEP_MONS_BATTLECUBE;
+
+            case 4:
+            case 5:
+                return TILEP_MONS_BATTLEOCTAHEDRON;
+
+            case 6:
+                return TILEP_MONS_BATTLEDODECAHEDRON;
+
+            case 7:
+                return TILEP_MONS_BATTLEBIFRUSTUM;
+        }
+    }
 
     // draconian ('d')
     case MONS_TIAMAT:
@@ -1726,8 +2414,7 @@ static void _add_tentacle_overlay(const coord_def pos,
     if (!in_bounds(next))
         return;
 
-    const coord_def next_showpos(grid2show(next));
-    if (!show_bounds(next_showpos))
+    if (!show_bounds(grid2show(next)))
         return;
 
     tile_flags flag;
@@ -1739,7 +2426,7 @@ static void _add_tentacle_overlay(const coord_def pos,
         case main_dir::west: flag = TILE_FLAG_TENTACLE_SE; break;
         default: die("invalid direction");
     }
-    tile_env.bg(next_showpos) |= flag;
+    tile_env.bk_bg(next) |= flag;
 
     switch (type)
     {
@@ -1751,7 +2438,7 @@ static void _add_tentacle_overlay(const coord_def pos,
         case tentacle_type::spectral_kraken: flag = TILE_FLAG_TENTACLE_SPECTRAL_KRAKEN; break;
         default: flag = TILE_FLAG_TENTACLE_KRAKEN;
     }
-    tile_env.bg(next_showpos) |= flag;
+    tile_env.bk_bg(next) |= flag;
 }
 
 static void _handle_tentacle_overlay(const coord_def pos,
@@ -1866,11 +2553,11 @@ static tileidx_t _tileidx_monster_no_props(const monster_info& mon)
     const bool in_water = feat_is_water(env.map_knowledge(mon.pos).feat());
 
     if (mon.props.exists(MONSTER_TILE_KEY))
-        return mon.props[MONSTER_TILE_KEY].get_int();
+        return (tileidx_t)mon.props[MONSTER_TILE_KEY].get_int();
 
     // Show only base class for detected monsters.
-    if (mons_class_is_zombified(mon.type))
-        return _tileidx_monster_zombified(mon);
+    if (mons_class_is_derived(mon.type))
+        return _tileidx_monster_derived(mon);
 
     int tile_num = 0;
     if (mon.props.exists(TILE_NUM_KEY))
@@ -1878,9 +2565,9 @@ static tileidx_t _tileidx_monster_no_props(const monster_info& mon)
 
     bool vary = !(mon.props.exists(FAKE_MON_KEY) && mon.props[FAKE_MON_KEY].get_bool());
     const tileidx_t base = tileidx_monster_base(mon.type,
-                                                mon.pos.y*GXM + mon.pos.x,
-                                                in_water, mon.colour(true),
-                                                mon.number, tile_num, vary);
+                                             mon.pos.y*GXM + mon.pos.x,
+                                             in_water, mon.colour(true),
+                                             mon.number, tile_num, vary);
 
     switch (mon.type)
     {
@@ -1890,6 +2577,47 @@ static tileidx_t _tileidx_monster_no_props(const monster_info& mon)
         case MONS_YAKTAUR:
         case MONS_YAKTAUR_CAPTAIN:
             return base + (_bow_offset(mon) ? 1 : 0);
+
+
+        case MONS_GOBLIN_RIDER:
+        {
+            // Their tile only covers spears.
+            const item_def * const weapon = mon.inv[MSLOT_WEAPON].get();
+            if (weapon && weapon->is_type(OBJ_WEAPONS, WPN_SPEAR))
+                if (get_weapon_brand(*weapon) != SPWPN_NORMAL)
+                    return TILEP_MONS_GOBLIN_RIDER_GOOD_SPEAR;
+                else
+                    return TILEP_MONS_GOBLIN_RIDER;
+            else
+                return TILEP_MONS_GOBLIN_RIDER_SPEARLESS;
+        }
+
+        case MONS_GOJI:
+        {
+            const item_def * const weapon = mon.inv[MSLOT_WEAPON].get();
+            if (weapon && weapon->is_type(OBJ_WEAPONS, WPN_SPEAR))
+                return you.can_see_invisible() ? TILEP_MONS_GOJI_SEEN : TILEP_MONS_GOJI;
+            else
+                return you.can_see_invisible() ? TILEP_MONS_GOJI_SEEN_SPEARLESS : TILEP_MONS_GOJI_SPEARLESS;
+        }
+
+        case MONS_REAPER:
+        {
+            const item_def * const weapon = mon.inv[MSLOT_WEAPON].get();
+            if (weapon && weapon->is_type(OBJ_WEAPONS, WPN_HALBERD))
+                return TILEP_MONS_REAPER;
+            else
+                return TILEP_MONS_REAPER_SCYTHELESS;
+        }
+
+        case MONS_SPRIGGAN_DRUID:
+        {
+            const item_def * const weapon = mon.inv[MSLOT_WEAPON].get();
+            if (weapon && weapon->is_type(OBJ_WEAPONS, WPN_QUARTERSTAFF))
+                return TILEP_MONS_SPRIGGAN_DRUID;
+            else
+                return TILEP_MONS_SPRIGGAN_DRUID_STAFFLESS;
+        }
 
         case MONS_CEREBOV:
         case MONS_SERAPH:
@@ -1941,6 +2669,16 @@ static tileidx_t _tileidx_monster_no_props(const monster_info& mon)
                 return TILEP_MONS_EDMUND_WEAPONLESS;
         }
 
+        case MONS_PIKEL:
+        {
+            // For if Pikel loses his whip
+            const item_def * const weapon = mon.inv[MSLOT_WEAPON].get();
+            if (weapon && weapon->is_type(OBJ_WEAPONS, WPN_WHIP))
+                return TILEP_MONS_PIKEL;
+            else
+                return TILEP_MONS_PIKEL_WHIPLESS;
+        }
+
         case MONS_ERICA:
         {
             // For if Erica loses her flaming scimitar
@@ -1967,9 +2705,19 @@ static tileidx_t _tileidx_monster_no_props(const monster_info& mon)
             return TILEP_MONS_SIGMUND_SCYTHELESS;
         }
 
+        case MONS_QUOKKA:
+            if (today_is_serious())
+                return TILEP_MONS_QUOKKA_LORD_OF_SKULLS;
+            return base;
+
         case MONS_OGRE:
             if (today_is_serious())
                 return TILEP_MONS_SWAMP_OGRE;
+            return base;
+
+        case MONS_SUN_DEMON:
+            if (today_is_serious())
+                return TILEP_MONS_SUNNIER_DEMON;
             return base;
 
         case MONS_NESSOS:
@@ -1985,12 +2733,38 @@ static tileidx_t _tileidx_monster_no_props(const monster_info& mon)
                 return TILEP_MONS_BURNING_BUSH;
             return base;
 
-        // Temporary borrowing tiles for the non-beetle boulders.
+        case MONS_FUNGUS:
+            if (player_in_branch(BRANCH_GULCH))
+            {
+                if (env.map_knowledge(mon.pos).feat() == DNGN_MOULD_PATCH)
+                    return _mon_mod(TILEP_MONS_FUNGUS_GULCH_PATCH, tile_num);
+                else
+                    return _mon_mod(TILEP_MONS_FUNGUS_GULCH, tile_num);
+            }
+            return base;
+
         case MONS_BOULDER_BEETLE:
-        case MONS_BOULDER:
             return mon.is(MB_ROLLING)
                    ? _mon_random(TILEP_MONS_BOULDER_BEETLE_ROLLING, mon.number)
                    : base;
+
+        case MONS_STAR_JELLY:
+            if (mon.is(MB_DIMINISHED_SPELLS))
+                return TILEP_MONS_STAR_JELLY_EXPENDED;
+            return base;
+
+        case MONS_JADE_CRYSTAL_AIR:
+        case MONS_JADE_CRYSTAL_EARTH:
+        case MONS_JADE_CRYSTAL_FIRE:
+        case MONS_JADE_CRYSTAL_ICE:
+            if (mon.is(MB_FULLY_CHARGED))
+                return base + 1;
+            return base;
+
+        case MONS_BOREAS:
+            if (mon.is(MB_STAMPEDE))
+                return TILEP_MONS_BOREAS_STAMPEDE;
+            return base;
 
         case MONS_DANCING_WEAPON:
         {
@@ -1998,6 +2772,19 @@ static tileidx_t _tileidx_monster_no_props(const monster_info& mon)
             ASSERT(mon.inv[MSLOT_WEAPON]);
             const item_def& item = *mon.inv[MSLOT_WEAPON];
             return tileidx_item(item);
+        }
+
+        case MONS_HAUNTED_ARMOUR:
+        {
+            // Use item tile.
+            if (mon.inv[MSLOT_ARMOUR])
+            {
+                const item_def& item = *mon.inv[MSLOT_ARMOUR];
+                return tileidx_item(item);
+            }
+            // Fallback for monster lookup menu
+            else
+                return TILE_ARM_SCARF;
         }
 
         case MONS_SPECTRAL_WEAPON:
@@ -2101,11 +2888,22 @@ static tileidx_t _tileidx_monster_no_props(const monster_info& mon)
     }
 }
 
-tileidx_t tileidx_monster(const monster_info& mons)
+tile_with_flags_t tileidx_monster(const monster_info& mons)
 {
-    tileidx_t ch = _tileidx_monster_no_props(mons);
+    tileidx_t tile = _tileidx_monster_no_props(mons);
 
-    if ((!mons.ground_level() && !_tentacle_tile_not_flying(ch))
+    // Most natural casters of this spell get special tiles, but use a default
+    // icon in other cases.
+    if (mons.is(MB_PHASE_SHIFT) && !you.can_see_invisible())
+    {
+        tileidx_t phase_tile = tileidx_monster_phase_shift(mons.type);
+        if (phase_tile)
+            tile = phase_tile;
+    }
+
+    tile_with_flags_t ch = tile;
+
+    if ((mons.airborne() && !_tentacle_tile_not_flying(tile))
         || mons.type == MONS_ORC_APOSTLE || mons.type == MONS_SACRED_LOTUS)
     {
         ch |= TILE_FLAG_FLYING;
@@ -2130,6 +2928,29 @@ tileidx_t tileidx_monster(const monster_info& mons)
     else if (Options.tile_show_threat_levels.find("unusual") != string::npos
              && mons.has_unusual_items())
         ch |= TILE_FLAG_UNUSUAL;
+    else if (mons.type == MONS_PLAYER_GHOST)
+    {
+        // Threat is always displayed for ghosts, with different tiles,
+        // to make them more easily visible.
+        ch |= TILE_FLAG_GHOST;
+        switch (mons.threat)
+        {
+        case MTHRT_TRIVIAL:
+            ch |= TILE_FLAG_TRIVIAL;
+            break;
+        case MTHRT_EASY:
+            ch |= TILE_FLAG_EASY;
+            break;
+        case MTHRT_TOUGH:
+            ch |= TILE_FLAG_TOUGH;
+            break;
+        case MTHRT_NASTY:
+            ch |= TILE_FLAG_NASTY;
+            break;
+        default:
+            break;
+        }
+    }
     else
         switch (mons.threat)
         {
@@ -2164,9 +2985,12 @@ tileidx_t tileidx_monster(const monster_info& mons)
         // "sleeping"?
         ch |= TILE_FLAG_STAB;
     }
-    // Should petrify show the '?' symbol?
-    else if (mons.is(MB_DISTRACTED) && !mons.is(MB_PETRIFYING)
-            || mons.attitude == ATT_FRIENDLY && mons.is(MB_CONFUSED))
+    // Deliberately not checking MB_MAYBE_STABBABLE, since we want to hide the
+    // question mark for many other scenarions that have their own unambiguous
+    // status icon.
+    else if ((mons.is(MB_DISTRACTED) || mons.is(MB_UNAWARE) || mons.is(MB_WANDERING)
+             || mons.is(MB_CANT_SEE_YOU))
+              && !mons.is(MB_CONFUSED) && !mons.is(MB_BLIND))
     {
         ch |= TILE_FLAG_MAY_STAB;
     }
@@ -2225,14 +3049,19 @@ tileidx_t tileidx_monster(const monster_info& mons)
     }
 #endif
 
+    if (mons.is(MB_KNOWN_INVIS))
+        ch |= TILE_FLAG_INVIS;
+
     return ch;
 }
 #endif
 
-static const map<monster_info_flags, tileidx_t> status_icons = {
+static const map<monster_info_flags, tileidx_t> monster_status_icons = {
+    { MB_GLOWING, TILEI_GLOWING },
+    { MB_CONFUSED, TILEI_CONFUSED },
     { MB_BURNING, TILEI_STICKY_FLAME },
-    { MB_INNER_FLAME, TILEI_INNER_FLAME },
     { MB_BERSERK, TILEI_BERSERK },
+    { MB_FRENZIED, TILEI_FRENZIED },
     { MB_SLOWED, TILEI_SLOWED },
     { MB_MIRROR_DAMAGE, TILEI_PAIN_MIRROR },
     { MB_HASTED, TILEI_HASTED },
@@ -2240,8 +3069,9 @@ static const map<monster_info_flags, tileidx_t> status_icons = {
     { MB_PETRIFYING, TILEI_PETRIFYING },
     { MB_PETRIFIED, TILEI_PETRIFIED },
     { MB_BLIND, TILEI_BLIND },
-    { MB_SUMMONED, TILEI_SUMMONED },
-    { MB_PERM_SUMMON, TILEI_PERM_SUMMON },
+    { MB_ABJURABLE, TILEI_SUMMONED },
+    { MB_MINION, TILEI_MINION },
+    { MB_UNREWARDING, TILEI_UNREWARDING },
     { MB_WORD_OF_RECALL, TILEI_RECALL },
     { MB_LIGHTLY_DRAINED, TILEI_DRAIN },
     { MB_HEAVILY_DRAINED, TILEI_DRAIN },
@@ -2259,15 +3089,14 @@ static const map<monster_info_flags, tileidx_t> status_icons = {
     { MB_FIRE_CHAMPION, TILEI_FIRE_CHAMP },
     { MB_ANGUISH, TILEI_ANGUISH },
     { MB_WEAK, TILEI_WEAKENED },
-    { MB_WATERLOGGED, TILEI_WATERLOGGED },
+    { MB_FLOODED, TILEI_WATERLOGGED },
     { MB_STILL_WINDS, TILEI_STILL_WINDS },
     { MB_ANTIMAGIC, TILEI_ANTIMAGIC },
     { MB_DAZED, TILEI_DAZED },
     { MB_PARTIALLY_CHARGED, TILEI_PARTIALLY_CHARGED },
-    { MB_FULLY_CHARGED, TILEI_FULLY_CHARGED },
     { MB_FIRE_VULN, TILEI_FIRE_VULN },
     { MB_CONCENTRATE_VENOM, TILEI_CONC_VENOM },
-    { MB_REPEL_MSL, TILEI_REPEL_MISSILES },
+    { MB_DEFLECT_MSL, TILEI_DEFLECT_MISSILES },
     { MB_INJURY_BOND, TILEI_INJURY_BOND },
     { MB_TELEPORTING, TILEI_TELEPORTING },
     { MB_EMPOWERED_SPELLS, TILEI_BRILLIANCE },
@@ -2275,7 +3104,7 @@ static const map<monster_info_flags, tileidx_t> status_icons = {
     { MB_CONTAM_LIGHT, TILEI_GLOW_LIGHT },
     { MB_CONTAM_HEAVY, TILEI_GLOW_HEAVY },
     { MB_PAIN_BOND, TILEI_PAIN_BOND },
-    { MB_BOUND, TILEI_CONSTRICTED},     // XXX: Terrible placeholder, since this doesn't do damage. Replace as soon as possible.
+    { MB_BOUND, TILEI_BIND },
     { MB_BULLSEYE_TARGET, TILEI_BULLSEYE},
     { MB_VITRIFIED, TILEI_VITRIFIED},
     { MB_CURSE_OF_AGONY, TILEI_CURSE_OF_AGONY},
@@ -2284,21 +3113,125 @@ static const map<monster_info_flags, tileidx_t> status_icons = {
     { MB_RETREATING, TILEI_RETREAT  },
     { MB_TOUCH_OF_BEOGH, TILEI_TOUCH_OF_BEOGH },
     { MB_VENGEANCE_TARGET, TILEI_VENGEANCE_TARGET },
-    { MB_MAGNETISED, TILEI_BULLSEYE },  // Placeholder
+    { MB_MAGNETISED, TILEI_MAGNETISED },
     { MB_RIMEBLIGHT, TILEI_RIMEBLIGHT },
     { MB_ARMED, TILEI_UNDYING_ARMS },
+    { MB_SHADOWLESS, TILEI_SHADOWLESS },
+    { MB_LOWERED_WL, TILEI_WEAK_WILLED },
+    { MB_SIGN_OF_RUIN, TILEI_SIGN_OF_RUIN },
+    { MB_DOUBLED_VIGOUR, TILEI_DOUBLED_VIGOUR },
+    { MB_KINETIC_GRAPNEL, TILEI_KINETIC_GRAPNEL },
+    { MB_TEMPERED, TILEI_TEMPERED },
+    { MB_HATCHING, TILEI_HEART },
+    { MB_BLINKITIS, TILEI_UNSTABLE },
+    { MB_CHAOS_LACE, TILEI_LACED_WITH_CHAOS },
+    { MB_VEXED, TILEI_VEXED },
+    { MB_VAMPIRE_THRALL, TILEI_VAMPIRE_THRALL },
+    { MB_PYRRHIC_RECOLLECTION, TILEI_PYRRHIC },
+    { MB_CLOCKWORK_BEE_CAST, TILEI_PARTIALLY_CHARGED },
+    { MB_FIGMENT, TILEI_FIGMENT },
+    { MB_PARADOX, TILEI_PARADOX },
+    { MB_WARDING, TILEI_WARDING },
+    { MB_DIMINISHED_SPELLS, TILEI_DIMMED },
+    { MB_STRONG_WILLED, TILEI_STRONG_WILLED },
+    { MB_TESSERACT_SPAWN, TILEI_TESSERACT_SPAWN },
+    { MB_SUNDERING_READY, TILEI_SUNDERING },
+    { MB_MUTE, TILEI_MUTE },
+    { MB_EXPOSED, TILEI_EXPOSED },
+    { MB_KNOWN_INVIS, TILEI_UNSEEN_INVIS_KNOWN },
+    { MB_INVISIBLE, TILEI_SEEN_INVIS },
+    { MB_DIVINE_SHIELD, TILEI_DIVINE_SHIELD },
+    { MB_GUARDIAN, TILEI_GUARDIAN },
+    { MB_MAYBE_FAKE, TILEI_MAYBE_FAKE },
 };
 
 set<tileidx_t> status_icons_for(const monster_info &mons)
 {
     set<tileidx_t> icons;
-    if (mons.type == MONS_DANCING_WEAPON || mons.type == MONS_ANIMATED_ARMOUR)
+    if (mons.type == MONS_DANCING_WEAPON)
         icons.insert(TILEI_ANIMATED_WEAPON);
+    if (mons.type == MONS_NAMELESS_REVENANT
+        && mons.props.exists(NOBODY_MEMORIES_KEY))
+    {
+        const int memories = mons.props[NOBODY_MEMORIES_KEY].get_vector().size();
+        if (memories > 0)
+            icons.insert(TILEI_NOBODY_MEMORY_1 + (memories - 1));
+    }
     if (!mons.constrictor_name.empty())
         icons.insert(TILEI_CONSTRICTED);
-    for (auto status : status_icons)
+    for (auto status : monster_status_icons)
         if (mons.is(status.first))
             icons.insert(status.second);
+    if (mons.is(MB_PHASE_SHIFT) && !tileidx_monster_phase_shift(mons.type))
+        icons.insert(TILEI_PHASE_SHIFT);
+    if (mons.is(MB_FULLY_CHARGED) && !mons_is_jade_crystal(mons.type))
+        icons.insert(TILEI_FULLY_CHARGED);
+    if (mons.is(MB_STAMPEDE) && mons.type != MONS_BOREAS)
+        icons.insert(TILEI_STAMPEDE);
+    if (mons.is(MB_INNER_FLAME))
+    {
+        if (mons.body_size() == SIZE_GIANT)
+            icons.insert(TILEI_INNER_FLAME_LARGE);
+        else
+            icons.insert(TILEI_INNER_FLAME);
+    }
+    return icons;
+}
+
+static const map<duration_type, pair<tileidx_t, string>> player_status_icons = {
+    // Default displayed statuses
+    { DUR_SLOW, {TILEI_SLOWED, "slow"} },
+    { DUR_VITRIFIED, {TILEI_VITRIFIED, "fragile"} },
+    { DUR_LOWERED_WL, {TILEI_WEAK_WILLED, "will/2"} },
+    { DUR_SENTINEL_MARK, {TILEI_SENTINEL_MARK, "mark"} },
+    { DUR_CONF, {TILEI_CONFUSED, "conf"} },
+
+    // Less critical or positive effects (or ones already covered by a default
+    // force_more_message). Not enabled by default.
+    { DUR_HASTE, {TILEI_HASTED, "haste"} },
+    { DUR_WEAK, {TILEI_WEAKENED, "weak"} },
+    { DUR_CORROSION, {TILEI_CORRODED, "corr"} },
+    { DUR_MIGHT, {TILEI_MIGHT, "might"} },
+    { DUR_BRILLIANCE, {TILEI_BRILLIANCE, "brill"} },
+    { DUR_NO_MOMENTUM, {TILEI_BIND, "-move"} },
+    { DUR_PETRIFYING, {TILEI_PETRIFYING, "petr"} },
+};
+
+#ifdef USE_TILE
+static bool _should_show_player_status_icon(const string& name)
+{
+    return find (Options.tile_player_status_icons.begin(),
+                 Options.tile_player_status_icons.end(), name)
+                    != Options.tile_player_status_icons.end();
+}
+#endif
+
+set<tileidx_t> status_icons_for_player()
+{
+    set<tileidx_t> icons;
+#ifdef USE_TILE
+    if (you.is_constricted() && _should_show_player_status_icon("constr"))
+        icons.insert(TILEI_CONSTRICTED);
+
+    if (you.has_mutation(MUT_MNEMOPHAGE)
+        && you.props[ENKINDLE_CHARGES_KEY].get_int() == enkindle_max_charges()
+        || you.duration[DUR_ENKINDLED])
+    {
+        icons.insert(TILEI_ENKINDLED_1);
+    }
+    if (you.duration[DUR_ENKINDLED])
+        icons.insert(TILEI_ENKINDLED_2);
+
+    for (auto status : player_status_icons)
+    {
+        if (you.duration[status.first]
+            && _should_show_player_status_icon(status.second.second))
+        {
+            icons.insert(status.second.first);
+        }
+    }
+
+#endif
     return icons;
 }
 
@@ -2315,7 +3248,15 @@ tileidx_t tileidx_draco_base(const monster_info& mon)
 tileidx_t tileidx_draco_job(const monster_info& mon)
 {
     if (mons_is_draconian_job(mon.type))
+    {
+        // XXX: I kinda hate this.
+        if (mon.is(MB_PHASE_SHIFT) && mon.type == MONS_DRACONIAN_KNIGHT
+            && !you.can_see_invisible())
+        {
+            return TILEP_MONS_DRACONIAN_KNIGHT_PHASED;
+        }
         return get_mon_base_tile(mon.type);
+    }
     return 0;
 }
 
@@ -2331,7 +3272,25 @@ tileidx_t tileidx_draco_job(const monster_info& mon)
 */
 tileidx_t tileidx_player_mons()
 {
-    ASSERT(Options.tile_use_monster != MONS_0);
+    ASSERT(player_uses_monster_tile());
+
+    if (you.duration[DUR_DISGUISED])
+        return static_cast<tileidx_t>(you.props[XOM_DISGUISE_APPEARANCE_KEY].get_int());
+
+    if (you.duration[DUR_EXECUTION])
+        return TILEP_MONS_EXECUTIONER;
+
+    // Handled here so that it can wield weapons at non-standard offsets
+    if (you.form == transformation::fortress_crab)
+    {
+        if (you.species == SP_GARGOYLE)
+            return TILEP_TRAN_FORTRESS_CRAB_GARGOYLE;
+        else
+            return TILEP_TRAN_FORTRESS_CRAB;
+    }
+
+    if (you.may_pruneify() && you.helpless())
+        return TILEP_MONS_PRUNE;
 
     monster_type mons;
     if (Options.tile_player_tile)
@@ -2351,7 +3310,46 @@ tileidx_t tileidx_player_mons()
     case MONS_CENTAUR_WARRIOR: return TILEP_MONS_CENTAUR_WARRIOR_MELEE;
     case MONS_YAKTAUR:         return TILEP_MONS_YAKTAUR_MELEE;
     case MONS_YAKTAUR_CAPTAIN: return TILEP_MONS_YAKTAUR_CAPTAIN_MELEE;
-    default:                   return tileidx_monster_base(mons, 0);
+    default:                   return tileidx_monster_base(mons, 0, you.in_water());
+    }
+}
+
+tileidx_t tileidx_player_shadow()
+{
+    if (species::is_draconian(you.species))
+        return TILEP_MONS_PLAYER_SHADOW_DRACONIAN;
+
+    switch (you.species)
+    {
+        case SP_GALE_CENTAUR:   return TILEP_MONS_PLAYER_SHADOW_GALE_CENTAUR;
+        case SP_BARACHI:        return TILEP_MONS_PLAYER_SHADOW_BARACHI;
+        case SP_COGLIN:         return TILEP_MONS_PLAYER_SHADOW_COGLIN;
+        case SP_DEMIGOD:        return TILEP_MONS_PLAYER_SHADOW_DEMIGOD;
+        case SP_DEMONSPAWN:     return TILEP_MONS_PLAYER_SHADOW_DEMONSPAWN;
+        case SP_DJINNI:         return TILEP_MONS_PLAYER_SHADOW_DJINN;
+        case SP_MOUNTAIN_DWARF: return TILEP_MONS_PLAYER_SHADOW_DWARF;
+        case SP_DEEP_ELF:       return TILEP_MONS_PLAYER_SHADOW_ELF;
+        case SP_FELID:          return TILEP_MONS_PLAYER_SHADOW_FELID;
+        case SP_FORMICID:       return TILEP_MONS_PLAYER_SHADOW_FORMICID;
+        case SP_GARGOYLE:       return TILEP_MONS_PLAYER_SHADOW_GARGOYLE;
+        case SP_GNOLL:          return TILEP_MONS_PLAYER_SHADOW_GNOLL;
+        case SP_HUMAN:          return TILEP_MONS_PLAYER_SHADOW_HUMAN;
+        case SP_KOBOLD:         return TILEP_MONS_PLAYER_SHADOW_KOBOLD;
+        case SP_MERFOLK:        return TILEP_MONS_PLAYER_SHADOW_MERFOLK;
+        case SP_MINOTAUR:       return TILEP_MONS_PLAYER_SHADOW_MINOTAUR;
+        case SP_MUMMY:          return TILEP_MONS_PLAYER_SHADOW_MUMMY;
+        case SP_NAGA:           return TILEP_MONS_PLAYER_SHADOW_NAGA;
+        case SP_OCTOPODE:       return TILEP_MONS_PLAYER_SHADOW_OCTOPODE;
+        case SP_ONI:            return TILEP_MONS_PLAYER_SHADOW_ONI;
+        case SP_POLTERGEIST:    return TILEP_MONS_PLAYER_SHADOW_POLTERGEIST;
+        case SP_REVENANT:       return TILEP_MONS_PLAYER_SHADOW_REVENANT;
+        case SP_SPRIGGAN:       return TILEP_MONS_PLAYER_SHADOW_SPRIGGAN;
+        case SP_TENGU:          return TILEP_MONS_PLAYER_SHADOW_TENGU;
+        case SP_TROLL:          return TILEP_MONS_PLAYER_SHADOW_TROLL;
+        case SP_VINE_STALKER:   return TILEP_MONS_PLAYER_SHADOW_VINE_STALKER;
+
+        default:
+            return TILEP_MONS_PROGRAM_BUG;
     }
 }
 #endif // USE_TILE
@@ -2386,6 +3384,8 @@ static tileidx_t _tileidx_weapon_base(const item_def &item)
     case WPN_SHORT_SWORD:           return TILE_WPN_SHORT_SWORD;
     case WPN_QUICK_BLADE:           return TILE_WPN_QUICK_BLADE;
     case WPN_RAPIER:                return TILE_WPN_RAPIER;
+    case WPN_ATHAME:                return TILE_WPN_ATHAME;
+    case WPN_CENTIPEDE:             return TILE_WPN_CENTIPEDE;
     case WPN_FALCHION:              return TILE_WPN_FALCHION;
     case WPN_LONG_SWORD:            return TILE_WPN_LONG_SWORD;
     case WPN_GREAT_SWORD:           return TILE_WPN_GREAT_SWORD;
@@ -2410,6 +3410,7 @@ static tileidx_t _tileidx_weapon_base(const item_def &item)
     case WPN_TRIDENT:               return TILE_WPN_TRIDENT;
     case WPN_HALBERD:               return TILE_WPN_HALBERD;
     case WPN_GLAIVE:                return TILE_WPN_GLAIVE;
+    case WPN_PARTISAN:              return TILE_WPN_PARTISAN;
 #if TAG_MAJOR_VERSION == 34
     case WPN_STAFF:                 return TILE_WPN_STAFF;
 #endif
@@ -2457,7 +3458,7 @@ static tileidx_t _tileidx_missile_base(const item_def &item)
     case MI_BOOMERANG:
         switch (brand)
         {
-        default:             return TILE_MI_BOOMERANG + 1;
+        default:             return TILE_MI_BOOMERANG_MAGIC;
         case 0:              return TILE_MI_BOOMERANG;
         case SPMSL_SILVER:   return TILE_MI_BOOMERANG_SILVER;
         }
@@ -2465,61 +3466,29 @@ static tileidx_t _tileidx_missile_base(const item_def &item)
     case MI_DART:
         switch (brand)
         {
-        default:             return TILE_MI_DART + 1;
-        case 0:              return TILE_MI_DART;
-        case SPMSL_POISONED: return TILE_MI_DART_POISONED;
-        case SPMSL_CURARE:   return TILE_MI_DART_CURARE;
-        case SPMSL_BLINDING: return TILE_MI_DART_BLINDING;
-        case SPMSL_FRENZY:   return TILE_MI_DART_FRENZY;
-        }
-
-    case MI_ARROW:
-        switch (brand)
-        {
-        default:             return TILE_MI_ARROW + 1;
-        case 0:              return TILE_MI_ARROW;
-#if TAG_MAJOR_VERSION == 34
-        case SPMSL_STEEL:    return TILE_MI_ARROW_STEEL;
-#endif
-        case SPMSL_SILVER:   return TILE_MI_ARROW_SILVER;
-        }
-
-    case MI_BOLT:
-        switch (brand)
-        {
-        default:             return TILE_MI_BOLT + 1;
-        case 0:              return TILE_MI_BOLT;
-#if TAG_MAJOR_VERSION == 34
-        case SPMSL_STEEL:    return TILE_MI_BOLT_STEEL;
-#endif
-        case SPMSL_SILVER:   return TILE_MI_BOLT_SILVER;
-        }
-
-    case MI_SLUG:
-    case MI_SLING_BULLET:
-        switch (brand)
-        {
-        default:             return TILE_MI_SLING_BULLET + 1;
-        case 0:              return TILE_MI_SLING_BULLET;
-#if TAG_MAJOR_VERSION == 34
-        case SPMSL_STEEL:    return TILE_MI_SLING_BULLET_STEEL;
-#endif
-        case SPMSL_SILVER:   return TILE_MI_SLING_BULLET_SILVER;
+        default:                return TILE_MI_DART_MAGIC;
+        case 0:                 return TILE_MI_DART;
+        case SPMSL_POISONED:    return TILE_MI_DART_POISONED;
+        case SPMSL_CURARE:      return TILE_MI_DART_CURARE;
+        case SPMSL_BLINDING:    return TILE_MI_DART_BLINDING;
+        case SPMSL_FRENZY:      return TILE_MI_DART_FRENZY;
+        case SPMSL_DISJUNCTION: return TILE_MI_DART_DISJUNCTION;
         }
 
     case MI_JAVELIN:
         switch (brand)
         {
-        default:             return TILE_MI_JAVELIN + 1;
+        default:             return TILE_MI_JAVELIN_MAGIC;
         case 0:              return TILE_MI_JAVELIN;
 #if TAG_MAJOR_VERSION == 34
         case SPMSL_STEEL:    return TILE_MI_JAVELIN_STEEL;
 #endif
         case SPMSL_SILVER:   return TILE_MI_JAVELIN_SILVER;
         }
-    }
 
-    return TILE_ERROR;
+    default:
+        return TILE_ERROR;
+    }
 }
 
 static tileidx_t _tileidx_missile(const item_def &item)
@@ -2622,8 +3591,8 @@ static tileidx_t _tileidx_armour_base(const item_def &item)
     case ARM_SHADOW_DRAGON_ARMOUR:
         return TILE_ARM_SHADOW_DRAGON_ARMOUR;
 
-    case ARM_GOLD_DRAGON_ARMOUR:
-        return TILE_ARM_GOLD_DRAGON_ARMOUR;
+    case ARM_GOLDEN_DRAGON_ARMOUR:
+        return TILE_ARM_GOLDEN_DRAGON_ARMOUR;
 
     case ARM_PEARL_DRAGON_ARMOUR:
         return TILE_ARM_PEARL_DRAGON_ARMOUR;
@@ -2799,13 +3768,30 @@ static tileidx_t _tileidx_talisman(const item_def &item)
 {
     switch (item.sub_type)
     {
-    case TALISMAN_BEAST:    return TILE_TALISMAN_BEAST;
-    case TALISMAN_FLUX:    return TILE_TALISMAN_FLUX;
+    case TALISMAN_INKWELL:  return TILE_TALISMAN_INKWELL;
+    case TALISMAN_QUILL:    return TILE_TALISMAN_QUILL;
+    case TALISMAN_VISION:   return TILE_TALISMAN_VISION;
+    case TALISMAN_GECKO:    return TILE_TALISMAN_GECKO;
+    case TALISMAN_PROTEAN:  return TILE_TALISMAN_PROTEAN;
+    case TALISMAN_RIMEHORN: return TILE_TALISMAN_RIMEHORN;
+    case TALISMAN_SCARAB:   return TILE_TALISMAN_SCARAB;
+    case TALISMAN_MEDUSA:   return TILE_TALISMAN_MEDUSA;
+    case TALISMAN_SPIDER:   return TILE_TALISMAN_SPIDER;
+    case TALISMAN_AQUA:     return TILE_TALISMAN_AQUA;
     case TALISMAN_SERPENT:  return TILE_TALISMAN_SNAKE;
+    case TALISMAN_SPORE:    return TILE_TALISMAN_SPORE;
+    case TALISMAN_JADE:     return TILE_TALISMAN_JADE;
+    case TALISMAN_MIST:     return TILE_TALISMAN_MIST;
     case TALISMAN_MAW:      return TILE_TALISMAN_MAW;
+    case TALISMAN_EEL:      return TILE_TALISMAN_EEL;
     case TALISMAN_BLADE:    return TILE_TALISMAN_BLADE;
+    case TALISMAN_WEREWOLF: return TILE_TALISMAN_WEREWOLF;
+    case TALISMAN_FORTRESS: return TILE_TALISMAN_FORTRESS;
     case TALISMAN_STATUE:   return TILE_TALISMAN_STATUE;
+    case TALISMAN_HIVE:     return TILE_TALISMAN_HIVE;
     case TALISMAN_DRAGON:   return TILE_TALISMAN_DRAGON;
+    case TALISMAN_SPHINX:   return TILE_TALISMAN_SPHINX;
+    case TALISMAN_VAMPIRE:  return TILE_TALISMAN_VAMPIRE;
     case TALISMAN_STORM:    return TILE_TALISMAN_STORM;
     case TALISMAN_DEATH:    return TILE_TALISMAN_DEATH;
     default: return TILE_ERROR;
@@ -2835,7 +3821,8 @@ static tileidx_t _tileidx_misc(const item_def &item)
                                              : TILE_MISC_PHIAL_OF_FLOODS_INERT;
 
     case MISC_TIN_OF_TREMORSTONES:
-        return TILE_MISC_TIN_OF_TREMORSTONES;
+        return evoker_charges(item.sub_type) ? TILE_MISC_TIN_OF_TREMORSTONES
+                                             : TILE_MISC_TIN_OF_TREMORSTONES_INERT;
 
     case MISC_CONDENSER_VANE:
             return evoker_charges(item.sub_type) ? TILE_MISC_CONDENSER_VANE
@@ -2863,7 +3850,8 @@ static tileidx_t _tileidx_misc(const item_def &item)
                                              : TILE_MISC_LIGHTNING_ROD_INERT;
 
     case MISC_SACK_OF_SPIDERS:
-        return TILE_MISC_SACK_OF_SPIDERS;
+        return evoker_charges(item.sub_type) ? TILE_MISC_SACK_OF_SPIDERS
+                                             : TILE_MISC_SACK_OF_SPIDERS_INERT;
 
     case MISC_GRAVITAMBOURINE:
         return evoker_charges(item.sub_type) ? TILE_MISC_TAMBOURINE
@@ -2879,6 +3867,9 @@ static tileidx_t _tileidx_misc(const item_def &item)
 
     case MISC_QUAD_DAMAGE:
         return TILE_MISC_QUAD_DAMAGE;
+
+    case MISC_SHOP_VOUCHER:
+        return TILE_MISC_SHOP_VOUCHER;
     }
 
     return TILE_ERROR;
@@ -2915,8 +3906,6 @@ tileidx_t tileidx_item(const item_def &item)
     case OBJ_WEAPONS:
         if (is_unrandom_artefact(item, UNRAND_WYRMBANE))
             return _tileidx_wyrmbane(item.plus);
-        else if (is_unrandom_artefact(item))
-            return _tileidx_unrand_artefact(find_unrandart_index(item));
         else
             return _tileidx_weapon(item);
 
@@ -2924,19 +3913,16 @@ tileidx_t tileidx_item(const item_def &item)
         return _tileidx_missile(item);
 
     case OBJ_ARMOUR:
-        if (is_unrandom_artefact(item))
-            return _tileidx_unrand_artefact(find_unrandart_index(item));
-        else
-            return _tileidx_armour(item);
+        return _tileidx_armour(item);
 
     case OBJ_WANDS:
-        if (item.flags & ISFLAG_KNOW_TYPE)
+        if (item.is_identified())
             return TILE_WAND_ID_FIRST + type;
         else
             return TILE_WAND_OFFSET + subtype_rnd % NDSC_WAND_PRI;
 
     case OBJ_SCROLLS:
-        if (item.flags & ISFLAG_KNOW_TYPE)
+        if (item.is_identified())
             return TILE_SCR_ID_FIRST + type;
         return TILE_SCROLL;
 
@@ -2957,7 +3943,7 @@ tileidx_t tileidx_item(const item_def &item)
                 return TILE_RING_RANDART_OFFSET + offset;
             }
 
-            if (item.flags & ISFLAG_KNOW_TYPE)
+            if (item.is_identified())
             {
                 return TILE_RING_ID_FIRST + type - RING_FIRST_RING
 #if TAG_MAJOR_VERSION == 34
@@ -2977,28 +3963,33 @@ tileidx_t tileidx_item(const item_def &item)
             return TILE_AMU_RANDART_OFFSET + offset;
         }
 
-        if (item.flags & ISFLAG_KNOW_TYPE)
+        if (item.is_identified())
             return TILE_AMU_ID_FIRST + type - AMU_FIRST_AMULET;
         return TILE_AMU_NORMAL_OFFSET + subtype_rnd % NDSC_JEWEL_PRI;
 
     case OBJ_POTIONS:
-        if (item.flags & ISFLAG_KNOW_TYPE)
+        if (item.is_identified())
             return TILE_POT_ID_FIRST + type;
         else
             return TILE_POTION_OFFSET + item.subtype_rnd % NDSC_POT_PRI;
 
     case OBJ_BOOKS:
-        if (is_random_artefact(item))
-        {
-            const int offset = rnd % tile_main_count(TILE_BOOK_RANDART_OFFSET);
-            return TILE_BOOK_RANDART_OFFSET + offset;
-        }
-
+    {
+        tileidx_t tile = TILE_BOOK;
         if (item.sub_type == BOOK_MANUAL)
-            return TILE_BOOK_MANUAL + rnd % tile_main_count(TILE_BOOK_MANUAL);
-
-        return TILE_BOOK_OFFSET
-               + rnd % tile_main_count(TILE_BOOK_OFFSET);
+            tile = TILE_BOOK_MANUAL;
+        else if (item.sub_type == BOOK_PARCHMENT)
+        {
+            const int lvl = spell_difficulty(static_cast<spell_type>(item.plus));
+            if (lvl >= 8)
+                return TILE_PARCHMENT_HIGH;
+            else if (lvl >= 5)
+                return TILE_PARCHMENT_MID;
+            else
+                return TILE_PARCHMENT_LOW;
+        }
+        return tileidx_enchant_equ(item, tile);
+    }
 
     case OBJ_STAVES:
         if (is_artefact(item))
@@ -3007,7 +3998,7 @@ tileidx_t tileidx_item(const item_def &item)
             return TILE_STAFF_RANDART_OFFSET + off;
         }
 
-        if (item.flags & ISFLAG_KNOW_TYPE)
+        if (item.is_identified())
             return TILE_STAFF_ID_FIRST + type;
 
         return TILE_STAFF_OFFSET
@@ -3046,6 +4037,12 @@ tileidx_t tileidx_item(const item_def &item)
     case OBJ_GIZMOS:
         return TILE_GIZMO + item.rnd % tile_main_count(TILE_GIZMO);
 
+    case OBJ_BAUBLES:
+        if (item.sub_type == BAUBLE_FLUX)
+            return TILE_BAUBLE_FLUX;
+        else
+            return TILE_BAUBLE_CENTIPEDE;
+
     case OBJ_DETECTED:
         return TILE_UNSEEN_ITEM;
 
@@ -3078,79 +4075,43 @@ static int _tile_bolt_dir(int dx, int dy)
         return (dy > 0) ? 5: 7;
 }
 
-tileidx_t tileidx_item_throw(const item_def &item, int dx, int dy)
+tileidx_t tileidx_item_projectile(const item_def &item)
 {
     if (item.base_type == OBJ_MISSILES)
     {
-        int ch = -1;
-        int dir = _tile_bolt_dir(dx, dy);
-
-        // Thrown items with multiple directions
         switch (item.sub_type)
         {
-            case MI_ARROW:
-                ch = TILE_MI_ARROW0;
-                break;
-            case MI_BOLT:
-                ch = TILE_MI_BOLT0;
-                break;
-            case MI_DART:
-                ch = TILE_MI_DART0;
-                break;
-            case MI_JAVELIN:
-                ch = TILE_MI_JAVELIN0;
-                break;
-            case MI_THROWING_NET:
-                ch = TILE_MI_THROWING_NET0;
-                break;
-            case MI_SLUG:
-                ch = TILE_MI_SLUG0;
-                break;
-            default:
-                break;
+            case MI_DART:           return TILE_MI_DART0;
+            case MI_JAVELIN:        return TILE_MI_JAVELIN0;
+            case MI_THROWING_NET:   return TILE_MI_THROWING_NET0;
+            case MI_STONE:          return TILE_MI_STONE0;
+            case MI_LARGE_ROCK:     return TILE_MI_LARGE_ROCK0;
+            case MI_BOOMERANG:      return TILE_MI_BOOMERANG0;
         }
-        if (ch != -1)
-            return ch + dir;
-
-        // Thrown items with a single direction
+    }
+    else if (is_range_weapon(item))
+    {
         switch (item.sub_type)
         {
-            case MI_STONE:
-                ch = TILE_MI_STONE0;
-                break;
-            case MI_SLING_BULLET:
-                switch (item.brand)
-                {
-                default:
-                    ch = TILE_MI_SLING_BULLET0;
-                    break;
-#if TAG_MAJOR_VERSION == 34
-                case SPMSL_STEEL:
-                    ch = TILE_MI_SLING_BULLET_STEEL0;
-                    break;
-#endif
-                case SPMSL_SILVER:
-                    ch = TILE_MI_SLING_BULLET_SILVER0;
-                    break;
-                }
-                break;
-            case MI_LARGE_ROCK:
-                ch = TILE_MI_LARGE_ROCK0;
-                break;
-            case MI_THROWING_NET:
-                ch = TILE_MI_THROWING_NET0;
-                break;
-            case MI_BOOMERANG:
-                ch = TILE_MI_BOOMERANG0;
-            default:
-                break;
+            case WPN_SLING:
+                return TILE_MI_SLING_BULLET0;
+
+            case WPN_SHORTBOW:
+            case WPN_ORCBOW:
+            case WPN_LONGBOW:
+                return TILE_MI_ARROW0;
+
+            case WPN_ARBALEST:
+            case WPN_TRIPLE_CROSSBOW:
+                return TILE_MI_BOLT0;
+
+            case WPN_HAND_CANNON:
+                return TILE_MI_SLUG0;
         }
-        if (ch != -1)
-            return tileidx_enchant_equ(item, ch);
     }
 
-    // If not a special case, just return the default tile.
-    return tileidx_item(item);
+    // Arbitary fallback
+    return TILE_MI_ARROW0;
 }
 #endif // USE_TILE
 
@@ -3164,7 +4125,7 @@ tileidx_t tileidx_known_base_item(tileidx_t label)
         int type = label - TILE_POT_ID_FIRST;
         int desc = you.item_description[IDESC_POTIONS][type] % NDSC_POT_PRI;
 
-        if (!get_ident_type(OBJ_POTIONS, type))
+        if (!type_is_identified(OBJ_POTIONS, type))
             return TILE_UNSEEN_POTION;
         else
             return TILE_POTION_OFFSET + desc;
@@ -3179,7 +4140,7 @@ tileidx_t tileidx_known_base_item(tileidx_t label)
             ;
         int desc = you.item_description[IDESC_RINGS][type] % NDSC_JEWEL_PRI;
 
-        if (!get_ident_type(OBJ_JEWELLERY, type))
+        if (!type_is_identified(OBJ_JEWELLERY, type))
             return TILE_UNSEEN_RING;
         else
             return TILE_RING_NORMAL_OFFSET + desc;
@@ -3190,7 +4151,7 @@ tileidx_t tileidx_known_base_item(tileidx_t label)
         int type = label - TILE_AMU_ID_FIRST + AMU_FIRST_AMULET;
         int desc = you.item_description[IDESC_RINGS][type] % NDSC_JEWEL_PRI;
 
-        if (!get_ident_type(OBJ_JEWELLERY, type))
+        if (!type_is_identified(OBJ_JEWELLERY, type))
             return TILE_UNSEEN_AMULET;
         else
             return TILE_AMU_NORMAL_OFFSET + desc;
@@ -3204,7 +4165,7 @@ tileidx_t tileidx_known_base_item(tileidx_t label)
         int type = label - TILE_WAND_ID_FIRST;
         int desc = you.item_description[IDESC_WANDS][type] % NDSC_WAND_PRI;
 
-        if (!get_ident_type(OBJ_WANDS, type))
+        if (!type_is_identified(OBJ_WANDS, type))
             return TILE_UNSEEN_WAND;
         else
             return TILE_WAND_OFFSET + desc;
@@ -3216,7 +4177,7 @@ tileidx_t tileidx_known_base_item(tileidx_t label)
         int desc = you.item_description[IDESC_STAVES][type];
         desc = (desc / NDSC_STAVE_PRI) % NDSC_STAVE_SEC;
 
-        if (!get_ident_type(OBJ_STAVES, type))
+        if (!type_is_identified(OBJ_STAVES, type))
             return TILE_UNSEEN_STAFF;
         else
             return TILE_STAFF_OFFSET + desc;
@@ -3229,7 +4190,7 @@ tileidx_t tileidx_cloud(const cloud_info &cl)
 {
     const cloud_type type  = cl.type;
     const int colour = cl.colour;
-    const unsigned int dur = cl.duration;
+    const unsigned int variety = cl.variety;
 
     tileidx_t ch = cl.tile;
 
@@ -3243,7 +4204,7 @@ tileidx_t tileidx_cloud(const cloud_info &cl)
                 ch = tile_info.base;
                 break;
             case CTVARY_DUR:
-                ch = tile_info.base + min(dur,
+                ch = tile_info.base + min(variety,
                                           tile_main_count(tile_info.base) - 1);
                 break;
             case CTVARY_RANDOM:
@@ -3251,28 +4212,20 @@ tileidx_t tileidx_cloud(const cloud_info &cl)
                         tile_main_count(tile_info.base),
                         cl.pos.y * GXM + cl.pos.x, you.frame_no);
                 break;
+            case CTVARY_MUTAGENIC:
+                ch = (variety == 0 ? TILE_CLOUD_MUTAGENIC_0 :
+                      variety == 1 ? TILE_CLOUD_MUTAGENIC_1
+                                   : TILE_CLOUD_MUTAGENIC_2);
+                ch += ui_random(tile_main_count(ch));
+                break;
+            case CTVARY_VORTEX:
+                ch = variety ? TILE_CLOUD_FREEZING_WINDS_0
+                             : TILE_CLOUD_FREEZING_WINDS_1;
+                break;
         }
 
         if (!ch || ch == TILE_ERROR)
             ch = TILE_CLOUD_GREY_SMOKE;
-
-        switch (type)
-        {
-            case CLOUD_MUTAGENIC:
-                ch = (dur == 0 ? TILE_CLOUD_MUTAGENIC_0 :
-                      dur == 1 ? TILE_CLOUD_MUTAGENIC_1
-                               : TILE_CLOUD_MUTAGENIC_2);
-                ch += ui_random(tile_main_count(ch));
-                break;
-
-            case CLOUD_VORTEX:
-                ch = get_vortex_phase(cl.pos) ? TILE_CLOUD_FREEZING_WINDS_0
-                                               : TILE_CLOUD_FREEZING_WINDS_1;
-                break;
-
-            default:
-                break;
-        }
     }
 
     if (colour != -1)
@@ -3282,140 +4235,106 @@ tileidx_t tileidx_cloud(const cloud_info &cl)
 }
 
 #ifdef USE_TILE
-tileidx_t tileidx_bolt(const bolt &bolt)
+tileidx_t vary_bolt_tile(tileidx_t tile, const coord_def& origin,
+                      const coord_def& target, const coord_def& pos)
 {
-    const int col = bolt.colour;
-    const coord_def diff = bolt.target - bolt.source;
+    const coord_def diff = target - origin;
     const int dir = _tile_bolt_dir(diff.x, diff.y);
+    const int dist = (pos - origin).rdist();
 
-    switch (col)
-    {
-    case WHITE:
-        if (bolt.name == "crystal spear")
-            return TILE_BOLT_CRYSTAL_SPEAR + dir;
-        else if (bolt.name == "puff of frost")
-            return TILE_BOLT_FROST;
-        else if (bolt.name == "shard of ice"
-                 || bolt.name == "shard of alchemical ice"
-                 || bolt.name == "salvo of alchemical ice"
-                    && !bolt.in_explosion_phase)
-        {
-            return TILE_BOLT_ICICLE + dir;
-        }
-        else if (bolt.name == "searing ray")
-            return TILE_BOLT_SEARING_RAY;
-        else if (bolt.name == "bolt of light"
-                 || bolt.name == "blinding ray")
-        {
-            return TILE_BOLT_LIGHT + dir;
-        }
-        break;
-
-    case LIGHTCYAN:
-        if (bolt.name == "iron shot")
-            return TILE_BOLT_IRON_SHOT + dir;
-        else if (bolt.name == "crystallizing shot")
-            return TILE_BOLT_CRYSTAL_SPEAR + dir;
-        else if (bolt.name == "zap")
-            return TILE_BOLT_ZAP + dir % tile_main_count(TILE_BOLT_ZAP);
-        break;
-
-    case RED:
-        if (bolt.name == "puff of flame")
-            return TILE_BOLT_FLAME;
-        break;
-
-    case LIGHTRED:
-        if (bolt.name.find("damnation") != string::npos)
-            return TILE_BOLT_DAMNATION;
-        break;
-
-    case LIGHTMAGENTA:
-        if (bolt.name == "magic dart")
-            return TILE_BOLT_MAGIC_DART;
-        break;
-
-    case BROWN:
-        if (bolt.name == "blast of sand")
-            return TILE_BOLT_SANDBLAST;
-        if (bolt.name == "entropic shot")
-            return TILE_BOLT_IRON_SHOT + dir;
-        if (bolt.name == "klown pie")
-            return TILE_BOLT_PIE + dir;
-        break;
-
-    case GREEN:
-        if (bolt.name == "sting")
-            return TILE_BOLT_STING;
-        break;
-
-    case LIGHTGREEN:
-        if (bolt.name == "poison arrow")
-            return TILE_BOLT_POISON_ARROW + dir;
-        break;
-
-    case LIGHTGREY:
-        if (bolt.name == "stone arrow" || bolt.name == "stone bullet")
-            return TILE_BOLT_STONE_ARROW + dir;
-        break;
-
-    case DARKGREY:
-        if (bolt.name == "bolt of negative energy")
-            return TILE_BOLT_DRAIN;
-        break;
-
-    case MAGENTA:
-        break;
-
-    case CYAN:
-        if (bolt.name == "slug dart")
-            return TILE_BOLT_STONE_ARROW + dir;
-        else if (bolt.name == "umbral torchlight")
-            return TILE_BOLT_UMBRAL_TORCHLIGHT;
-        break;
-
-    case ETC_MUTAGENIC:
-        if (bolt.name == "irradiate" || bolt.name == "unravelling"
-            || bolt.name == "burst of quintessence")
-        {
-            return TILE_BOLT_IRRADIATE;
-        }
-        break;
-    }
-
-    return tileidx_zap(col);
+    return vary_bolt_tile(tile, dir, dist);
 }
 
-tileidx_t vary_bolt_tile(tileidx_t tile, int dist)
+tileidx_t vary_bolt_tile(tileidx_t tile, int dir, int dist)
 {
     switch (tile)
     {
+    case TILE_BOLT_STONE_ARROW:
+    case TILE_BOLT_CRYSTAL_SPEAR:
+    case TILE_BOLT_ICICLE:
+    case TILE_BOLT_ICICLE_SALVO:
+    case TILE_BOLT_LIGHT:
+    case TILE_BOLT_IRON_SHOT:
+    case TILE_BOLT_BLOOD_ARROW:
+    case TILE_BOLT_SPLINTERSPRAY:
+    case TILE_BOLT_PIE:
+    case TILE_BOLT_POISON_ARROW:
+    case TILE_BOLT_SHADOW_SHOT:
+    case TILE_BOLT_FORCE_LANCE:
+    case TILE_BOLT_HARPOON_SHOT:
+    case TILE_BOLT_METAL_SPLINTERS:
+    case TILE_BOLT_FROSTFIRE:
+    case TILE_BOLT_SIROCCO:
+    case TILE_MI_DART0:
+    case TILE_MI_JAVELIN0:
+    case TILE_MI_THROWING_NET0:
+    case TILE_MI_ARROW0:
+    case TILE_MI_BOLT0:
+    case TILE_MI_SLUG0:
+        return tile + dir;
+
+    case TILE_BOLT_ZAP:
+    case TILE_BOLT_SHADOW_BEAM:
+        return tile + dir % tile_main_count(tile);
+
     case TILE_BOLT_FROST:
     case TILE_BOLT_MAGIC_DART:
     case TILE_BOLT_SANDBLAST:
     case TILE_BOLT_STING:
+    case TILE_BOLT_MEPHITIC_FLASK:
         return tile + (dist - 1) % tile_main_count(tile);
+
     case TILE_BOLT_FLAME:
+    case TILE_BOLT_IGNITE_POISON_TARGET:
+    case TILE_BOLT_IGNITE_POISON_TERRAIN:
+    case TILE_BOLT_BOG_FLASH:
+    case TILE_BOLT_MAGMA:
+    case TILE_BOLT_ICEBLAST:
+    case TILE_BOLT_PERMAFROST_EARTH:
+    case TILE_BOLT_PERMAFROST_COLD:
+    case TILE_BOLT_ALEMBIC_POTION:
+    case TILE_BOLT_WEAK_AIR:
+    case TILE_BOLT_MEDIUM_AIR:
+    case TILE_BOLT_STRONG_AIR:
+    case TILE_BOLT_WEAK_ELEC:
+    case TILE_BOLT_STRONG_ELEC:
+    case TILE_BOLT_ELECTRIC_BLAST:
+    case TILE_BOLT_ELECTRIC_ARC:
     case TILE_BOLT_IRRADIATE:
+    case TILE_BOLT_PURCHASE_BLESSING:
+    case TILE_BOLT_SHADOW_BLAST:
+    case TILE_BOLT_HAEMOCLASM:
+    case TILE_BOLT_GHOSTLY_FIREBALL:
+    case TILE_BOLT_BOMBLET_LAUNCH:
+    case TILE_BOLT_BOMBLET_BLAST:
+    case TILE_BOLT_MANIFOLD_ASSAULT:
+    case TILE_BOLT_SHATTER_WAVE_YELLOW:
+    case TILE_BOLT_SHATTER_WAVE_WHITE:
+    case TILE_BOLT_SHATTER_WALL:
+    case TILE_BOLT_PARAGON_TEMPEST:
+    case TILE_BOLT_ANTIMAGIC:
+    case TILE_BOLT_FLESH:
+    case TILE_BOLT_CHAOS:
+    case TILE_BOLT_CHAOS_BUFF:
+    case TILE_BOLT_SLIME_WAVE:
+    case TILE_BOLT_GLOOM:
+    case TILE_BOLT_DRAIN_LIFE:
+    case TILE_BOLT_SUNDERING:
+    case TILE_BOLT_WIND_HUSH:
+    case TILE_BOLT_CORRUPTION:
         return tile + ui_random(tile_main_count(tile));
+
     case TILE_MI_BOOMERANG0:
         return tile + ui_random(4);
+
     default:
         return tile;
     }
 }
 
-tileidx_t tileidx_zap(int colour)
+tileidx_t tileidx_zap(int colour, coord_def pos)
 {
-    switch (colour)
-    {
-    case ETC_HOLY:
-        colour = YELLOW;
-        break;
-    default:
-        colour = element_colour(colour);
-        break;
-    }
+    colour = element_colour(colour, pos);
 
     if (colour < 1)
         colour = 7;
@@ -3475,6 +4394,7 @@ tileidx_t tileidx_skill(skill_type skill, int train)
     case SK_CONJURATIONS:   ch = TILEG_CONJURATIONS_ON; break;
     case SK_HEXES:          ch = TILEG_HEXES_ON; break;
     case SK_SUMMONINGS:     ch = TILEG_SUMMONINGS_ON; break;
+    case SK_FORGECRAFT:     ch = TILEG_FORGECRAFT_ON; break;
     case SK_NECROMANCY:
         ch = you.religion == GOD_KIKUBAAQUDGHA ? TILEG_NECROMANCY_K_ON
                                                : TILEG_NECROMANCY_ON; break;
@@ -3691,7 +4611,8 @@ tileidx_t tileidx_ability(const ability_type ability)
     // Innate abilities and (Demonspaw) mutations.
     case ABIL_SPIT_POISON:
         return TILEG_ABILITY_SPIT_POISON;
-    case ABIL_BREATHE_FIRE:
+    case ABIL_GOLDEN_BREATH:
+        return TILEG_ABILITY_GOLDEN_BREATH;
     case ABIL_COMBUSTION_BREATH:
         return TILEG_ABILITY_BREATHE_FIRE;
     case ABIL_GLACIAL_BREATH:
@@ -3710,22 +4631,35 @@ tileidx_t tileidx_ability(const ability_type ability)
         return TILEG_ABILITY_BREATHE_ACID;
     case ABIL_MUD_BREATH:
         return TILEG_ABILITY_BREATHE_MUD;
-#if TAG_MAJOR_VERSION == 34
-    case ABIL_BLINK:
-        return TILEG_ABILITY_BLINK;
-#endif
     case ABIL_HOP:
         return TILEG_ABILITY_HOP;
+    case ABIL_SPIDER_JUMP:
+        return TILEG_ABILITY_JUMP;
     case ABIL_BLINKBOLT:
         return TILEG_ABILITY_BLINKBOLT;
     case ABIL_SIPHON_ESSENCE:
         return TILEG_ABILITY_SIPHON_ESSENCE;
     case ABIL_INVENT_GIZMO:
         return TILEG_ABILITY_INVENT_GIZMO;
+    case ABIL_IMBUE_SERVITOR:
+        return TILEG_ABILITY_IMBUE_SERVITOR;
+    case ABIL_IMPRINT_WEAPON:
+        return TILEG_ABILITY_IMPRINT_WEAPON;
+    case ABIL_CACOPHONY:
+        return TILEG_ABILITY_CACOPHONY;
+    case ABIL_BAT_SWARM:
+        return TILEG_ABILITY_BAT_SWARM;
+    case ABIL_ENKINDLE:
+        return TILEG_ABILITY_ENKINDLE;
+    case ABIL_WATERY_GRAVE:
+        return TILEG_ABILITY_WATERY_GRAVE;
+    case ABIL_BESTIAL_TAKEDOWN:
+        return TILEG_ABILITY_BESTIAL_TAKEDOWN;
+    case ABIL_BREATHE_RUST:
+        return TILEG_ABILITY_BREATHE_RUST;
 
     // Others
     case ABIL_END_TRANSFORMATION:
-    case ABIL_BEGIN_UNTRANSFORM:
         return TILEG_ABILITY_END_TRANSFORMATION;
 
     // Species-specific abilities.
@@ -3734,13 +4668,6 @@ tileidx_t tileidx_ability(const ability_type ability)
         return TILEG_ABILITY_HURL_DAMNATION;
     case ABIL_WORD_OF_CHAOS:
         return TILEG_ABILITY_WORD_OF_CHAOS;
-    // Vampires
-    case ABIL_TRAN_BAT:
-        return TILEG_ABILITY_BAT_FORM;
-    case ABIL_EXSANGUINATE:
-        return TILEG_ABILITY_EXSANGUINATE;
-    case ABIL_REVIVIFY:
-        return TILEG_ABILITY_REVIVIFY;
 #if TAG_MAJOR_VERSION == 34
     // Deep Dwarves
     case ABIL_HEAL_WOUNDS:
@@ -3786,8 +4713,8 @@ tileidx_t tileidx_ability(const ability_type ability)
     // Kiku
     case ABIL_KIKU_UNEARTH_WRETCHES:
         return TILEG_ABILITY_KIKU_UNEARTH_WRETCHES;
-    case ABIL_KIKU_TORMENT:
-        return TILEG_ABILITY_KIKU_TORMENT;
+    case ABIL_KIKU_SIGN_OF_RUIN:
+        return TILEG_ABILITY_KIKU_SIGN_OF_RUIN;
     case ABIL_KIKU_BLESS_WEAPON:
         return TILEG_ABILITY_KIKU_BLESS_WEAPON;
     case ABIL_KIKU_GIFT_CAPSTONE_SPELLS:
@@ -3816,14 +4743,53 @@ tileidx_t tileidx_ability(const ability_type ability)
     case ABIL_OKAWARU_GIFT_ARMOUR:
         return TILEG_ABILITY_OKAWARU_GIFT_ARMOUR;
     // Makhleb
-    case ABIL_MAKHLEB_MINOR_DESTRUCTION:
-        return TILEG_ABILITY_MAKHLEB_MINOR_DESTRUCTION;
-    case ABIL_MAKHLEB_LESSER_SERVANT_OF_MAKHLEB:
+    case ABIL_MAKHLEB_DESTRUCTION:
+        if (you.has_mutation(MUT_MAKHLEB_DESTRUCTION_COC))
+            return TILEG_ABILITY_MAKHLEB_MAJOR_DESTRUCTION_COC;
+        else if (you.has_mutation(MUT_MAKHLEB_DESTRUCTION_DIS))
+            return TILEG_ABILITY_MAKHLEB_MAJOR_DESTRUCTION_DIS;
+        else if (you.has_mutation(MUT_MAKHLEB_DESTRUCTION_GEH))
+            return TILEG_ABILITY_MAKHLEB_MAJOR_DESTRUCTION_GEH;
+        else if (you.has_mutation(MUT_MAKHLEB_DESTRUCTION_TAR))
+            return TILEG_ABILITY_MAKHLEB_MAJOR_DESTRUCTION_TAR;
+        else
+            return TILEG_ABILITY_MAKHLEB_MINOR_DESTRUCTION;
+    case ABIL_MAKHLEB_ANNIHILATION:
+        return TILEG_ABILITY_MAKHLEB_GLOBE_OF_ANNIHILATION;
+    case ABIL_MAKHLEB_INFERNAL_SERVANT:
         return TILEG_ABILITY_MAKHLEB_LESSER_SERVANT;
-    case ABIL_MAKHLEB_MAJOR_DESTRUCTION:
-        return TILEG_ABILITY_MAKHLEB_MAJOR_DESTRUCTION;
-    case ABIL_MAKHLEB_GREATER_SERVANT_OF_MAKHLEB:
-        return TILEG_ABILITY_MAKHLEB_GREATER_SERVANT;
+    case ABIL_MAKHLEB_INFERNAL_LEGION:
+        return TILEG_ABILITY_MAKHLEB_LESSER_SERVANT;
+    case ABIL_MAKHLEB_VESSEL_OF_SLAUGHTER:
+        return TILEG_ABILITY_MAKHLEB_VESSEL_OF_SLAUGHTER;
+    case ABIL_MAKHLEB_BRAND_SELF_1:
+    case ABIL_MAKHLEB_BRAND_SELF_2:
+    case ABIL_MAKHLEB_BRAND_SELF_3:
+    {
+        switch (makhleb_ability_to_mutation(ability))
+        {
+            case MUT_MAKHLEB_MARK_HAEMOCLASM:
+                return TILEG_ABILITY_MAKHLEB_MARK_OF_HAEMOCLASM;
+            case MUT_MAKHLEB_MARK_LEGION:
+                return TILEG_ABILITY_MAKHLEB_MARK_OF_THE_LEGION;
+            case MUT_MAKHLEB_MARK_CARNAGE:
+                return TILEG_ABILITY_MAKHLEB_MARK_OF_CARNAGE;
+            case MUT_MAKHLEB_MARK_ANNIHILATION:
+                return TILEG_ABILITY_MAKHLEB_MARK_OF_ANNIHILATION;
+            case MUT_MAKHLEB_MARK_TYRANT:
+                return TILEG_ABILITY_MAKHLEB_MARK_OF_THE_TYRANT;
+            case MUT_MAKHLEB_MARK_CELEBRANT:
+                return TILEG_ABILITY_MAKHLEB_MARK_OF_THE_CELEBRANT;
+            case MUT_MAKHLEB_MARK_EXECUTION:
+                return TILEG_ABILITY_MAKHLEB_MARK_OF_EXECUTION;
+            case MUT_MAKHLEB_MARK_ATROCITY:
+                return TILEG_ABILITY_MAKHLEB_MARK_OF_ATROCITY;
+            case MUT_MAKHLEB_MARK_FANATIC:
+                return TILEG_ABILITY_MAKHLEB_MARK_OF_THE_FANATIC;
+            default:
+                return TILEG_ERROR;
+        }
+    }
     // Sif Muna
     case ABIL_SIF_MUNA_CHANNEL_ENERGY:
         return TILEG_ABILITY_SIF_MUNA_CHANNEL;
@@ -3831,6 +4797,11 @@ tileidx_t tileidx_ability(const ability_type ability)
         return TILEG_ABILITY_SIF_MUNA_AMNESIA;
     case ABIL_SIF_MUNA_DIVINE_EXEGESIS:
         return TILEG_ABILITY_SIF_MUNA_EXEGESIS;
+    case ABIL_SIF_MUNA_REPEAT_EXEGESIS:
+        if (you.props.exists(EXEGESIS_SPELL))
+            return tileidx_spell(static_cast<spell_type>(you.props[EXEGESIS_SPELL].get_int()));
+        else
+            return TILEG_ABILITY_SIF_MUNA_EXEGESIS;
     // Trog
     case ABIL_TROG_BERSERK:
         return TILEG_ABILITY_TROG_BERSERK;
@@ -3843,10 +4814,12 @@ tileidx_t tileidx_ability(const ability_type ability)
         return TILEG_ABILITY_ELYVILON_PURIFICATION;
     case ABIL_ELYVILON_HEAL_SELF:
         return TILEG_ABILITY_ELYVILON_HEAL_SELF;
-    case ABIL_ELYVILON_HEAL_OTHER:
-        return TILEG_ABILITY_ELYVILON_HEAL_OTHER;
-    case ABIL_ELYVILON_DIVINE_VIGOUR:
-        return TILEG_ABILITY_ELYVILON_DIVINE_VIGOUR;
+    case ABIL_ELYVILON_DIVINE_ALMS:
+        return TILEG_ABILITY_ELYVILON_DIVINE_ALMS;
+    case ABIL_ELYVILON_PACIFY:
+        return TILEG_ABILITY_ELYVILON_PACIFY;
+    case ABIL_ELYVILON_AURA_OF_VIGOUR:
+        return TILEG_ABILITY_ELYVILON_AURA_OF_VIGOUR;
     // Lugonu
     case ABIL_LUGONU_ABYSS_EXIT:
         return TILEG_ABILITY_LUGONU_EXIT_ABYSS;
@@ -3923,18 +4896,20 @@ tileidx_t tileidx_ability(const ability_type ability)
     case ABIL_CHEIBRIADOS_DISTORTION:
         return TILEG_ABILITY_CHEIBRIADOS_TEMPORAL_DISTORTION;
     // Ashenzari
-    case ABIL_ASHENZARI_CURSE:
+    case ABIL_ASHENZARI_BIND:
         return TILEG_ABILITY_ASHENZARI_CURSE;
-    case ABIL_ASHENZARI_UNCURSE:
+    case ABIL_ASHENZARI_SHATTER:
         return TILEG_ABILITY_ASHENZARI_UNCURSE;
     // Dithmenos
-    case ABIL_DITHMENOS_SHADOW_STEP:
-        return TILEG_ABILITY_DITHMENOS_SHADOW_STEP;
-    case ABIL_DITHMENOS_SHADOW_FORM:
-        return TILEG_ABILITY_DITHMENOS_SHADOW_FORM;
+    case ABIL_DITHMENOS_SHADOWSLIP:
+        return TILEG_ABILITY_DITHMENOS_SHADOWSLIP;
+    case ABIL_DITHMENOS_APHOTIC_MARIONETTE:
+        return TILEG_ABILITY_DITHMENOS_PANTOMIME;
+    case ABIL_DITHMENOS_PRIMORDIAL_NIGHTFALL:
+        return TILEG_ABILITY_DITHMENOS_NIGHTFALL;
     // Gozag
-    case ABIL_GOZAG_POTION_PETITION:
-        return TILEG_ABILITY_GOZAG_POTION_PETITION;
+    case ABIL_GOZAG_PURCHASE_BLESSING:
+        return TILEG_ABILITY_GOZAG_PURCHASE_BLESSING;
     case ABIL_GOZAG_CALL_MERCHANT:
         return TILEG_ABILITY_GOZAG_CALL_MERCHANT;
     case ABIL_GOZAG_BRIBE_BRANCH:
@@ -4003,8 +4978,8 @@ tileidx_t tileidx_ability(const ability_type ability)
         return TILEG_ABILITY_HEP_IDENTITY;
     case ABIL_HEPLIAKLQANA_TYPE_KNIGHT:
         return TILEG_ABILITY_HEP_KNIGHT;
-    case ABIL_HEPLIAKLQANA_TYPE_BATTLEMAGE:
-        return TILEG_ABILITY_HEP_BATTLEMAGE;
+    case ABIL_HEPLIAKLQANA_TYPE_ELEMENTALIST:
+        return TILEG_ABILITY_HEP_ELEMENTALIST;
     case ABIL_HEPLIAKLQANA_TYPE_HEXER:
         return TILEG_ABILITY_HEP_HEXER;
     // usk
@@ -4028,6 +5003,12 @@ tileidx_t tileidx_ability(const ability_type ability)
         return TILEG_ABILITY_IGNIS_FOXFIRE;
     case ABIL_IGNIS_RISING_FLAME:
         return TILEG_ABILITY_IGNIS_RISING_FLAME;
+    // Xom
+    case ABIL_XOM_CHAOS_EISEGESIS:
+        if (you.props.exists(EISEGESIS_SPELL))
+            return tileidx_spell(static_cast<spell_type>(you.props[EISEGESIS_SPELL].get_int()));
+        else
+            return TILEG_ABILITY_SIF_MUNA_EXEGESIS;
 
     // General divine (pseudo) abilities.
     case ABIL_RENOUNCE_RELIGION:
@@ -4097,27 +5078,36 @@ tileidx_t tileidx_branch(const branch_type br)
         return TILE_DNGN_ENTER_PANDEMONIUM;
     case BRANCH_ZIGGURAT:
         return TILE_DNGN_PORTAL_ZIGGURAT;
-    case BRANCH_GAUNTLET:
-        return TILE_DNGN_PORTAL_GAUNTLET;
     case BRANCH_BAZAAR:
         return TILE_DNGN_PORTAL_BAZAAR;
     case BRANCH_TROVE:
         return TILE_DNGN_PORTAL_TROVE;
+    case BRANCH_NECROPOLIS:
+        return TILE_DNGN_PORTAL_NECROPOLIS;
     case BRANCH_SEWER:
         return TILE_DNGN_PORTAL_SEWER;
     case BRANCH_OSSUARY:
         return TILE_DNGN_PORTAL_OSSUARY;
     case BRANCH_BAILEY:
         return TILE_DNGN_PORTAL_BAILEY;
+    case BRANCH_GAUNTLET:
+        return TILE_DNGN_PORTAL_GAUNTLET;
     case BRANCH_ICE_CAVE:
         return TILE_DNGN_PORTAL_ICE_CAVE;
     case BRANCH_VOLCANO:
         return TILE_DNGN_PORTAL_VOLCANO;
+    case BRANCH_GULCH:
+        return TILE_DNGN_PORTAL_GULCH;
     case BRANCH_WIZLAB:
         return TILE_DNGN_PORTAL_WIZARD_LAB_7; /* I like this colour */
     case BRANCH_DESOLATION:
         return TILE_DNGN_PORTAL_DESOLATION;
-
+    case BRANCH_ARENA:
+        return TILE_DNGN_ALTAR_OKAWARU;
+    case BRANCH_XOM_ARENA:
+        return TILE_DNGN_ALTAR_XOM;
+    case BRANCH_CRUCIBLE:
+        return TILE_DNGN_ALTAR_MAKHLEB;
     default:
         return TILEG_ERROR;
     }
@@ -4151,6 +5141,8 @@ static tileidx_t _tileidx_player_job_base(const job_type job)
             return TILEG_JOB_ICE_ELEMENTALIST;
         case JOB_SUMMONER:
             return TILEG_JOB_SUMMONER;
+        case JOB_FORGEWRIGHT:
+            return TILEG_JOB_FORGEWRIGHT;
         case JOB_AIR_ELEMENTALIST:
             return TILEG_JOB_AIR_ELEMENTALIST;
         case JOB_EARTH_ELEMENTALIST:
@@ -4161,6 +5153,10 @@ static tileidx_t _tileidx_player_job_base(const job_type job)
             return TILEG_JOB_CHAOS_KNIGHT;
         case JOB_SHAPESHIFTER:
             return TILEG_JOB_SHAPESHIFTER;
+        case JOB_MYSTIC:
+            return TILEG_JOB_MYSTIC;
+        case JOB_STALKER:
+            return TILEG_JOB_STALKER;
         case JOB_MONK:
             return TILEG_JOB_MONK;
         case JOB_WARPER:
@@ -4190,6 +5186,7 @@ static tileidx_t _tileidx_player_species_base(const species_type species)
 #if TAG_MAJOR_VERSION == 34
         case SP_DEEP_DWARF:
         case SP_HILL_ORC:
+        case SP_GHOUL:
 #endif
             return TILEG_SP_HUMAN;
         case SP_MOUNTAIN_DWARF:
@@ -4208,8 +5205,6 @@ static tileidx_t _tileidx_player_species_base(const species_type species)
             return TILEG_SP_TROLL;
         case SP_BASE_DRACONIAN:
             return TILEG_SP_DRACONIAN;
-        case SP_ARMATAUR:
-            return TILEG_SP_ARMATAUR;
         case SP_DEMIGOD:
             return TILEG_SP_DEMIGOD;
         case SP_SPRIGGAN:
@@ -4218,8 +5213,6 @@ static tileidx_t _tileidx_player_species_base(const species_type species)
             return TILEG_SP_MINOTAUR;
         case SP_DEMONSPAWN:
             return TILEG_SP_DEMONSPAWN;
-        case SP_GHOUL:
-            return TILEG_SP_GHOUL;
         case SP_TENGU:
 #if TAG_MAJOR_VERSION == 34
         case SP_MAYFLYTAUR:
@@ -4227,8 +5220,6 @@ static tileidx_t _tileidx_player_species_base(const species_type species)
             return TILEG_SP_TENGU;
         case SP_MERFOLK:
             return TILEG_SP_MERFOLK;
-        case SP_VAMPIRE:
-            return TILEG_SP_VAMPIRE;
         case SP_FELID:
             return TILEG_SP_FELID;
         case SP_OCTOPODE:
@@ -4251,6 +5242,12 @@ static tileidx_t _tileidx_player_species_base(const species_type species)
 #endif
         case SP_COGLIN:
             return TILEG_SP_COGLIN;
+        case SP_POLTERGEIST:
+            return TILEG_SP_POLTERGEIST;
+        case SP_REVENANT:
+            return TILEG_SP_REVENANT;
+        case SP_GALE_CENTAUR:
+            return TILEG_SP_GALE_CENTAUR;
         default:
             return TILEP_ERROR;
     }
@@ -4270,7 +5267,7 @@ tileidx_t tileidx_player_job(const job_type job, bool recommended)
 
 tileidx_t tileidx_known_brand(const item_def &item)
 {
-    if (!item_type_known(item))
+    if (!item.is_identified())
         return 0;
 
     switch (item.base_type)
@@ -4278,7 +5275,15 @@ tileidx_t tileidx_known_brand(const item_def &item)
     case OBJ_WEAPONS:
         {
             const int brand = get_weapon_brand(item);
-            if (brand != SPWPN_NORMAL)
+            // XXX HACK: The weapon enums list is a scattered mess of removed
+            // brands presuming a messy false fixed order, and bleeds into
+            // missile brands otherwise. Maybe this should just be a full
+            // switch case fix-up instead.
+            if (brand == SPWPN_ACID)
+                return TILE_BRAND_ACID;
+            else if (brand == SPWPN_FOUL_FLAME)
+                return TILE_BRAND_FOUL_FLAME;
+            else if (brand != SPWPN_NORMAL)
                 return TILE_BRAND_WEP_FIRST + get_weapon_brand(item) - 1;
             break;
         }
@@ -4313,10 +5318,11 @@ tileidx_t tileidx_known_brand(const item_def &item)
             return TILE_BRAND_PENETRATION;
 #endif
         case SPMSL_DISPERSAL:
+        case SPMSL_DISJUNCTION:
             return TILE_BRAND_DISPERSAL;
+#if TAG_MAJOR_VERSION == 34
         case SPMSL_EXPLODING:
             return TILE_BRAND_EXPLOSION;
-#if TAG_MAJOR_VERSION == 34
         case SPMSL_CONFUSION:
             return TILE_BRAND_CONFUSION;
         case SPMSL_PARALYSIS:
@@ -4352,7 +5358,7 @@ tileidx_t tileidx_known_brand(const item_def &item)
 }
 
 #ifdef USE_TILE
-tileidx_t tileidx_unseen_flag(const coord_def &gc)
+tile_flag_t tileidx_unseen_flag(const coord_def &gc)
 {
     if (!map_bounds(gc))
         return TILE_FLAG_UNSEEN;
@@ -4374,11 +5380,6 @@ int enchant_to_int(const item_def &item)
     if (is_random_artefact(item))
         return 4;
 
-    // Dragon scales and troll hides can't have egos.
-    // Only apply their special tiles to randarts.
-    if (armour_is_hide(item))
-        return 0;
-
     switch (item.flags & ISFLAG_COSMETIC_MASK)
     {
         default:
@@ -4392,115 +5393,75 @@ int enchant_to_int(const item_def &item)
     }
 }
 
-tileidx_t tileidx_enchant_equ(const item_def &item, tileidx_t tile, bool player)
+
+
+tileidx_t tileidx_enchant_equ(const item_def &item, tileidx_t tile)
 {
-    static const int etable[5][5] =
-    {
-      {0, 0, 0, 0, 0},  // all variants look the same
-      {0, 1, 1, 1, 1},  // normal, ego/randart
-      {0, 1, 1, 1, 2},  // normal, ego, randart
-      {0, 1, 1, 2, 3},  // normal, ego (shiny/runed), ego (glowing), randart
-      {0, 1, 2, 3, 4}   // normal, shiny, runed, glowing, randart
-    };
-
     const int etype = enchant_to_int(item);
+    const bool is_player_tile = tile >= TILE_MAIN_MAX;
 
-    // XXX: only helmets, hats, orbs, robes and boots have variants, but it would be nice
-    // if this weren't hardcoded.
+    if (is_unrandom_artefact(item))
+    {
+        int unrand_index = find_unrandart_index(item);
+        if (is_player_tile)
+        {
+            const tileidx_t unrand_tile = unrandart_to_doll_tile(unrand_index);
+            if (unrand_tile)
+                return unrand_tile;
+        }
+        else
+        {
+            const tileidx_t unrand_tile = unrandart_to_tile(unrand_index);
+            return unrand_tile ? unrand_tile : tileidx_t{TILE_TODO};
+        }
+    }
+
     if (tile == TILE_THELM_HAT)
     {
         switch (etype)
         {
-            case 1:
-            case 2:
-            case 3:
-                tile = _modrng(item.rnd, TILE_THELM_HAT_EGO_FIRST, TILE_THELM_HAT_EGO_LAST);
-                break;
-            case 4:
-                if (item.rnd % 2 && december_holidays())
-                    tile = TILE_THELM_HAT_SANTA;
-                else
-                    tile = _modrng(item.rnd, TILE_THELM_HAT_ART_FIRST, TILE_THELM_HAT_ART_LAST);
-                break;
-            default:
-                tile = _modrng(item.rnd, TILE_THELM_HAT_FIRST, TILE_THELM_HAT_LAST);
+        case 1:
+        case 2:
+        case 3:
+            if (item.rnd % 2 && today_is_serious())
+                tile = TILE_THELM_HAT_APRIL1;
+            break;
+        case 4:
+            if (item.rnd % 2 && december_holidays())
+                tile = TILE_THELM_HAT_SANTA;
+            else if (item.rnd % 2 && today_is_serious())
+                tile = (item.rnd % 3) ? TILE_THELM_CAP_JESTER : TILE_THELM_HAT_APRIL2;
+            break;
         }
     }
-
-    if (tile == TILE_THELM_HELM)
+    else if (tile == TILE_ARM_BOOTS)
     {
         switch (etype)
         {
-            case 1:
-            case 2:
-            case 3:
-                tile = _modrng(item.rnd, TILE_THELM_EGO_FIRST, TILE_THELM_EGO_LAST);
-                break;
-            case 4:
-                tile = _modrng(item.rnd, TILE_THELM_ART_FIRST, TILE_THELM_ART_LAST);
-                break;
-            default:
-                tile = _modrng(item.rnd, TILE_THELM_FIRST, TILE_THELM_LAST);
+        case 1:
+        case 2:
+        case 3:
+            if (item.rnd % 2 && today_is_serious())
+                tile = (item.rnd % 3) ? TILE_ARM_BOOTS_APRIL1 : TILE_ARM_BOOTS_APRIL2;
+            break;
         }
-        return tile;
     }
 
-    if (tile == TILE_ARM_ORB && etype == 4)
-        return _modrng(item.rnd, TILE_ARM_ORB_ART_FIRST, TILE_ARM_ORB_ART_LAST);
-
-    if (tile == TILE_ARM_ROBE)
+    if (is_player_tile)
     {
-        switch (etype)
-        {
-            case 1:
-            case 2:
-            case 3:
-                tile = _modrng(item.rnd, TILE_ARM_ROBE_EGO_FIRST, TILE_ARM_ROBE_EGO_LAST);
-                break;
-            case 4:
-                tile = _modrng(item.rnd, TILE_ARM_ROBE_ART_FIRST, TILE_ARM_ROBE_ART_LAST);
-                break;
-            default:
-                tile = _modrng(item.rnd, TILE_ARM_ROBE_FIRST, TILE_ARM_ROBE_LAST);
-        }
-        return tile;
+        tile = tile_player_enchanted(tile, etype);
+        return tile + item.rnd % tile_player_count(tile);
     }
-
-    if (tile == TILE_ARM_BOOTS)
-    {
-        switch (etype)
-        {
-            case 1:
-            case 2:
-            case 3:
-                tile = _modrng(item.rnd, TILE_ARM_BOOTS_EGO_FIRST, TILE_ARM_BOOTS_EGO_LAST);
-                break;
-            case 4:
-                tile = _modrng(item.rnd, TILE_ARM_BOOTS_ART_FIRST, TILE_ARM_BOOTS_ART_LAST);
-                break;
-            default:
-                tile = _modrng(item.rnd, TILE_ARM_BOOTS_FIRST, TILE_ARM_BOOTS_LAST);
-        }
-        return tile;
-    }
-
-    int idx;
-    if (player)
-        idx = tile_player_count(tile) - 1;
-    else
-        idx = tile_main_count(tile) - 1;
-    ASSERT(idx < 5);
-
-    tile += etable[idx][etype];
-
-    return tile;
+    tile = tile_main_enchanted(tile, etype);
+    return tile + item.rnd % tile_main_count(tile);
 }
 
 #ifdef USE_TILE
-string tile_debug_string(tileidx_t fg, tileidx_t bg, char prefix)
+string tile_debug_string(tile_with_flags_t fg, tile_with_flags_t bg,
+                         char prefix)
 {
-    tileidx_t fg_idx = fg & TILE_FLAG_MASK;
-    tileidx_t bg_idx = bg & TILE_FLAG_MASK;
+    tileidx_t fg_idx = fg.tile();
+    tileidx_t bg_idx = bg.tile();
 
     string fg_name;
     if (fg_idx < TILE_FLOOR_MAX)
@@ -4542,15 +5503,15 @@ string tile_debug_string(tileidx_t fg, tileidx_t bg, char prefix)
     }
 
     string tile_string = make_stringf(
-        "%cFG: %4" PRIu64" | 0x%8" PRIx64" (%s)\n"
-        "%cBG: %4" PRIu64" | 0x%8" PRIx64" (%s)\n",
+        "%cFG: %4u | 0x%8llu (%s)\n"
+        "%cBG: %4u | 0x%8llu (%s)\n",
         prefix,
-        fg_idx,
-        fg & ~TILE_FLAG_MASK,
+        (unsigned)fg_idx,
+        (unsigned long long)fg.flags(),
         fg_name.c_str(),
         prefix,
-        bg_idx,
-        bg & ~TILE_FLAG_MASK,
+        (unsigned)bg_idx,
+        (unsigned long long)bg.flags(),
         tile_dngn_name(bg_idx));
 
     return tile_string;
@@ -4609,4 +5570,118 @@ void tile_init_props(monster* mon)
         return;
 
     mon->props[TILE_NUM_KEY] = short(random2(256));
+}
+
+static tileidx_t _parchment_overlays[NUM_SPELLS][2];
+static colour_t _parchment_colours[NUM_SPELLS];
+
+static colour_t _school_to_colour(spschool school)
+{
+    switch (school)
+    {
+        case spschool::fire:            return LIGHTRED;
+        case spschool::ice:             return LIGHTBLUE;
+        case spschool::air:             return LIGHTCYAN;
+        case spschool::earth:           return BROWN;
+        case spschool::conjuration:     return LIGHTMAGENTA;
+        case spschool::translocation:   return MAGENTA;
+        case spschool::alchemy:         return LIGHTGREEN;
+        case spschool::necromancy:      return GREEN;
+        case spschool::forgecraft:      return YELLOW;
+        case spschool::summoning:       return RED;
+        case spschool::hexes:           return BLUE;
+        default:                        return CYAN;
+    }
+}
+
+static int _school_to_index(spschool school)
+{
+    const int max = static_cast<int>(spschool::LAST_SCHOOL);
+    int val = static_cast<int>(school);
+    for (int i = 1; 1 << i <= max; ++i)
+        if (val >> i == 1)
+            return i;
+
+    return 0;
+}
+
+// Initialize which tile overlays and console colours are used for parchments of
+// each player spell. (ie: colouring them according to their spell schools.)
+void init_parchment_overlays()
+{
+    for (int i = 0; i < NUM_SPELLS; ++i)
+    {
+        _parchment_overlays[i][0] = 0;
+        _parchment_overlays[i][1] = 0;
+
+        const spell_type spell = static_cast<spell_type>(i);
+
+        if (!is_player_book_spell(spell))
+            continue;
+
+        spschool school1 = spschool::none;
+        spschool school2 = spschool::none;
+
+        for (const auto school_flag : spschools_type::range())
+        {
+            if (!spell_typematch(spell, school_flag))
+                continue;
+
+            if (school1 == spschool::none)
+                school1 = school_flag;
+            else if (school2 == spschool::none)
+                school2 = school_flag;
+            // For 3+ school spells, 'randomize' which pair we use.
+            else if (i % 2 == 1)
+                school1 = school_flag;
+            else
+                school2 = school_flag;
+        }
+
+        if (school1 == school2 || school2 == spschool::none)
+            _parchment_overlays[i][0] = TILE_PARCHMENT_SINGLE_FIRST + _school_to_index(school1);
+        else
+        {
+            _parchment_overlays[i][0] = TILE_PARCHMENT_LEFT_FIRST + _school_to_index(school1);
+            _parchment_overlays[i][1] = TILE_PARCHMENT_RIGHT_FIRST + _school_to_index(school2);
+        }
+
+        // Use high level overlays for high level spells.
+        // XXX: (This depends specifically on tile enum offsets, and will need changing
+        //       if they ever do.)
+        if (spell_difficulty(spell) >= 8)
+        {
+            if (_parchment_overlays[i][0] > 0)
+                _parchment_overlays[i][0] += 11;
+            if (_parchment_overlays[i][1] > 0)
+                _parchment_overlays[i][1] += 11;
+        }
+
+
+        _parchment_colours[i] = _school_to_colour(school1);
+    }
+}
+
+tileidx_t tileidx_parchment_overlay(int spell, int index)
+{
+    ASSERT(spell < NUM_SPELLS && index < 2);
+    return _parchment_overlays[spell][index];
+}
+
+colour_t parchment_colour(spell_type spell)
+{
+    return _parchment_colours[spell];
+}
+
+tileidx_t tileidx_monster_phase_shift(monster_type type)
+{
+    switch (type)
+    {
+        case MONS_DRACONIAN_KNIGHT:     return TILEP_MONS_DRACONIAN_KNIGHT_PHASED;
+        case MONS_OGRE_MAGE:            return TILEP_MONS_OGRE_MAGE_PHASED;
+        case MONS_EROLCHA:              return TILEP_MONS_EROLCHA_PHASED;
+        case MONS_DEEP_ELF_KNIGHT:      return TILEP_MONS_DEEP_ELF_KNIGHT_PHASED;
+        case MONS_ABYSSAL_ACOLYTE:      return TILEP_MONS_ABYSSAL_ACOLYTE_PHASED;
+        default:                        return 0;
+    }
 }

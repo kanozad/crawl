@@ -68,6 +68,12 @@ enum NOTE_TYPES
     NOTE_GAIN_LIFE,             /* needs: lives left */
     NOTE_LOSE_LIFE,             /* needs: lives left */
     NOTE_FLED_CHALLENGE,
+    NOTE_INFERNAL_MARK,         /* needs: name of mark accepted (string) */
+    NOTE_VEXED,
+    NOTE_GET_BANE,              /* needs: bane type, reason (string) */
+    NOTE_LOSE_BANE,             /* needs: bane_type */
+    NOTE_TESSERACT_ACTIVATED,
+    NOTE_START_SKILL,           /* needs: skill id, level */
     NOTE_NUM_TYPES
 };
 
@@ -101,6 +107,9 @@ void take_note(const Note& note, bool force = false);
 void save_notes(writer&);
 void load_notes(reader&);
 void make_user_note();
+
+bool is_highest_skill(int skill);
+bool is_noteworthy_hp(int hp, int maxhp);
 
 /**
  * Disable notes in a dynamic scope. Restores the original note status when

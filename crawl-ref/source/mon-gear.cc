@@ -21,8 +21,10 @@
 #include "misc.h" // december_holidays
 #include "mon-place.h"
 #include "mpr.h"
+#include "randbook.h"
 #include "religion.h" // upgrade_hepliaklqana_weapon
 #include "state.h"
+#include "stringutil.h"
 #include "tag-version.h"
 #include "tilepick.h"
 #include "unwind.h"
@@ -129,6 +131,9 @@ static talisman_type _talisman_for(monster_type mtyp)
         if (coinflip())
             return TALISMAN_DEATH;
         break;
+    case MONS_JORY:
+        if (coinflip())
+            return TALISMAN_VAMPIRE;
     default:
         break;
     }
@@ -332,13 +337,20 @@ int make_mons_weapon(monster_type type, int level, bool melee_only)
         { WPN_SHORT_SWORD,      1 },
         { WPN_RAPIER,           1 },
         { WPN_DAGGER,           1 }, };
+    static const weapon_list OCCULT_WEAPONS =
+    {   { WPN_DAGGER,           4 },
+        { WPN_WHIP,             2 },
+        { WPN_ATHAME,           1 }, };
+    static const weapon_list RITUAL_WEAPONS =
+    {   { WPN_DAGGER,           4 },
+        { WPN_ATHAME,           1 }, };
     static const weapon_list DRAC_MAGE_WEAPONS = // XXX: merge with DE? ^
     {   { WPN_LONG_SWORD,       2 },
         { WPN_SHORT_SWORD,      1 },
         { WPN_RAPIER,           1 },
         { WPN_DAGGER,           1 },
         { WPN_WHIP,             1 }, };
-    static const weapon_list NAGA_WEAPONS = // total 120
+    static const weapon_list NAGA_WEAPONS = // total 124
     {   { WPN_LONG_SWORD,       10 },
         { WPN_SHORT_SWORD,      10 },
         { WPN_SCIMITAR,         10 },
@@ -351,19 +363,21 @@ int make_mons_weapon(monster_type type, int level, bool melee_only)
         { WPN_TRIDENT,          10 },
         { WPN_WAR_AXE,          9 },
         { WPN_FLAIL,            9 },
+        { WPN_PARTISAN,         2 },
         { WPN_BROAD_AXE,        1 },
         { WPN_MORNINGSTAR,      1 }, };
     static const weapon_list ORC_KNIGHT_WEAPONS =
-    {   { WPN_GREAT_SWORD,      4 },
-        { WPN_LONG_SWORD,       4 },
-        { WPN_BATTLEAXE,        4 },
-        { WPN_WAR_AXE,          4 },
-        { WPN_GREAT_MACE,       3 },
-        { WPN_DIRE_FLAIL,       2 },
-        { WPN_BARDICHE,         1 },
-        { WPN_GLAIVE,           1 },
-        { WPN_BROAD_AXE,        1 },
-        { WPN_HALBERD,          1 }, };
+    {   { WPN_GREAT_SWORD,      8 },
+        { WPN_LONG_SWORD,       8 },
+        { WPN_BATTLEAXE,        8 },
+        { WPN_WAR_AXE,          8 },
+        { WPN_GREAT_MACE,       6 },
+        { WPN_DIRE_FLAIL,       4 },
+        { WPN_BARDICHE,         2 },
+        { WPN_GLAIVE,           2 },
+        { WPN_BROAD_AXE,        2 },
+        { WPN_HALBERD,          2 },
+        { WPN_PARTISAN,         1 }, };
     static const mon_weapon_spec ORC_KNIGHT_WSPEC =
         { ORC_KNIGHT_WEAPONS, {4, 1, 3} };
     static const mon_weapon_spec ORC_WARLORD_WSPEC =
@@ -396,6 +410,15 @@ int make_mons_weapon(monster_type type, int level, bool melee_only)
         { WPN_LONG_SWORD,       1 } },
       { 1, 2, 5 },
       { { SPWPN_HOLY_WRATH,     1 } } };
+    static const mon_weapon_spec DE_VILE_MAGE_WEAPONS =
+    { { { WPN_SCIMITAR,         2 },
+        { WPN_FALCHION,         1 },
+        { WPN_RAPIER,           1 },
+        { WPN_ATHAME,           1 }, },
+      { 1, 0, 4 },
+      { { SPWPN_FLAMING,        1 },
+        { SPWPN_FREEZING,       1 },
+        { NUM_SPECIAL_WEAPONS,  3 } } };
     static const vector<pair<brand_type, int>> HELL_KNIGHT_BRANDS = // sum 45
     {   { SPWPN_FLAMING,        13 },
         { SPWPN_DRAINING,       4 },
@@ -416,7 +439,7 @@ int make_mons_weapon(monster_type type, int level, bool melee_only)
         { WPN_BROAD_AXE,        9 },
         { WPN_DOUBLE_SWORD,     10 },
         { WPN_EVENINGSTAR,      13 },
-        { WPN_DEMON_TRIDENT,    14 }, };
+        { WPN_PARTISAN,         15 }, };
     static const weapon_list SP_DEFENDER_WEAPONS =
     {   { WPN_LAJATANG,         1 },
         { WPN_QUICK_BLADE,      1 },
@@ -429,7 +452,8 @@ int make_mons_weapon(monster_type type, int level, bool melee_only)
         { WPN_DIRE_FLAIL,       3 },
         { WPN_DEMON_WHIP,       2 },
         { WPN_GLAIVE,           3 },
-        { WPN_DEMON_TRIDENT,    2 } };
+        { WPN_DEMON_TRIDENT,    2 },
+        { WPN_ATHAME,           3 } };
     static const weapon_list GARGOYLE_WEAPONS =
     {   { WPN_MACE,             15 },
         { WPN_FLAIL,            10 },
@@ -450,6 +474,15 @@ int make_mons_weapon(monster_type type, int level, bool melee_only)
         { MONS_GOBLIN,                  { GOBLIN_WEAPONS } },
         { MONS_JESSICA,                 { GOBLIN_WEAPONS } },
         { MONS_IJYB,                    { GOBLIN_WEAPONS } },
+        { MONS_SPROZZ,
+            { { { WPN_SPEAR,            8 },
+                { WPN_TRIDENT,          3 },
+                { WPN_DAGGER,           6 },
+                { WPN_SHORT_SWORD,      6 },
+                { WPN_FALCHION,         6 },
+                { WPN_MACE,             9 },
+                { WPN_HAND_AXE,         5 },
+            } } },
         { MONS_WIGHT,
             { { { WPN_MORNINGSTAR,      4 },
                 { WPN_DIRE_FLAIL,       4 },
@@ -473,14 +506,19 @@ int make_mons_weapon(monster_type type, int level, bool melee_only)
                 { WPN_FLAIL,            2 },
         }, {}, {}, 1 } },
         { MONS_DEATH_KNIGHT,
-            { { { WPN_MORNINGSTAR,      5 },
-                { WPN_GREAT_MACE,       5 },
-                { WPN_HALBERD,          5 },
+            { { { WPN_GREAT_MACE,       5 },
+                { WPN_HALBERD,          6 },
                 { WPN_GREAT_SWORD,      5 },
-                { WPN_GLAIVE,           8 },
+                { WPN_GLAIVE,           10 },
                 { WPN_BROAD_AXE,        10 },
-                { WPN_BATTLEAXE,        15 },
-        }, {2, 1, 4} } },
+                { WPN_BATTLEAXE,        16 },
+        }, {2, 1, 4}, { { SPWPN_DRAINING, 1 }, { NUM_SPECIAL_WEAPONS, 1 }, } } },
+        { MONS_FUNGAL_SHAMBLER,
+            { { { WPN_MORNINGSTAR,      4 },
+                { WPN_PARTISAN,         6 },
+                { WPN_SCIMITAR,         3 },
+                { WPN_WAR_AXE,          6 },
+            } } },
         { MONS_GNOLL,                   { GNOLL_WEAPONS } },
         { MONS_OGRE_MAGE,               { GNOLL_WEAPONS } },
         { MONS_NAGA_MAGE,               { GNOLL_WEAPONS } },
@@ -560,6 +598,9 @@ int make_mons_weapon(monster_type type, int level, bool melee_only)
                 { WPN_TRIDENT,          1 },
                 { WPN_LONG_SWORD,       1 },
         } } },
+        { MONS_NEKOMATA, {
+            { { WPN_DEMON_BLADE, 1 } },
+              { 4, 2, 4 }, { { SPWPN_FLAMING, 3 }, { SPWPN_DRAINING, 2 }, }, } },
         { MONS_DEEP_ELF_KNIGHT,         { DE_KNIGHT_WEAPONS } },
         { MONS_DEEP_ELF_HIGH_PRIEST,    { DE_KNIGHT_WEAPONS } },
         { MONS_DEEP_ELF_BLADEMASTER,
@@ -572,12 +613,12 @@ int make_mons_weapon(monster_type type, int level, bool melee_only)
                 { WPN_DAGGER,           1 },
         } } },
         { MONS_DEEP_ELF_MASTER_ARCHER, { { { WPN_LONGBOW, 1 } } } },
-        { MONS_DEEP_ELF_AIR_MAGE,       { DE_MAGE_WEAPONS } },
-        { MONS_DEEP_ELF_FIRE_MAGE,      { DE_MAGE_WEAPONS } },
+        { MONS_DEEP_ELF_ZEPHYRMANCER,   { DE_MAGE_WEAPONS } },
+        { MONS_DEEP_ELF_PYROMANCER,     { DE_MAGE_WEAPONS } },
         { MONS_DEEP_ELF_ANNIHILATOR,    { DE_MAGE_WEAPONS } },
-        { MONS_DEEP_ELF_DEATH_MAGE,     { DE_MAGE_WEAPONS } },
-        { MONS_DEEP_ELF_DEMONOLOGIST,   { DE_MAGE_WEAPONS } },
-        { MONS_DEEP_ELF_SORCERER,       { DE_MAGE_WEAPONS } },
+        { MONS_DEEP_ELF_DEATH_MAGE,     DE_VILE_MAGE_WEAPONS },
+        { MONS_DEEP_ELF_DEMONOLOGIST,   DE_VILE_MAGE_WEAPONS },
+        { MONS_DEEP_ELF_SORCERER,       DE_VILE_MAGE_WEAPONS },
         { MONS_DEEP_ELF_ELEMENTALIST,   { DE_MAGE_WEAPONS } },
         { MONS_DRACONIAN_SHIFTER,       { DRAC_MAGE_WEAPONS } },
         { MONS_DRACONIAN_SCORCHER,      { DRAC_MAGE_WEAPONS } },
@@ -596,6 +637,7 @@ int make_mons_weapon(monster_type type, int level, bool melee_only)
         { MONS_FRANCES,                 { NAGA_WEAPONS } },
         { MONS_HAROLD,                  { NAGA_WEAPONS } },
         { MONS_SKELETAL_WARRIOR,        { NAGA_WEAPONS } },
+        { MONS_DRAUGR,                  { NAGA_WEAPONS } },
         { MONS_PALE_DRACONIAN,          { NAGA_WEAPONS } },
         { MONS_RED_DRACONIAN,           { NAGA_WEAPONS } },
         { MONS_WHITE_DRACONIAN,         { NAGA_WEAPONS } },
@@ -633,6 +675,7 @@ int make_mons_weapon(monster_type type, int level, bool melee_only)
             { { { WPN_MORNINGSTAR, 1 },
                 { WPN_EVENINGSTAR, 1 },
                 { WPN_TRIDENT, 1 },
+                { WPN_PARTISAN, 1 },
                 { WPN_DEMON_TRIDENT, 1 },
         }, {}, {}, 1 } },
         { MONS_JORY,
@@ -648,6 +691,12 @@ int make_mons_weapon(monster_type type, int level, bool melee_only)
         } } },
         { MONS_IRONBOUND_CONVOKER,      { IRON_WEAPONS } },
         { MONS_IRONBOUND_PRESERVER,     { IRON_WEAPONS } },
+        { MONS_IRONBOUND_MECHANIST,
+            { { { WPN_WAR_AXE,          4 },
+                { WPN_BROAD_AXE,        1 },
+                { WPN_TRIDENT,          3 },
+                { WPN_PARTISAN,         1 },
+        } } },
         { MONS_SIGMUND, { { { WPN_HALBERD, 1 } } } },
         { MONS_REAPER, { { { WPN_HALBERD, 1 } }, {}, {}, 1 } },
         { MONS_BALRUG, { { { WPN_DEMON_WHIP, 1 } } } },
@@ -661,6 +710,12 @@ int make_mons_weapon(monster_type type, int level, bool melee_only)
             { { { WPN_DIRE_FLAIL,       9 },
                 { WPN_GREAT_MACE,       1 },
         } } },
+        { MONS_IRONBOUND_BEASTMASTER,
+            { { { WPN_WHIP,             6 },
+                { WPN_TRIDENT,          4 },
+                { WPN_DEMON_WHIP,       2 },
+                { WPN_PARTISAN,         2 },
+        } } },
         { MONS_IRONBOUND_THUNDERHULK,
             { { { WPN_DIRE_FLAIL,       9 },
                 { WPN_GREAT_MACE,       1 },
@@ -671,6 +726,12 @@ int make_mons_weapon(monster_type type, int level, bool melee_only)
         } } },
         { MONS_OGRE,                    { OGRE_WEAPONS } },
         { MONS_EROLCHA,                 { OGRE_WEAPONS } },
+        { MONS_ONI_INCARCERATOR, {
+            { { WPN_GLAIVE,             3 },
+              { WPN_BARDICHE,           1 }, },
+            { 1, 1, 3 },
+            { { SPWPN_FLAMING, 1 } }
+        } },
         { MONS_ILSUIW, {
             { { WPN_TRIDENT,            1 } },
             { 1, -1, 6, 2 },
@@ -682,6 +743,8 @@ int make_mons_weapon(monster_type type, int level, bool melee_only)
         } } },
         { MONS_MERFOLK_AQUAMANCER, { { { WPN_RAPIER, 1 } }, {}, {}, 2 } },
         { MONS_MERFOLK_JAVELINEER, { { { WPN_SPEAR, 1 } } } },
+        { MONS_GOBLIN_RIDER, { { { WPN_SPEAR, 1 } } } },
+        { MONS_GOJI, { { { WPN_SPEAR, 1 } } } },
         { MONS_SPRIGGAN_RIDER, { { { WPN_SPEAR, 1 } } } },
         { MONS_MERFOLK, { { { WPN_TRIDENT, 1 } } } },
         { MONS_MERFOLK_SIREN,
@@ -693,6 +756,16 @@ int make_mons_weapon(monster_type type, int level, bool melee_only)
                 { WPN_ARBALEST,         31 },
                 { WPN_HAND_CANNON,      1 },
         } } },
+        { MONS_KOBOLD_FLESHCRAFTER, {
+            { { WPN_DAGGER,            3 },
+              { WPN_RAPIER,            1 },
+              { WPN_SCIMITAR,          2 },
+              { WPN_DEMON_BLADE,       1 }, },
+              { 1, 1, 3 }, { { SPWPN_VENOM, 12 },
+                             { SPWPN_DRAINING, 8 },
+                             { SPWPN_PAIN, 3 },
+                             { SPWPN_CHAOS, 1 },
+                             { NUM_SPECIAL_WEAPONS, 8 }  }, } },
         { MONS_CENTAUR,
             { { { WPN_SHORTBOW,         1 },
                 { WPN_ORCBOW,           1 },
@@ -731,6 +804,16 @@ int make_mons_weapon(monster_type type, int level, bool melee_only)
             { 1, 0, 4 },
             { { SPWPN_FLAMING, 1 } },
         } },
+        { MONS_FRAVASHI,
+          // it'd be kinda weird to use trishulas considering they're from
+          // a literal opposing faith in the region.
+            { { { WPN_HALBERD,       3 },
+                { WPN_GLAIVE,        6 },
+                { WPN_PARTISAN,      5 },
+                { WPN_BARDICHE,      1 }, },
+            { 1, 1, 3 },
+            { { SPWPN_HOLY_WRATH, 1 } },
+        } },
         { MONS_SERAPH, {
             { { WPN_GREAT_SWORD,        1 } },
             { 1, 3, 8 }, // highly enchanted, we're top rank
@@ -759,9 +842,9 @@ int make_mons_weapon(monster_type type, int level, bool melee_only)
             { { { WPN_SCIMITAR,         12 },
                 { WPN_LONG_SWORD,       10 },
                 { WPN_BROAD_AXE,        9 },
+                { WPN_PARTISAN,         9 },
                 { WPN_EVENINGSTAR,      7 },
                 { WPN_DOUBLE_SWORD,     7 },
-                { WPN_DEMON_TRIDENT,    7 },
                 { WPN_WAR_AXE,          3 },
         } } },
         { MONS_HELL_KNIGHT,
@@ -776,6 +859,7 @@ int make_mons_weapon(monster_type type, int level, bool melee_only)
                 { WPN_LONG_SWORD,       1 },
                 { WPN_SCIMITAR,         1 },
                 { WPN_GREAT_SWORD,      1 },
+                { WPN_PARTISAN,         1 },
                 { WPN_BROAD_AXE,        1 }, },
               { 1, 0, 5 },
               HELL_KNIGHT_BRANDS
@@ -784,9 +868,10 @@ int make_mons_weapon(monster_type type, int level, bool melee_only)
             { { { WPN_HALBERD,          1 },
                 { WPN_GLAIVE,           1 },
                 { WPN_WAR_AXE,          1 },
-                { WPN_MORNINGSTAR,       1 },
+                { WPN_MORNINGSTAR,      1 },
                 { WPN_LONG_SWORD,       1 },
                 { WPN_SCIMITAR,         1 },
+                { WPN_PARTISAN,         1 },
                 { WPN_BROAD_AXE,        1 }, },
               { },
               HELL_KNIGHT_BRANDS
@@ -803,6 +888,7 @@ int make_mons_weapon(monster_type type, int level, bool melee_only)
                 { WPN_LONG_SWORD,       1 },
                 { WPN_SCIMITAR,         1 },
                 { WPN_GREAT_SWORD,      1 },
+                { WPN_PARTISAN,         1 },
                 { WPN_BROAD_AXE,        1 }, },
               { 1, 0, 5 },
               HELL_KNIGHT_BRANDS
@@ -815,6 +901,7 @@ int make_mons_weapon(monster_type type, int level, bool melee_only)
                 { WPN_DEMON_TRIDENT,        2 },
                 { WPN_DOUBLE_SWORD,         1 },
                 { WPN_BROAD_AXE,            2 },
+                { WPN_PARTISAN,             1 },
                 { WPN_EVENINGSTAR,          2 },
         } } },
         { MONS_FIRE_GIANT, {
@@ -825,23 +912,23 @@ int make_mons_weapon(monster_type type, int level, bool melee_only)
             { { WPN_BATTLEAXE,          1 } }, {},
             { { SPWPN_FREEZING, 1 } },
         } },
+        { MONS_BURIAL_ACOLYTE,          { OCCULT_WEAPONS } },
+        { MONS_NECROMANCER,             { OCCULT_WEAPONS } },
+        { MONS_OCCULTIST,               { OCCULT_WEAPONS } },
+        { MONS_KOBOLD_DEMONOLOGIST,     { OCCULT_WEAPONS } },
+        { MONS_ABYSSAL_ACOLYTE,         { OCCULT_WEAPONS } },
+        { MONS_JOSEPHINE,               { RITUAL_WEAPONS } },
+        { MONS_NERGALLE,                { RITUAL_WEAPONS } },
+        { MONS_ORC_SORCERER,
+            { { { WPN_DAGGER,               9 },
+                { WPN_ATHAME,               1 },
+        } } },
         { MONS_CACTUS_GIANT,    { { { WPN_GIANT_SPIKED_CLUB, 1 } } } },
         { MONS_ORC_WIZARD,      { { { WPN_DAGGER, 1 } } } },
-        { MONS_ORC_SORCERER,    { { { WPN_DAGGER, 1 } } } },
-        { MONS_NERGALLE,        { { { WPN_DAGGER, 1 } } } },
         { MONS_DOWAN,           { { { WPN_DAGGER, 1 } } } },
-        { MONS_BURIAL_ACOLYTE,  { { { WPN_DAGGER, 1 } } } },
-        { MONS_KOBOLD_DEMONOLOGIST, { { { WPN_DAGGER, 1 } } } },
-        { MONS_NECROMANCER,      { { { WPN_DAGGER, 1 } } } },
+        { MONS_KOBOLD_GEOMANCER, { { { WPN_DAGGER, 1 } } } },
         { MONS_ARCANIST,         { { { WPN_DAGGER, 1 } } } },
-        { MONS_OCCULTIST,        { { { WPN_DAGGER, 1 } } } },
-        { MONS_JOSEPHINE,        { { { WPN_DAGGER, 1 } } } },
-        { MONS_PSYCHE, {
-            { { WPN_DAGGER,             1 }, },
-            { 1, 0, 4 },
-            { { SPWPN_CHAOS, 3 },
-              { SPWPN_DISTORTION, 1 } },
-        } },
+        { MONS_CASSANDRA,        { { { WPN_DAGGER, 1 } } } },
         { MONS_AGNES,       { { { WPN_LAJATANG, 1 } } } },
         { MONS_SONJA, {
             { { WPN_DAGGER,             1 },
@@ -864,9 +951,10 @@ int make_mons_weapon(monster_type type, int level, bool melee_only)
             { { SPWPN_ELECTROCUTION, 1 } },
         } },
         { MONS_SALAMANDER_MYSTIC,
-            { { { WPN_QUARTERSTAFF,     10 },
+            { { { WPN_QUARTERSTAFF,     9 },
                 { WPN_DAGGER,           5 },
                 { WPN_SCIMITAR,         2 },
+                { WPN_ATHAME,           1 },
         } } },
         { MONS_SPRIGGAN,
             { { { WPN_DAGGER,           1 },
@@ -884,7 +972,7 @@ int make_mons_weapon(monster_type type, int level, bool melee_only)
               { NUM_SPECIAL_WEAPONS, 3 } },
         } },
         { MONS_SPRIGGAN_DEFENDER, { SP_DEFENDER_WEAPONS, {}, {}, 1 } },
-        { MONS_THE_ENCHANTRESS, { SP_DEFENDER_WEAPONS, {}, {}, 1 } },
+        { MONS_ENCHANTRESS, { SP_DEFENDER_WEAPONS, {}, {}, 1 } },
         { MONS_HELLBINDER, { { { WPN_DEMON_BLADE, 1 } } } },
         { MONS_IGNACIO, {
             { { WPN_EXECUTIONERS_AXE, 1 } },
@@ -915,13 +1003,15 @@ int make_mons_weapon(monster_type type, int level, bool melee_only)
               { WPN_EXECUTIONERS_AXE,   1 },
               { WPN_BARDICHE,           1 },
               { WPN_EVENINGSTAR,        1 },
+              { WPN_PARTISAN,           1 },
               { WPN_LAJATANG,           1 },
             }, { 1, 2, 5 },
         } },
         { MONS_DEMONSPAWN_CORRUPTER,   { DS_WEAPONS } },
-        { MONS_DEMONSPAWN_BLACK_SUN,   { DS_WEAPONS } },
+        { MONS_DEMONSPAWN_SOUL_SCHOLAR,   { DS_WEAPONS } },
         { MONS_DEMONSPAWN_BLOOD_SAINT, {
-            { { WPN_DAGGER,             4 },
+            { { WPN_DAGGER,             3 },
+              { WPN_ATHAME,             1 },
               { WPN_QUARTERSTAFF,       1 } },
         } },
         { MONS_DEMONSPAWN_WARMONGER, {
@@ -934,6 +1024,7 @@ int make_mons_weapon(monster_type type, int level, bool melee_only)
               { WPN_DIRE_FLAIL,         5 },
               { WPN_GREAT_MACE,         2 },
               { WPN_GLAIVE,             5 },
+              { WPN_PARTISAN,           4 },
               { WPN_BARDICHE,           2 },
               { WPN_LAJATANG,           1 }, },
            {}, {}, 1,
@@ -976,6 +1067,10 @@ int make_mons_weapon(monster_type type, int level, bool melee_only)
               { SPWPN_CHAOS,           1 }, },
         } },
         { MONS_CERULEAN_IMP,  { { { WPN_SPEAR, 1 } }, {}, { { SPWPN_NORMAL, 1 } } } },
+        { MONS_BOREAS,
+            { { { WPN_SCIMITAR,         10 },
+                { WPN_MORNINGSTAR,      20 },
+        } } },
     };
 
     static const weapon_list ORC_KNIGHT_BOWS =
@@ -1028,9 +1123,17 @@ int make_mons_weapon(monster_type type, int level, bool melee_only)
             { { WPN_HALBERD,                    5 },
               { WPN_TRIDENT,                    5 },
               { WPN_SPEAR,                      3 },
-              { WPN_GLAIVE,                     2 },
+              { WPN_PARTISAN,                   2 },
               { WPN_SHORTBOW,                   5 }, },
             { 4, 0, 4 },
+        } },
+        { MONS_NEKOMATA,
+            { { { WPN_SLING,                    9 },
+                { WPN_ARBALEST,                 9 },
+                { WPN_HAND_CANNON,              1 }, },
+              { 4, 2, 4 },
+              { { SPWPN_FLAMING,                3 },
+                { SPWPN_DRAINING,               2 }, },
         } },
         { MONS_DEMONSPAWN_WARMONGER, {
             { { WPN_LONGBOW,                    10 }, // total 60
@@ -1086,6 +1189,20 @@ int make_mons_weapon(monster_type type, int level, bool melee_only)
         }
         break;
 
+    case MONS_GOBLIN_RIDER:
+        if (coinflip())
+            level = ISPEC_GOOD_ITEM;
+        break;
+
+    case MONS_GOJI:
+        level = ISPEC_GOOD_ITEM;
+        break;
+
+    case MONS_FUNGAL_SHAMBLER:
+        if (one_chance_in(4))
+            level = ISPEC_GOOD_ITEM;
+        break;
+
     case MONS_GNOLL:
         if (!level && item.is_type(OBJ_WEAPONS, WPN_HALBERD))
             item.sub_type = WPN_CLUB;
@@ -1115,7 +1232,6 @@ int make_mons_weapon(monster_type type, int level, bool melee_only)
             item.sub_type = WPN_QUARTERSTAFF;
             set_item_ego_type(item, OBJ_WEAPONS, SPWPN_HEAVY);
         }
-        item.flags |= ISFLAG_KNOW_TYPE;
         break;
 
     case MONS_CYCLOPS:
@@ -1136,6 +1252,29 @@ int make_mons_weapon(monster_type type, int level, bool melee_only)
     case MONS_WAR_GARGOYLE:
         if (one_chance_in(3))
             level = ISPEC_GOOD_ITEM;
+        break;
+
+    case MONS_HERALD_OF_THE_ABYSS:
+    {
+        force_item = true;
+        item.base_type = OBJ_WEAPONS;
+        item.plus += 1 + random2(4);
+        item.sub_type = random_choose_weighted(8, WPN_ATHAME,
+                                               6, WPN_DEMON_WHIP,
+                                               5, WPN_QUARTERSTAFF,
+                                               3, WPN_DEMON_BLADE);
+        // Distortion brands in the Abyss to pull players deeper in,
+        // other brands for Zigs and e.g. Pan, Zot guest vaults.
+        const auto special = get_special_brand_for(static_cast<weapon_type>(item.sub_type));
+        const auto ego = random_choose_weighted(6, SPWPN_DRAINING,
+                                                3, SPWPN_CHAOS,
+                                                1, special);
+
+        if (player_in_branch(BRANCH_ABYSS) && x_chance_in_y(9, 10))
+            set_item_ego_type(item, OBJ_WEAPONS, SPWPN_DISTORTION);
+        else
+            set_item_ego_type(item, OBJ_WEAPONS, ego);
+    }
         break;
 
     case MONS_MERFOLK:
@@ -1179,17 +1318,22 @@ int make_mons_weapon(monster_type type, int level, bool melee_only)
             item.sub_type = WPN_QUARTERSTAFF;
             set_item_ego_type(item, OBJ_WEAPONS, SPWPN_FREEZING);
         }
-        item.flags |= ISFLAG_KNOW_TYPE;
         break;
 
     case MONS_NIKOLA:
         if (one_chance_in(100) && !get_unique_item_status(UNRAND_ARC_BLADE))
+        {
             make_item_unrandart(item, UNRAND_ARC_BLADE);
+            force_item = true;
+        }
         break;
 
     case MONS_AMAEMON:
         if (one_chance_in(100) && !get_unique_item_status(UNRAND_SNAKEBITE))
+        {
             make_item_unrandart(item, UNRAND_SNAKEBITE);
+            force_item = true;
+        }
         break;
 
     case MONS_XAKKRIXIS:
@@ -1207,7 +1351,6 @@ int make_mons_weapon(monster_type type, int level, bool melee_only)
         force_item = true;
         item.base_type = OBJ_STAVES;
         item.sub_type = STAFF_ALCHEMY;
-        item.flags    |= ISFLAG_KNOW_TYPE;
         if (one_chance_in(100) && !get_unique_item_status(UNRAND_OLGREB))
             make_item_unrandart(item, UNRAND_OLGREB);
         break;
@@ -1239,7 +1382,7 @@ int make_mons_weapon(monster_type type, int level, bool melee_only)
         }
         break;
 
-    case MONS_THE_ENCHANTRESS:
+    case MONS_ENCHANTRESS:
         if (one_chance_in(6))
         {
             force_item = true;
@@ -1266,7 +1409,8 @@ int make_mons_weapon(monster_type type, int level, bool melee_only)
         }
         break;
 
-        // As a violent thug, Throatcutter suits Terence perfectly.
+    // As someone who's learned the hard way that many have no honour in war,
+    // Throatcutter suits Terence perfectly.
     case MONS_TERENCE:
         if (one_chance_in(100) && !get_unique_item_status(UNRAND_THROATCUTTER))
         {
@@ -1276,7 +1420,10 @@ int make_mons_weapon(monster_type type, int level, bool melee_only)
         break;
     case MONS_GRUNN:
         if (one_chance_in(100) && !get_unique_item_status(UNRAND_CURSES))
+        {
             make_item_unrandart(item, UNRAND_CURSES);
+            force_item = true;
+        }
         break;
 
     case MONS_SIGMUND:
@@ -1294,8 +1441,17 @@ int make_mons_weapon(monster_type type, int level, bool melee_only)
         }
         break;
 
+    case MONS_CRAZY_YIUF:
+        if (today_is_serious())
+        {
+            int staff_num = random_range(1, 2);
+            floor_tile  = make_stringf("wpn_april_staff%d", staff_num);
+            equip_tile  = make_stringf("april_staff%d", staff_num);
+        }
+        break;
+
     case MONS_ANCESTOR_HEXER:
-    case MONS_ANCESTOR_BATTLEMAGE:
+    case MONS_ANCESTOR_ELEMENTALIST:
     case MONS_ANCESTOR_KNIGHT:
         force_item = true;
         upgrade_hepliaklqana_weapon(type, item);
@@ -1325,7 +1481,7 @@ int make_mons_weapon(monster_type type, int level, bool melee_only)
     // and subtype and create a new item. - bwr
     const int thing_created =
         ((force_item) ? get_mitm_slot() : items(false, xitc, xitt, level,
-                                                item.brand, NO_AGENT,
+                                                item.brand, NO_AGENT, false,
                                                 custom_name));
 
     if (thing_created == NON_ITEM)
@@ -1341,7 +1497,7 @@ int make_mons_weapon(monster_type type, int level, bool melee_only)
     item_def &i = env.item[thing_created];
     if (melee_only && (i.base_type != OBJ_WEAPONS || is_range_weapon(i)))
     {
-        destroy_item(thing_created);
+        destroy_item(thing_created, true);
         return NON_ITEM;
     }
 
@@ -1372,12 +1528,13 @@ static void _give_weapon(monster *mon, int level, bool second_weapon = false)
 {
     ASSERT(mon); // TODO: change to monster &mon
 
-    if (mon->type == MONS_DEEP_ELF_BLADEMASTER && mon->weapon())
+    if ((mon->type == MONS_DEEP_ELF_BLADEMASTER || mon->type == MONS_IRONBOUND_MECHANIST)
+        && mon->weapon())
     {
-        const item_def &first_sword = *mon->weapon();
-        ASSERT(first_sword.base_type == OBJ_WEAPONS);
-        item_def twin_sword = first_sword; // copy
-        give_specific_item(mon, twin_sword);
+        const item_def &first_weapon = *mon->weapon();
+        ASSERT(first_weapon.base_type == OBJ_WEAPONS);
+        item_def twin_weapon = first_weapon; // copy
+        give_specific_item(mon, twin_weapon);
         return;
     }
 
@@ -1398,36 +1555,11 @@ static void _give_weapon(monster *mon, int level, bool second_weapon = false)
     {
         _give_weapon(mon, level, true);
     }
-
-    if (mon->type == MONS_ERICA && i.is_type(OBJ_WEAPONS, WPN_SCIMITAR))
-    {
-        make_item_for_monster(mon, OBJ_JEWELLERY, OBJ_RANDOM,
-                              0, 1, ISFLAG_KNOW_TYPE);
-    }
-
-    if (mon->type == MONS_FANNAR && i.is_type(OBJ_WEAPONS, WPN_QUARTERSTAFF))
-    {
-        make_item_for_monster(mon, OBJ_JEWELLERY, RING_ICE,
-                              0, 1, ISFLAG_KNOW_TYPE);
-    }
-
-    if (mon->type == MONS_WIGLAF)
-    {
-        // Always good, and sometimes especially good
-        item_def* hat = make_item_for_monster(mon, OBJ_ARMOUR, ARM_HAT, ISPEC_RANDART);
-        hat->plus = random_range(2, 4);
-    }
-
-    if (mon->type == MONS_JOSEPHINA)
-    {
-        make_item_for_monster(mon, OBJ_JEWELLERY, RING_ICE,
-                              ISPEC_RANDART, true, ISFLAG_KNOW_TYPE);
-    }
 }
 
 // Hands out ammunition fitting the monster's launcher (if any), or else any
 // throwable missiles depending on the monster type.
-static void _give_ammo(monster* mon, int level, bool mons_summoned)
+static void _give_ammo(monster* mon, int level)
 {
     if (mon->launcher())
         return;
@@ -1537,7 +1669,7 @@ static void _give_ammo(monster* mon, int level, bool mons_summoned)
             if (active_monster_band == BAND_MERFOLK_JAVELINEER)
                 break;
         }
-        if (one_chance_in(8) && !mons_summoned)
+        if (one_chance_in(8))
         {
             weap_type  = MI_THROWING_NET;
             qty        = 1;
@@ -1553,9 +1685,6 @@ static void _give_ammo(monster* mon, int level, bool mons_summoned)
         // deliberate fall-through to harold
 
     case MONS_HAROLD: // bounty hunter, up to 5 nets
-        if (mons_summoned)
-            break;
-
         weap_type  = MI_THROWING_NET;
         qty        = 1;
         if (one_chance_in(3))
@@ -1598,7 +1727,8 @@ static item_def* make_item_for_monster(
     if (bp == NON_ITEM)
         return 0;
 
-    const int thing_created = items(allow_uniques, base, subtype, level);
+    const int thing_created = items(allow_uniques, base, subtype, level, 0,
+                                    NO_AGENT, false, "", nullptr, mons);
     if (thing_created == NON_ITEM)
         return 0;
 
@@ -1642,16 +1772,16 @@ static void _give_shield(monster* mon, int level)
         shield = make_item_for_monster(mon, OBJ_ARMOUR, ARM_ORB, level);
         if (shield)
         {
-            // Light is good-coded and Wrath is too vicious.
-            const auto ego = random_choose(SPARM_MAYHEM, SPARM_ENERGY, SPARM_GUILE);
+            const auto ego = random_choose(SPARM_STARDUST, SPARM_MESMERISM,
+                                           SPARM_ENERGY, SPARM_GUILE);
             set_item_ego_type(*shield, OBJ_ARMOUR, ego);
         }
         break;
 
     case MONS_FREDERICK:
     {
-        // Divinity or conjurer support.
-        const auto ego = random_choose(SPARM_LIGHT, SPARM_ENERGY);
+        // Conjurer support.
+        const auto ego = random_choose(SPARM_STARDUST, SPARM_ENERGY);
 
         give_specific_item(mon, items(false, OBJ_ARMOUR,
                            ARM_ORB, ISPEC_RANDART, ego));
@@ -1724,9 +1854,9 @@ static void _give_shield(monster* mon, int level)
             break;
     // else fall-through
     case MONS_SPRIGGAN_DEFENDER:
-    case MONS_THE_ENCHANTRESS:
+    case MONS_ENCHANTRESS:
         shield = make_item_for_monster(mon, OBJ_ARMOUR, ARM_BUCKLER,
-                      mon->type == MONS_THE_ENCHANTRESS ? ISPEC_GOOD_ITEM :
+                      mon->type == MONS_ENCHANTRESS ? ISPEC_GOOD_ITEM :
                       mon->type == MONS_SPRIGGAN_DEFENDER ? level * 2 + 1 :
                       level);
         if (shield && !is_artefact(*shield)) // ineligible...
@@ -1774,14 +1904,14 @@ static void _give_shield(monster* mon, int level)
                                        level * 2 + 1, 1);
         break;
 
-    case MONS_ROBIN:
-        // The Nikola Hack
-        make_item_for_monster(mon, OBJ_ARMOUR, ARM_HELMET,
-                              level * 2 + 1, 1);
+    case MONS_BOREAS:
+        shield = make_item_for_monster(mon, OBJ_ARMOUR, ARM_TOWER_SHIELD, level);
+        if (one_chance_in(20) && !get_unique_item_status(UNRAND_BOREAL_BULWARK))
+            make_item_unrandart(*shield, UNRAND_BOREAL_BULWARK);
         break;
 
     case MONS_DEMONSPAWN_CORRUPTER:
-    case MONS_DEMONSPAWN_BLACK_SUN:
+    case MONS_DEMONSPAWN_SOUL_SCHOLAR:
         if (one_chance_in(3))
         {
             armour_type shield_type = random_choose(ARM_BUCKLER, ARM_KITE_SHIELD);
@@ -1834,21 +1964,29 @@ int make_mons_armour(monster_type type, int level)
     case MONS_DEEP_ELF_MASTER_ARCHER:
     case MONS_MERFOLK_JAVELINEER:
     case MONS_EUSTACHIO:
+    case MONS_SPROZZ:
         item.base_type = OBJ_ARMOUR;
         item.sub_type  = ARM_LEATHER_ARMOUR;
         break;
 
+    case MONS_ORC_HIGH_PRIEST:
+    case MONS_DEEP_ELF_PYROMANCER:
+    case MONS_DEEP_ELF_ZEPHYRMANCER:
+    case MONS_DEEP_ELF_KNIGHT:
     case MONS_DEEP_ELF_ANNIHILATOR:
     case MONS_DEEP_ELF_DEATH_MAGE:
     case MONS_DEEP_ELF_DEMONOLOGIST:
-    case MONS_DEEP_ELF_HIGH_PRIEST:
-    case MONS_DEEP_ELF_KNIGHT:
-    case MONS_DEEP_ELF_AIR_MAGE:
-    case MONS_DEEP_ELF_FIRE_MAGE:
-    case MONS_DEEP_ELF_SORCERER:
     case MONS_DEEP_ELF_ELEMENTALIST:
+    case MONS_DEEP_ELF_HIGH_PRIEST:
+    case MONS_DEEP_ELF_SORCERER:
+        item.base_type = OBJ_ARMOUR;
+        item.sub_type  = random_choose_weighted(12, ARM_ROBE,
+                                                4, ARM_LEATHER_ARMOUR,
+                                                3, ARM_RING_MAIL,
+                                                1, ARM_SCALE_MAIL);
+        break;
+
     case MONS_ORC:
-    case MONS_ORC_HIGH_PRIEST:
     case MONS_ORC_PRIEST:
         if (x_chance_in_y(2, 5))
         {
@@ -1861,7 +1999,7 @@ int make_mons_armour(monster_type type, int level)
                                                     1, ARM_CHAIN_MAIL);
         }
         else
-            return NON_ITEM; // er...
+            return NON_ITEM; // don't hand out too much armour to early orcs
         break;
 
     case MONS_GNOLL_BOUDA:
@@ -1882,6 +2020,7 @@ int make_mons_armour(monster_type type, int level)
     case MONS_VAULT_SENTINEL:
     case MONS_IRONBOUND_CONVOKER:
     case MONS_IRONBOUND_FROSTHEART:
+    case MONS_IRONBOUND_MECHANIST:
         item.base_type = OBJ_ARMOUR;
         item.sub_type  = random_choose(ARM_RING_MAIL, ARM_SCALE_MAIL);
         break;
@@ -1897,6 +2036,7 @@ int make_mons_armour(monster_type type, int level)
     case MONS_TERENCE:
     case MONS_URUG:
     case MONS_HAROLD:
+    case MONS_FUNGAL_SHAMBLER:
         item.base_type = OBJ_ARMOUR;
         item.sub_type  = random_choose_weighted(1, ARM_RING_MAIL,
                                                 3, ARM_SCALE_MAIL,
@@ -1907,6 +2047,7 @@ int make_mons_armour(monster_type type, int level)
     case MONS_ROBIN:
     case MONS_SPRIGGAN_BERSERKER:
     case MONS_IRONBOUND_THUNDERHULK:
+    case MONS_IRONBOUND_BEASTMASTER:
     case MONS_GRUNN:
         item.base_type = OBJ_ARMOUR;
         item.sub_type  = ARM_ANIMAL_SKIN;
@@ -1950,6 +2091,7 @@ int make_mons_armour(monster_type type, int level)
     case MONS_VAULT_WARDEN:
     case MONS_ANCIENT_CHAMPION:
     case MONS_MINOTAUR:
+    case MONS_BOREAS:
         item.base_type = OBJ_ARMOUR;
         item.sub_type  = random_choose(ARM_CHAIN_MAIL, ARM_PLATE_ARMOUR);
         break;
@@ -1968,9 +2110,17 @@ int make_mons_armour(monster_type type, int level)
                                                6, ARM_FIRE_DRAGON_ARMOUR);
         break;
 
+    case MONS_MARA:
+        item.base_type = OBJ_ARMOUR;
+        item.sub_type = random_choose_weighted(3, ARM_LEATHER_ARMOUR,
+                                               1, ARM_TROLL_LEATHER_ARMOUR,
+                                               1, ARM_ACID_DRAGON_ARMOUR);
+        level = ISPEC_GOOD_ITEM;
+        break;
+
     case MONS_PARGHIT:
         item.base_type = OBJ_ARMOUR;
-        item.sub_type = ARM_GOLD_DRAGON_ARMOUR;
+        item.sub_type = ARM_GOLDEN_DRAGON_ARMOUR;
         if (one_chance_in(100) && !get_unique_item_status(UNRAND_DRAGON_KING))
             make_item_unrandart(item, UNRAND_DRAGON_KING);
         else
@@ -2000,46 +2150,18 @@ int make_mons_armour(monster_type type, int level)
                                     : ARM_FIRE_DRAGON_ARMOUR;
         break;
 
-    // Centaurs sometimes wear barding.
-    case MONS_CENTAUR:
-    case MONS_CENTAUR_WARRIOR:
-    case MONS_YAKTAUR:
-    case MONS_YAKTAUR_CAPTAIN:
-        if (one_chance_in(type == MONS_CENTAUR              ? 1000 :
-                          type == MONS_CENTAUR_WARRIOR      ?  500 :
-                          type == MONS_YAKTAUR              ?  300
-                       /* type == MONS_YAKTAUR_CAPTAIN ? */ :  200))
-        {
-            item.base_type = OBJ_ARMOUR;
-            item.sub_type  = ARM_BARDING;
-        }
-        else
-            return NON_ITEM; // ???
-        break;
-
     case MONS_NAGA:
     case MONS_NAGA_MAGE:
-    case MONS_NAGA_RITUALIST:
     case MONS_NAGA_SHARPSHOOTER:
     case MONS_NAGA_WARRIOR:
+        if (!one_chance_in(3))
+            break;
+
+    // Deliberate fall-through
+    case MONS_NAGA_RITUALIST:
     case MONS_NAGARAJA:
-        if (one_chance_in(type == MONS_NAGA         ?  800 :
-                          type == MONS_NAGA_WARRIOR ?  300 :
-                          type == MONS_NAGARAJA     ?  100
-                                                    :  200))
-        {
-            item.base_type = OBJ_ARMOUR;
-            item.sub_type  = ARM_BARDING;
-        }
-        else if (type == MONS_NAGARAJA
-                 || type == MONS_NAGA_RITUALIST
-                 || one_chance_in(3))
-        {
-            item.base_type = OBJ_ARMOUR;
-            item.sub_type  = ARM_ROBE;
-        }
-        else
-            return NON_ITEM; // ???
+        item.base_type = OBJ_ARMOUR;
+        item.sub_type  = ARM_ROBE;
         break;
 
     case MONS_VASHNIA:
@@ -2076,6 +2198,13 @@ int make_mons_armour(monster_type type, int level)
         item.sub_type  = ARM_CLOAK;
         break;
 
+    case MONS_GOJI:
+        force_item = true;
+        item.base_type = OBJ_ARMOUR;
+        item.sub_type = ARM_SCARF;
+        set_item_ego_type(item, OBJ_ARMOUR, SPARM_HARM);
+        break;
+
     case MONS_FANNAR:
     {
         force_item = true;
@@ -2083,12 +2212,11 @@ int make_mons_armour(monster_type type, int level)
         item.sub_type  = ARM_ROBE;
         item.plus = 1 + coinflip();
         set_item_ego_type(item, OBJ_ARMOUR, SPARM_COLD_RESISTANCE);
-        item.flags |= ISFLAG_KNOW_TYPE;
         break;
     }
 
     case MONS_JOSEPHINE:
-    case MONS_PSYCHE:
+    case MONS_CASSANDRA:
         if (one_chance_in(5))
             level = ISPEC_GOOD_ITEM;
         item.base_type = OBJ_ARMOUR;
@@ -2103,7 +2231,9 @@ int make_mons_armour(monster_type type, int level)
         item.plus = random_range(2, 4);
         break;
 
+    case MONS_HERALD_OF_THE_ABYSS:
     case MONS_JOSEPHINA:
+    case MONS_VAMPIRE_BLOODPRINCE:
         level = ISPEC_GOOD_ITEM;
     case MONS_ORC_SORCERER:
     case MONS_DEMONSPAWN_BLOOD_SAINT:
@@ -2117,12 +2247,13 @@ int make_mons_armour(monster_type type, int level)
     case MONS_DOWAN:
     case MONS_JESSICA:
     case MONS_KOBOLD_DEMONOLOGIST:
+    case MONS_KOBOLD_GEOMANCER:
+    case MONS_KOBOLD_FLESHCRAFTER:
     case MONS_OGRE_MAGE:
     case MONS_EROLCHA:
     case MONS_ARCANIST:
     case MONS_OCCULTIST:
     case MONS_ILSUIW:
-    case MONS_MARA:
     case MONS_RAKSHASA:
     case MONS_MERFOLK_AQUAMANCER:
     case MONS_SPRIGGAN:
@@ -2149,6 +2280,8 @@ int make_mons_armour(monster_type type, int level)
         item.sub_type  = ARM_ROBE;
         break;
 
+    case MONS_SPHINX_MARAUDER:
+    case MONS_GUARDIAN_SPHINX:
     case MONS_DRACONIAN_SHIFTER:
     case MONS_DRACONIAN_SCORCHER:
     case MONS_DRACONIAN_ANNIHILATOR:
@@ -2161,7 +2294,7 @@ int make_mons_armour(monster_type type, int level)
         item.sub_type  = ARM_CLOAK;
         break;
 
-    case MONS_THE_ENCHANTRESS:
+    case MONS_ENCHANTRESS:
         force_item = true;
         make_item_unrandart(item, UNRAND_FAERIE);
         break;
@@ -2177,7 +2310,7 @@ int make_mons_armour(monster_type type, int level)
         break;
 
     case MONS_DEMONSPAWN_CORRUPTER:
-    case MONS_DEMONSPAWN_BLACK_SUN:
+    case MONS_DEMONSPAWN_SOUL_SCHOLAR:
         item.base_type = OBJ_ARMOUR;
         item.sub_type  = random_choose_weighted(2, ARM_LEATHER_ARMOUR,
                                                 3, ARM_RING_MAIL,
@@ -2195,6 +2328,13 @@ int make_mons_armour(monster_type type, int level)
                                                   5, ARM_FIRE_DRAGON_ARMOUR,
                                                   5, ARM_ICE_DRAGON_ARMOUR,
                                                   5, ARM_ACID_DRAGON_ARMOUR);
+        break;
+
+    case MONS_ONI_INCARCERATOR:
+        if (coinflip())
+            level = ISPEC_GOOD_ITEM;
+        item.base_type = OBJ_ARMOUR;
+        item.sub_type  = ARM_FIRE_DRAGON_ARMOUR;
         break;
 
     default:
@@ -2238,6 +2378,87 @@ int make_mons_armour(monster_type type, int level)
     return thing_created;
 }
 
+static void _give_extra_equipment(monster* mon, int level)
+{
+    switch (mon->type)
+    {
+    case MONS_CENTAUR:
+    case MONS_CENTAUR_WARRIOR:
+    case MONS_YAKTAUR:
+    case MONS_YAKTAUR_CAPTAIN:
+    case MONS_NAGA:
+    case MONS_NAGA_MAGE:
+    case MONS_NAGA_RITUALIST:
+    case MONS_NAGA_SHARPSHOOTER:
+    case MONS_NAGA_WARRIOR:
+    case MONS_NAGARAJA:
+    case MONS_SPHINX_MARAUDER:
+    case MONS_GUARDIAN_SPHINX:
+        if (one_chance_in(mon->type == MONS_CENTAUR              ? 1000 :
+                          mon->type == MONS_CENTAUR_WARRIOR      ?  450 :
+                          mon->type == MONS_YAKTAUR              ?  250 :
+                          mon->type == MONS_YAKTAUR_CAPTAIN      ?  100 :
+                          mon->type == MONS_NAGA                 ?  800 :
+                          mon->type == MONS_NAGA_WARRIOR         ?  200 :
+                          mon->type == MONS_NAGARAJA             ?  100 :
+                          mon->type == MONS_SPHINX_MARAUDER      ?   80 :
+                          mon->type == MONS_GUARDIAN_SPHINX      ?   50
+                                                                 :  200))
+        {
+            make_item_for_monster(mon, OBJ_ARMOUR, ARM_BARDING, level);
+        }
+        break;
+
+    case MONS_BOREAS:
+        give_specific_item(mon, items(false, OBJ_ARMOUR, ARM_BARDING, 0, SPARM_FLYING));
+        break;
+
+    case MONS_ERICA:
+        make_item_for_monster(mon, OBJ_JEWELLERY, NUM_RINGS, 0, 1);
+        break;
+
+    case MONS_FANNAR:
+        make_item_for_monster(mon, OBJ_JEWELLERY, RING_PROTECTION_FROM_COLD, 0, 1);
+        break;
+
+    case MONS_WIGLAF:
+    {
+        // Always good, and sometimes especially good
+        item_def* hat = make_item_for_monster(mon, OBJ_ARMOUR, ARM_HAT, ISPEC_RANDART);
+        hat->plus = random_range(2, 4);
+
+        hat->props[ITEM_TILE_NAME_KEY] = "THELM_HAT_WIGLAF";
+        hat->props[WORN_TILE_NAME_KEY] = "hat_wiglaf";
+        bind_item_tile(*hat);
+    }
+    break;
+
+    case MONS_JOSEPHINA:
+        make_item_for_monster(mon, OBJ_JEWELLERY, RING_PROTECTION_FROM_COLD, ISPEC_RANDART, true);
+        break;
+
+    case MONS_CASSANDRA:
+    {
+        if (coinflip())
+        {
+            item_def* amu = make_item_for_monster(mon, OBJ_JEWELLERY, get_random_amulet_type(), 0, 1);
+            if (amu && one_chance_in(4))
+            {
+                amu->props[FIXED_PROPS_KEY].get_table()["Bane"] = 1;
+                make_item_randart(*amu);
+            }
+        }
+    }
+
+    case MONS_ROBIN:
+        make_item_for_monster(mon, OBJ_ARMOUR, ARM_HELMET, level * 2 + 1, 1);
+        break;
+
+    default:
+        break;
+    }
+}
+
 static void _give_armour(monster* mon, int level)
 {
     ASSERT(mon); // TODO: make monster &mon
@@ -2264,17 +2485,32 @@ void give_weapon(monster *mons, int level_number)
     _give_weapon(mons, level_number);
 }
 
-void give_armour(monster *mons, int level_number)
-{
-    _give_armour(mons, 1 + level_number/2);
-}
-
 void give_shield(monster *mons)
 {
     _give_shield(mons, -1);
 }
 
-void give_item(monster *mons, int level_number, bool mons_summoned)
+static void _give_book(monster* mon)
+{
+    // 50% chance of a randbook containing Clockwork Bee and maybe other
+    // Forgecraft spells.
+    if (mon->type == MONS_SPROZZ && coinflip())
+    {
+        const int book = items(false, OBJ_BOOKS, BOOK_CONSTRUCTION, 1);
+        if (book == NON_ITEM)
+            return;
+
+        const int num_spells = random_range(2, 3);
+        vector<spell_type> forced_spell = {SPELL_CLOCKWORK_BEE};
+        build_themed_book(env.item[book],
+            forced_spell_filter(forced_spell, capped_spell_filter(11)),
+            forced_book_theme(spschool::forgecraft), num_spells, "Sprozz");
+
+        give_specific_item(mon, book);
+    }
+}
+
+void give_item(monster *mons, int level_number)
 {
     ASSERT(level_number > -1); // debugging absdepth0 changes
 
@@ -2282,9 +2518,11 @@ void give_item(monster *mons, int level_number, bool mons_summoned)
     _give_talisman(mons, level_number);
     _give_wand(mons, level_number);
     _give_weapon(mons, level_number);
-    _give_ammo(mons, level_number, mons_summoned);
+    _give_ammo(mons, level_number);
     _give_armour(mons, 1 + level_number / 2);
     _give_shield(mons, 1 + level_number / 2);
+    _give_extra_equipment(mons, 1 + level_number / 2);
+    _give_book(mons);
 
     if (mons->type == MONS_ORC_APOSTLE)
         give_apostle_equipment(mons);
@@ -2292,16 +2530,18 @@ void give_item(monster *mons, int level_number, bool mons_summoned)
 
 void view_monster_equipment(monster* mon)
 {
+    // Don't fully identify player shadow equipment, since it makes messaging worse.
+    if (mon->type == MONS_PLAYER_SHADOW)
+        return;
+
     for (unsigned int i = 0; i <= MSLOT_LAST_VISIBLE_SLOT; ++i)
     {
         if (mon->inv[i] == NON_ITEM)
             continue;
 
         item_def &item = env.item[mon->inv[i]];
-        set_ident_flags(item, ISFLAG_IDENT_MASK);
+        identify_item(item);
         item.flags |= ISFLAG_SEEN;
-        if (item.base_type == OBJ_WANDS)
-            set_ident_type(item, true);
     }
 }
 
@@ -2316,7 +2556,8 @@ static const weapon_list APOSTLE_WARRIOR_WEAPONS =
         { WPN_WAR_AXE,          2 },
         { WPN_BATTLEAXE,        1 },
         { WPN_GLAIVE,           1 },
-        { WPN_TRIDENT,          1 }, };
+        { WPN_TRIDENT,          1 },
+        { WPN_PARTISAN,         1 }, };
 
 static const weapon_list APOSTLE_WARRIOR_WEAPONS_GOOD =
     {   { WPN_GREAT_SWORD,      3 },
@@ -2328,7 +2569,8 @@ static const weapon_list APOSTLE_WARRIOR_WEAPONS_GOOD =
         { WPN_BROAD_AXE,        3 },
         { WPN_GREAT_MACE,       2 },
         { WPN_BARDICHE,         2 },
-        { WPN_GLAIVE,           2 }, };
+        { WPN_GLAIVE,           2 },
+        { WPN_PARTISAN,         2 }, };
 
 static const weapon_list APOSTLE_PRIEST_WEAPONS =
     {   { WPN_FLAIL,            60 },
@@ -2356,7 +2598,7 @@ static const armour_list APOSTLE_ELITE_HEAVY_ARMOUR =
     {   { ARM_PLATE_ARMOUR,          45 },
         { ARM_STORM_DRAGON_ARMOUR,   25 },
         { ARM_SHADOW_DRAGON_ARMOUR,  20 },
-        { ARM_GOLD_DRAGON_ARMOUR,    8 },
+        { ARM_GOLDEN_DRAGON_ARMOUR,  8 },
         { ARM_CRYSTAL_PLATE_ARMOUR,  12 }, };
 
 void give_apostle_equipment(monster* apostle)
@@ -2379,8 +2621,7 @@ void give_apostle_equipment(monster* apostle)
 
             item_def* weapon =
                 make_item_for_monster(apostle, OBJ_WEAPONS, *wpn_type,
-                                      randart ? ISPEC_RANDART : ISPEC_GIFT,
-                                      true, ISFLAG_KNOW_TYPE);
+                                      randart ? ISPEC_RANDART : ISPEC_GIFT, true);
 
             // Sometimes give a shield if we rolled a one-handed weapon (with it
             // being more likely at higher apostle power)
@@ -2401,11 +2642,14 @@ void give_apostle_equipment(monster* apostle)
 
             item_def* armour =
                 make_item_for_monster(apostle, OBJ_ARMOUR, *arm_type,
-                                      100, true, ISFLAG_KNOW_TYPE);
+                                      100, true);
 
-            armour->plus += roll_dice(2, 2);
-            if (x_chance_in_y(max(0, pow - 50), 50))
+            if (!is_unrandom_artefact(*armour))
+            {
                 armour->plus += roll_dice(2, 2);
+                if (x_chance_in_y(max(0, pow - 50), 50))
+                    armour->plus += roll_dice(2, 2);
+            }
 
             // If we have no spell besides battlecry, have a chance for
             // boomerangs or javelins.
@@ -2428,12 +2672,12 @@ void give_apostle_equipment(monster* apostle)
             make_item_for_monster(apostle, OBJ_WEAPONS, WPN_DAGGER,
                                   x_chance_in_y(pow, 250) ? ISPEC_RANDART
                                                           : ISPEC_GIFT,
-                                  true, ISFLAG_KNOW_TYPE);
+                                  true);
 
             make_item_for_monster(apostle, OBJ_ARMOUR, ARM_ROBE,
                                   x_chance_in_y(pow, 550) ? ISPEC_RANDART
                                                           : ISPEC_GIFT,
-                                  true, ISFLAG_KNOW_TYPE);
+                                  true);
 
             // Slim chance at higher levels of a random ring or orb of energy
             if (x_chance_in_y(max(0, pow - 40), 280))
@@ -2449,12 +2693,11 @@ void give_apostle_equipment(monster* apostle)
                                                      RING_POISON_RESISTANCE,
                                                      RING_PROTECTION_FROM_COLD,
                                                      RING_EVASION,
-                                                     RING_LIFE_PROTECTION,
+                                                     RING_POSITIVE_ENERGY,
                                                      RING_PROTECTION);
 
                 make_item_for_monster(apostle, OBJ_JEWELLERY, rtype, 0,
-                                      x_chance_in_y(pow, 125)? ISPEC_RANDART : 0,
-                                      ISFLAG_KNOW_TYPE);
+                                      x_chance_in_y(pow, 125)? ISPEC_RANDART : 0);
             }
         }
         break;
@@ -2466,7 +2709,7 @@ void give_apostle_equipment(monster* apostle)
 
             make_item_for_monster(apostle, OBJ_WEAPONS, *wpn_type,
                                     randart ? ISPEC_RANDART : ISPEC_GIFT,
-                                    true, ISFLAG_KNOW_TYPE);
+                                    true);
 
             // No shields for priests
 
@@ -2477,10 +2720,10 @@ void give_apostle_equipment(monster* apostle)
             const armour_type *arm_type = random_choose_weighted(alist);
 
             item_def* armour =
-                make_item_for_monster(apostle, OBJ_ARMOUR, *arm_type,
-                                      100, true, ISFLAG_KNOW_TYPE);
+                make_item_for_monster(apostle, OBJ_ARMOUR, *arm_type, 100, true);
 
-            armour->plus += roll_dice(2, 2);
+            if (!is_unrandom_artefact(*armour))
+                armour->plus += roll_dice(2, 2);
         }
         break;
     }

@@ -40,7 +40,8 @@ int create_item_named(string name, coord_def pos, string *error)
     trim_string(name);
 
     item_list ilist;
-    const string err = ilist.add_item(name, false);
+    // Create the specified item regardless of whether it's excluded.
+    const string err = ilist.add_item(name, false, true);
     if (!err.empty())
     {
         if (error)
@@ -106,11 +107,6 @@ void item_colour(item_def &item)
     // it in appearance at some point, since sub_type isn't public information
     // for un-id'd items, and therefore can't be used to do a lookup at the
     // time item names/colours are calculated.
-    // it would probably be better to store this at the time that item_def is
-    // generated (get_item_known_info), but that requires some save compat work
-    // (and would be wrong if we ever try to get item colour/names directly...?)
-    // possibly a todo for a later date.
-
     if (auto idesc = map_find(_type_to_idesc, item.base_type))
         item.subtype_rnd = you.item_description[*idesc][item.sub_type];
 }
@@ -166,7 +162,9 @@ static weapon_type _determine_weapon_subtype(int item_level)
     }
 }
 
-static bool _try_make_item_unrand(item_def& item, int &force_type, int item_level, int agent)
+static bool _try_make_item_unrand(item_def& item, int &force_type,
+                                  int item_level, int agent, bool acquirement,
+                                  monster *mons = nullptr)
 {
     if (player_in_branch(BRANCH_PANDEMONIUM) && agent == NO_AGENT)
         return false;
@@ -175,7 +173,7 @@ static bool _try_make_item_unrand(item_def& item, int &force_type, int item_leve
     const bool include_abyssed = player_in_branch(BRANCH_ABYSS)
                                  && agent == NO_AGENT;
     const int idx = find_okay_unrandart(item.base_type, force_type, item_level,
-                                        include_abyssed);
+                                        include_abyssed, acquirement, mons);
     if (idx == -1)
         return false;
 
@@ -200,8 +198,10 @@ static bool _weapon_disallows_randart(int sub_type)
 // Return whether we made an artefact.
 static bool _try_make_weapon_artefact(item_def& item, int force_type,
                                       int item_level, bool force_randart,
-                                      int agent)
+                                      int agent, bool acquirement,
+                                      monster *mons = nullptr)
 {
+    const int old_ego = item.brand;
     if (item_level > 0 && x_chance_in_y(101 + item_level * 3, 4000)
         || force_randart)
     {
@@ -211,8 +211,11 @@ static bool _try_make_weapon_artefact(item_def& item, int force_type,
         if (one_chance_in(item_level == ISPEC_GOOD_ITEM ? 7 : 20)
             && !force_randart)
         {
-            if (_try_make_item_unrand(item, force_type, item_level, agent))
+            if (_try_make_item_unrand(item, force_type, item_level, agent,
+                                      acquirement, mons))
+            {
                 return true;
+            }
             if (item.base_type == OBJ_STAVES)
             {
                 // TODO: this is a bit messy: a fallback randart for an unrand
@@ -240,7 +243,16 @@ static bool _try_make_weapon_artefact(item_def& item, int force_type,
         item.plus = max(static_cast<int>(item.plus), random2(2));
 
         // The rest are normal randarts.
-        make_item_randart(item);
+        if (!make_item_randart(item, force_randart))
+            return false;
+
+        // Bane is a worse property than most negative values, so let's boost
+        // the resulting item a bit to tempt people into using it.
+        if (artefact_property(item, ARTP_BANE))
+            item.plus = min(12, item.plus + random_range(2, 5));
+
+        if (old_ego > 0)
+            set_artefact_brand(item, old_ego);
 
         return true;
     }
@@ -327,15 +339,21 @@ bool is_weapon_brand_ok(int type, int brand, bool /*strict*/)
     case SPWPN_PAIN:
     case SPWPN_DISTORTION:
     case SPWPN_SPECTRAL:
-    case SPWPN_REAPING: // only exists on Sword of Zonguldrok
-    case SPWPN_FOUL_FLAME: // only exists on Brilliance
+    case SPWPN_REAPING:
+    case SPWPN_FOUL_FLAME: // only exists on Pan lords/Brilliance
+    case SPWPN_REBUKE:
+    case SPWPN_VALOUR:
+    case SPWPN_ENTANGLING:
+    case SPWPN_SUNDERING:
+    case SPWPN_CONCUSSION:
+    case SPWPN_DEVIOUS:
         if (is_range_weapon(item))
             return false;
         break;
 
     // Ranged-only brands.
     case SPWPN_PENETRATION:
-    case SPWPN_ACID: // Only exists on Punk
+    case SPWPN_ACID: // only exists on acidic bite/Punk
         if (!is_range_weapon(item))
             return false;
         break;
@@ -345,18 +363,18 @@ bool is_weapon_brand_ok(int type, int brand, bool /*strict*/)
     case SPWPN_RETURNING:
     case SPWPN_REACHING:
     case SPWPN_ORC_SLAYING:
-    case SPWPN_FLAME:
-    case SPWPN_FROST:
+    case SPWPN_FLAME_OLD:
+    case SPWPN_FROST_OLD:
     case SPWPN_DRAGON_SLAYING:
     case SPWPN_EVASION:
         return false;
 #endif
 
-    case SPWPN_CONFUSE:
+    case SPWPN_CONFUSING_TOUCH:
+    case SPWPN_CONFUSING_SPORES:
     case SPWPN_WEAKNESS:
     case SPWPN_VULNERABILITY:
     case SPWPN_FORBID_BRAND:
-    case SPWPN_DEBUG_RANDART:
     case NUM_SPECIAL_WEAPONS:
     case NUM_REAL_SPECIAL_WEAPONS:
         die("invalid brand %d on weapon %d (%s)", brand, type,
@@ -367,16 +385,22 @@ bool is_weapon_brand_ok(int type, int brand, bool /*strict*/)
     return true;
 }
 
+// Choose a random weapon type compatible with any supplied brand and fixed
+// artprops. If no weapon type is compatible with both of these, use the last
+// chosen type, set no brand, and ignore the fixed artprops.
 static void _roll_weapon_type(item_def& item, int item_level)
 {
     for (int i = 0; i < 1000; ++i)
     {
         item.sub_type = _determine_weapon_subtype(item_level);
-        if (is_weapon_brand_ok(item.sub_type, item.brand, true))
+        if (is_weapon_brand_ok(item.sub_type, item.brand, true)
+            && are_fixed_props_ok(item))
+        {
             return;
+        }
     }
 
-    item.brand = SPWPN_NORMAL; // fall back to no brand
+    item.brand = SPWPN_NORMAL;
 }
 
 /// Plusses for a non-artefact weapon with positive plusses.
@@ -404,7 +428,9 @@ void set_artefact_brand(item_def &item, int brand)
 
 static void _generate_weapon_item(item_def& item, bool allow_uniques,
                                   int force_type, int item_level,
-                                  int agent = NO_AGENT)
+                                  int agent = NO_AGENT,
+                                  bool acquirement = false,
+                                  monster *mons = nullptr)
 {
     // Determine weapon type.
     if (force_type != OBJ_RANDOM)
@@ -421,8 +447,8 @@ static void _generate_weapon_item(item_def& item, bool allow_uniques,
     {
         int ego = item.brand;
         for (int i = 0; i < 100; ++i)
-            if (_try_make_weapon_artefact(item, force_type, 0, true, agent)
-                && is_artefact(item))
+            if (_try_make_weapon_artefact(item, force_type, 0, true, agent,
+                                          acquirement, mons))
             {
                 if (ego > SPWPN_NORMAL)
                     set_artefact_brand(item, ego);
@@ -444,7 +470,8 @@ static void _generate_weapon_item(item_def& item, bool allow_uniques,
 
     // If we make the unique roll, no further generation necessary.
     if (allow_uniques
-        && _try_make_weapon_artefact(item, force_type, item_level, false, agent))
+        && _try_make_weapon_artefact(item, force_type, item_level, false,
+                                     agent, acquirement, mons))
     {
         return;
     }
@@ -548,7 +575,7 @@ static special_missile_type _determine_missile_brand(const item_def& item,
 
         rc = random_choose_weighted(60, SPMSL_BLINDING,
                                     20, SPMSL_FRENZY,
-                                    20, SPMSL_DISPERSAL,
+                                    20, SPMSL_DISJUNCTION,
                                     pw, SPMSL_POISONED);
         break;
     case MI_JAVELIN:
@@ -591,6 +618,7 @@ bool is_missile_brand_ok(int type, int brand, bool strict)
 #endif
     case SPMSL_FRENZY:
     case SPMSL_DISPERSAL:
+    case SPMSL_DISJUNCTION:
         return type == MI_DART;
 
     case SPMSL_BLINDING:
@@ -643,13 +671,13 @@ static void _generate_missile_item(item_def& item, int force_type,
         item.sub_type = force_type;
     else
     {
+        // Total weight: 100
         item.sub_type =
-            random_choose_weighted(50, MI_STONE,
-                                   10, MI_DART,
-                                   3,  MI_BOOMERANG,
-                                   2,  MI_JAVELIN,
-                                   1,  MI_THROWING_NET,
-                                   1,  MI_LARGE_ROCK);
+            random_choose_weighted(60, MI_DART,
+                                   17, MI_BOOMERANG,
+                                   11,  MI_JAVELIN,
+                                   6,  MI_THROWING_NET,
+                                   6,  MI_LARGE_ROCK);
     }
 
     // No fancy rocks -- break out before we get to special stuff.
@@ -678,10 +706,39 @@ static void _generate_missile_item(item_def& item, int force_type,
     item.quantity = random_range(2, 6);
 }
 
+// Increment a given artprop on a given item while ensuring it doesn't overflow
+// sensible values.
+static void _increment_artprop(item_def& item, artefact_prop_type prop, int value)
+{
+    ASSERT(value > 0);
+
+    short& val = item.props[ARTEFACT_PROPS_KEY].get_vector()[prop].get_short();
+    val += value;
+
+    if (artp_value_type(prop) == ARTP_VAL_BOOL)
+        val = min((short)1, val);
+    else
+    {
+        switch (prop)
+        {
+            case ARTP_FIRE:
+            case ARTP_COLD:
+            case ARTP_WILLPOWER:
+            case ARTP_NEGATIVE_ENERGY:
+                val = min((short)3, val);
+                break;
+
+            default:
+                break;
+        }
+    }
+}
+
 static bool _try_make_armour_artefact(item_def& item, int force_type,
                                       int item_level, int agent)
 {
     const bool force_randart = item_level == ISPEC_RANDART;
+    const int old_ego = item.brand;
     if (!force_randart && (item_level <= 0
                            || !x_chance_in_y(101 + item_level * 3, 4000)))
     {
@@ -693,7 +750,7 @@ static bool _try_make_armour_artefact(item_def& item, int force_type,
     if (one_chance_in(item_level == ISPEC_GOOD_ITEM ? 7 : 20)
         && !force_randart)
     {
-        if (_try_make_item_unrand(item, force_type, item_level, agent))
+        if (_try_make_item_unrand(item, force_type, item_level, agent, false))
             return true;
     }
 
@@ -720,7 +777,7 @@ static bool _try_make_armour_artefact(item_def& item, int force_type,
         // On body armour, an enchantment of less than 0 is never viable.
         // On aux armour & shields, going below -2 is likewise unviable.
         // (You think you're better than the hat of the Alchemist?)
-        if (get_armour_slot(item) == EQ_BODY_ARMOUR)
+        if (get_armour_slot(item) == SLOT_BODY_ARMOUR)
             item.plus = max(static_cast<int>(item.plus), random2(2));
         else
             item.plus = max(static_cast<int>(item.plus), random_range(-2, 1));
@@ -728,7 +785,47 @@ static bool _try_make_armour_artefact(item_def& item, int force_type,
 
     // Needs to be done after the barding chance else we get randart
     // bardings named Boots of xy.
-    make_item_randart(item);
+    if (!make_item_randart(item, force_randart))
+        return false;
+
+    // Bane is a worse property than most negative values, so let's make them a
+    // bit more tempting on average.
+    if (is_artefact(item) && artefact_property(item, ARTP_BANE) && item.plus < armour_max_enchant(item) * 3 / 2)
+        item.plus += random_range(1, 3);
+
+    // Having an ego before this function means that it was specifically requested
+    // by itemspec, so we should try to honour that.
+    if (old_ego > 0)
+    {
+        artefact_prop_type prop = ego_to_artprop(static_cast<special_armour_type>(old_ego));
+
+        // This requires special handling since it maps to a *pair* of artprops at once.
+        if (old_ego == SPARM_RESISTANCE)
+        {
+            _increment_artprop(item, ARTP_FIRE, 1);
+            _increment_artprop(item, ARTP_COLD, 1);
+        }
+        // Egos that have no corresponding artprop can stay intact
+        else if (prop == ARTP_NUM_PROPERTIES)
+            set_artefact_brand(item, old_ego);
+        else
+        {
+            // Other egos are directly translated into the corresponding artprop,
+            // to make inscriptions a bit less confusing for players. (eg: no {rF+, rF+})
+            switch (prop)
+            {
+                case ARTP_STRENGTH:
+                case ARTP_INTELLIGENCE:
+                case ARTP_DEXTERITY:
+                case ARTP_AC:
+                    _increment_artprop(item, prop, 3);
+                    break;
+
+                default:
+                    _increment_artprop(item, prop, 1);
+            }
+        }
+    }
 
     return true;
 }
@@ -753,7 +850,7 @@ static special_armour_type _generate_armour_ego(const item_def& item)
 
 bool is_armour_brand_ok(int type, int brand, bool strict)
 {
-    equipment_type slot = get_armour_slot((armour_type)type);
+    equipment_slot slot = get_armour_slot((armour_type)type);
 
     // Currently being too restrictive results in asserts, being too
     // permissive will generate such items on "any armour ego:XXX".
@@ -765,7 +862,7 @@ bool is_armour_brand_ok(int type, int brand, bool strict)
         return true;
 
     case SPARM_FLYING:
-        if (slot == EQ_BODY_ARMOUR)
+        if (slot == SLOT_BODY_ARMOUR)
             return true;
         // deliberate fall-through
 #if TAG_MAJOR_VERSION == 34
@@ -773,31 +870,33 @@ bool is_armour_brand_ok(int type, int brand, bool strict)
     case SPARM_JUMPING:
 #endif
     case SPARM_RAMPAGING:
-        return slot == EQ_BOOTS;
+    case SPARM_EARTH:
+        return slot == SLOT_BOOTS || slot == SLOT_BARDING;
     case SPARM_STEALTH:
-        return slot == EQ_BOOTS || slot == EQ_CLOAK
-            || slot == EQ_HELMET || slot == EQ_GLOVES;
+        return slot == SLOT_BOOTS || slot == SLOT_BARDING || slot == SLOT_CLOAK
+            || slot == SLOT_HELMET || slot == SLOT_GLOVES;
 
     case SPARM_ARCHMAGI:
         return !strict || type == ARM_ROBE;
 
     case SPARM_PONDEROUSNESS:
         return true;
-    case SPARM_PRESERVATION:
+    case SPARM_CORROSION_RESISTANCE:
+    case SPARM_AIR:
 #if TAG_MAJOR_VERSION > 34
-        return slot == EQ_CLOAK;
+        return slot == SLOT_CLOAK || slot == SLOT_OFFHAND;
 #endif
 #if TAG_MAJOR_VERSION == 34
         if (type == ARM_PLATE_ARMOUR && !strict)
             return true;
-        return slot == EQ_CLOAK;
+        return slot == SLOT_CLOAK || slot == SLOT_OFFHAND;
     case SPARM_INVISIBILITY:
-        return (slot == EQ_CLOAK && !strict) || type == ARM_SCARF;
+        return (slot == SLOT_CLOAK && !strict) || type == ARM_SCARF;
 #endif
 
     case SPARM_REFLECTION:
     case SPARM_PROTECTION:
-        return slot == EQ_OFFHAND;
+        return slot == SLOT_OFFHAND;
 
     case SPARM_STRENGTH:
     case SPARM_DEXTERITY:
@@ -806,20 +905,27 @@ bool is_armour_brand_ok(int type, int brand, bool strict)
             return true;
         // deliberate fall-through
     case SPARM_HURLING:
-        return slot == EQ_GLOVES;
+    case SPARM_FIRE:
+    case SPARM_PARRYING:
+        return slot == SLOT_GLOVES;
 
     case SPARM_SEE_INVISIBLE:
+        return type == ARM_HAT;
     case SPARM_INTELLIGENCE:
-        return slot == EQ_HELMET;
+    case SPARM_SNIPING:
+    case SPARM_ICE:
+        return slot == SLOT_HELMET;
 
     case SPARM_FIRE_RESISTANCE:
     case SPARM_COLD_RESISTANCE:
+        if (type == ARM_SCARF)
+            return false;
+        // deliberate fall-through
     case SPARM_RESISTANCE:
-        if (type == ARM_FIRE_DRAGON_ARMOUR
-            || type == ARM_ICE_DRAGON_ARMOUR
-            || type == ARM_GOLD_DRAGON_ARMOUR)
+        if (type == ARM_FIRE_DRAGON_ARMOUR || type == ARM_ICE_DRAGON_ARMOUR
+            || type == ARM_GOLDEN_DRAGON_ARMOUR || type == ARM_ORB)
         {
-            return false; // contradictory or redundant
+            return false; // contradictory, redundant, or overriding other bits
         }
         return true; // in portal vaults, these can happen on every slot
 
@@ -832,8 +938,8 @@ bool is_armour_brand_ok(int type, int brand, bool strict)
         if (type == ARM_PEARL_DRAGON_ARMOUR && brand == SPARM_POSITIVE_ENERGY)
             return false; // contradictory or redundant
 
-        return slot == EQ_BODY_ARMOUR || slot == EQ_OFFHAND || slot == EQ_CLOAK
-                       || !strict;
+        return slot == SLOT_BODY_ARMOUR || slot == SLOT_OFFHAND && type != ARM_ORB
+                       || slot == SLOT_CLOAK && type != ARM_SCARF || !strict;
 
     case SPARM_SPIRIT_SHIELD:
         return
@@ -842,7 +948,7 @@ bool is_armour_brand_ok(int type, int brand, bool strict)
                type == ARM_CAP ||
                type == ARM_SCARF ||
 #endif
-               slot == EQ_OFFHAND || !strict;
+               slot == SLOT_OFFHAND || !strict;
 
     case SPARM_REPULSION:
     case SPARM_HARM:
@@ -856,11 +962,25 @@ bool is_armour_brand_ok(int type, int brand, bool strict)
         return type == ARM_SCARF;
 
     case SPARM_LIGHT:
+        return type == ARM_ORB || type == ARM_HELMET;
     case SPARM_RAGE:
     case SPARM_MAYHEM:
     case SPARM_GUILE:
     case SPARM_ENERGY:
+    case SPARM_GLASS:
+    case SPARM_PYROMANIA:
+    case SPARM_STARDUST:
+    case SPARM_MESMERISM:
+    case SPARM_ATTUNEMENT:
         return type == ARM_ORB;
+
+    case SPARM_ARCHERY:
+        return slot == SLOT_BODY_ARMOUR && type != ARM_ROBE;
+
+    case SPARM_COMMAND:
+    case SPARM_DEATH:
+    case SPARM_RESONANCE:
+        return slot == SLOT_BODY_ARMOUR;
 
     case NUM_SPECIAL_ARMOURS:
     case NUM_REAL_SPECIAL_ARMOURS:
@@ -878,19 +998,91 @@ bool is_armour_brand_ok(int type, int brand, bool strict)
  * @param armour_type   The type of armour being considered.
  * @return              The armour plus value required to be interesting.
  */
-static int _armour_plus_threshold(equipment_type armour_type)
+static int _armour_plus_threshold(equipment_slot armour_type)
 {
     switch (armour_type)
     {
         // body armour is very common; squelch most of it
-        case EQ_BODY_ARMOUR:
+        case SLOT_BODY_ARMOUR:
             return 3;
         // shields are fairly common
-        case EQ_OFFHAND:
+        case SLOT_OFFHAND:
             return 2;
         // aux armour is relatively uncommon
         default:
             return 1;
+    }
+}
+
+armour_type pick_random_aux_armour_type()
+{
+    return random_choose_weighted(12, ARM_BOOTS,
+                                  12, ARM_GLOVES,
+                                  // Cloak slot
+                                  9, ARM_CLOAK,
+                                  3, ARM_SCARF,
+                                  // Head slot
+                                  10, ARM_HELMET,
+                                  2, ARM_HAT);
+}
+
+armour_type pick_random_shield_type()
+{
+    return random_choose_weighted(4, ARM_BUCKLER,
+                                  2, ARM_KITE_SHIELD,
+                                  1, ARM_TOWER_SHIELD);
+}
+
+armour_type pick_random_body_armour_type(int item_level)
+{
+    if (x_chance_in_y(11 + item_level, 10000))
+    {
+        // High level dragon scales
+        return random_choose(ARM_STEAM_DRAGON_ARMOUR,
+                             ARM_ACID_DRAGON_ARMOUR,
+                             ARM_STORM_DRAGON_ARMOUR,
+                             ARM_GOLDEN_DRAGON_ARMOUR,
+                             ARM_SWAMP_DRAGON_ARMOUR,
+                             ARM_PEARL_DRAGON_ARMOUR,
+                             ARM_SHADOW_DRAGON_ARMOUR,
+                             ARM_QUICKSILVER_DRAGON_ARMOUR);
+    }
+    else if (x_chance_in_y(11 + item_level, 8000))
+    {
+        // Crystal plate, some armours which are normally gained by butchering
+        // monsters for hides.
+        return random_choose(ARM_CRYSTAL_PLATE_ARMOUR,
+                             ARM_TROLL_LEATHER_ARMOUR,
+                             ARM_FIRE_DRAGON_ARMOUR,
+                             ARM_ICE_DRAGON_ARMOUR);
+
+    }
+    else if (x_chance_in_y(11 + item_level, 60))
+    {
+        // All the "mundane" armours. Generally the player will find at least
+        // one copy of these by the Lair.
+        return random_choose(ARM_ROBE,
+                             ARM_LEATHER_ARMOUR,
+                             ARM_RING_MAIL,
+                             ARM_SCALE_MAIL,
+                             ARM_CHAIN_MAIL,
+                             ARM_PLATE_ARMOUR);
+    }
+    else if (x_chance_in_y(11 + item_level, 35))
+    {
+        // All the "mundane" amours except plate.
+        return random_choose(ARM_ROBE,
+                             ARM_LEATHER_ARMOUR,
+                             ARM_RING_MAIL,
+                             ARM_SCALE_MAIL,
+                             ARM_CHAIN_MAIL);
+    }
+    else
+    {
+        // Default (lowest-level) armours.
+        return random_choose(ARM_ROBE,
+                             ARM_LEATHER_ARMOUR,
+                             ARM_RING_MAIL);
     }
 }
 
@@ -903,7 +1095,6 @@ static int _armour_plus_threshold(equipment_type armour_type)
  */
 static armour_type _get_random_armour_type(int item_level)
 {
-
     // Dummy value for initialization, always changed by the conditional
     // (and not changing it would trigger an ASSERT)
     armour_type armtype = NUM_ARMOURS;
@@ -911,70 +1102,21 @@ static armour_type _get_random_armour_type(int item_level)
     // Secondary armours.
     if (one_chance_in(5))
     {
-        // Total weight is 60, each slot has a weight of 12
-        armtype = random_choose_weighted(12, ARM_BOOTS,
-                                         12, ARM_GLOVES,
-                                         // Cloak slot
-                                         9, ARM_CLOAK,
-                                         3, ARM_SCARF,
-                                         // Head slot
-                                         10, ARM_HELMET,
-                                         2, ARM_HAT,
-                                         // Shield slot
-                                         2, ARM_KITE_SHIELD,
-                                         4, ARM_BUCKLER,
-                                         1, ARM_TOWER_SHIELD,
-                                         4, ARM_ORB);
-    }
-    else if (x_chance_in_y(11 + item_level, 10000))
-    {
-        // High level dragon scales
-        armtype = random_choose(ARM_STEAM_DRAGON_ARMOUR,
-                                ARM_ACID_DRAGON_ARMOUR,
-                                ARM_STORM_DRAGON_ARMOUR,
-                                ARM_GOLD_DRAGON_ARMOUR,
-                                ARM_SWAMP_DRAGON_ARMOUR,
-                                ARM_PEARL_DRAGON_ARMOUR,
-                                ARM_SHADOW_DRAGON_ARMOUR,
-                                ARM_QUICKSILVER_DRAGON_ARMOUR);
-    }
-    else if (x_chance_in_y(11 + item_level, 8000))
-    {
-        // Crystal plate, some armours which are normally gained by butchering
-        // monsters for hides.
-        armtype = random_choose(ARM_CRYSTAL_PLATE_ARMOUR,
-                                ARM_TROLL_LEATHER_ARMOUR,
-                                ARM_FIRE_DRAGON_ARMOUR,
-                                ARM_ICE_DRAGON_ARMOUR);
-
-    }
-    else if (x_chance_in_y(11 + item_level, 60))
-    {
-        // All the "mundane" armours. Generally the player will find at least
-        // one copy of these by the Lair.
-        armtype = random_choose(ARM_ROBE,
-                                ARM_LEATHER_ARMOUR,
-                                ARM_RING_MAIL,
-                                ARM_SCALE_MAIL,
-                                ARM_CHAIN_MAIL,
-                                ARM_PLATE_ARMOUR);
-    }
-    else if (x_chance_in_y(11 + item_level, 35))
-    {
-        // All the "mundane" amours except plate.
-        armtype = random_choose(ARM_ROBE,
-                                ARM_LEATHER_ARMOUR,
-                                ARM_RING_MAIL,
-                                ARM_SCALE_MAIL,
-                                ARM_CHAIN_MAIL);
+        if (x_chance_in_y(48, 60))
+            armtype = pick_random_aux_armour_type();
+        else if (x_chance_in_y(7, 11))
+            armtype = pick_random_shield_type();
+        else
+            armtype = ARM_ORB;
     }
     else
-    {
-        // Default (lowest-level) armours.
-        armtype = random_choose(ARM_ROBE,
-                                ARM_LEATHER_ARMOUR,
-                                ARM_RING_MAIL);
-    }
+        armtype = pick_random_body_armour_type(item_level);
+
+    // XXX: Taking the weight out of arguably the least valuable armour types.
+    // Makes orbs a bit more common earlier in the game (potentially before a
+    // player has invested in shields).
+    if ((armtype == ARM_ROBE || armtype == ARM_LEATHER_ARMOUR) && one_chance_in(25))
+        armtype = ARM_ORB;
 
     ASSERT(armtype != NUM_ARMOURS);
 
@@ -992,34 +1134,28 @@ static void _generate_armour_item(item_def& item, bool allow_uniques,
         for (int i = 0; i < 1000; ++i)
         {
             item.sub_type = _get_random_armour_type(item_level);
-            if (is_armour_brand_ok(item.sub_type, item.brand, true))
+            if (is_armour_brand_ok(item.sub_type, item.brand, true)
+                && are_fixed_props_ok(item))
+            {
                 break;
+            }
         }
     }
 
     // Forced randart.
     if (item_level == ISPEC_RANDART)
     {
-        int ego = item.brand;
         for (int i = 0; i < 100; ++i)
-            if (_try_make_armour_artefact(item, force_type, item_level, agent)
-                && is_artefact(item))
+            if (_try_make_armour_artefact(item, force_type, item_level, agent))
             {
-                // borrowed from similar code for weapons -- is this really the
-                // best way to force an ego??
-                if (ego > SPARM_NORMAL)
+                if (randart_is_bad(item)) // recheck, the brand changed
                 {
-                    set_artefact_brand(item, ego);
-
-                    if (randart_is_bad(item)) // recheck, the brand changed
-                    {
-                        force_type = item.sub_type;
-                        item.clear();
-                        item.quantity = 1;
-                        item.base_type = OBJ_ARMOUR;
-                        item.sub_type = force_type;
-                        continue;
-                    }
+                    force_type = item.sub_type;
+                    item.clear();
+                    item.quantity = 1;
+                    item.base_type = OBJ_ARMOUR;
+                    item.sub_type = force_type;
+                    continue;
                 }
                 return;
             }
@@ -1044,6 +1180,12 @@ static void _generate_armour_item(item_def& item, bool allow_uniques,
         set_item_ego_type(item, OBJ_ARMOUR, _generate_armour_ego(item));
     else if (no_ego)
         item.brand = SPARM_NORMAL;
+    // An additional chance for egos on aux armour (without giving more plusses)
+    else if (armour_is_aux(static_cast<armour_type>(item.sub_type))
+             && x_chance_in_y(item_level * 3 + 15, 200))
+    {
+        set_item_ego_type(item, OBJ_ARMOUR, _generate_armour_ego(item));
+    }
 
     if (item_level < 0)
     {
@@ -1238,8 +1380,7 @@ static int _scroll_weight(item_rarity_type rarity)
     }
 }
 
-static void _generate_scroll_item(item_def& item, int force_type,
-                                  int item_level, int agent)
+static void _generate_scroll_item(item_def& item, int force_type, int agent)
 {
     // determine sub_type:
     if (force_type != OBJ_RANDOM)
@@ -1288,10 +1429,6 @@ static void _generate_scroll_item(item_def& item, int force_type,
                                             1, 3);
 
     item.plus = 0;
-
-    // Don't let monsters use ?summoning too early
-    if (item_level < 2 && item.sub_type == SCR_SUMMONING)
-        item.flags |= ISFLAG_NO_PICKUP;
 }
 
 /// Choose a random skill for a manual to be generated for.
@@ -1318,13 +1455,81 @@ static skill_type _choose_manual_skill()
     return skill;
 }
 
-static void _generate_book_item(item_def& item, bool allow_uniques,
-                                int force_type, int item_level)
+// Largely used to boost the drop rate of low-level 'utility' spells that are
+// of interest all game long (when low-level spells in general get much less
+// common as one gets deeper in the game).
+static int _spell_base_weight(spell_type spell)
+{
+    switch (spell)
+    {
+    case SPELL_APPORTATION:
+    case SPELL_BECKONING:
+        return 120;
+
+    // Due to spellbook weights, which is actually less common than most level
+    // 2 spells by base, so weight it a little higher.
+    case SPELL_BLINK:
+        return 170;
+
+    case SPELL_SUBLIMATION_OF_BLOOD:
+        return 150;
+
+    // Less boost is needed because of their higher level
+    case SPELL_OZOCUBUS_ARMOUR:
+    case SPELL_PASSWALL:
+    case SPELL_SWIFTNESS:
+        return 120;
+
+    default:
+        return 100;
+    }
+}
+
+spell_type choose_parchment_spell(int item_level, spschool school,
+                                  int fixed_spell_level)
+{
+    // Keep ISPEC_GOOD_ITEM from being absurdly overweighted to the top end.
+    item_level = min(30, item_level);
+
+    // Calculate spell level weights based on item level.
+    int lv_weight[9];
+    for (int i = 0; i < 9; ++i)
+        lv_weight[i] = 100 - min(90, (int)(floor(pow(abs(i - item_level / 5) * 2, 2)) + (i * 5)));
+
+    vector<pair<spell_type, int>> weights;
+    for (int i = 0; i < NUM_SPELLS; ++i)
+    {
+        const spell_type spell = (spell_type) i;
+
+        if (!is_player_book_spell(spell)
+            || school != spschool::none && !spell_typematch(spell, school)
+            || fixed_spell_level > 0 && spell_difficulty(spell) != fixed_spell_level)
+        {
+            continue;
+        }
+
+        const int splevel = spell_difficulty(spell);
+        const int weight = _spell_base_weight(spell) * lv_weight[splevel-1];
+        const pair <spell_type, int> weight_pair = { spell, weight };
+        weights.push_back(weight_pair);
+    }
+
+    // If somehow we have been given criteria that match no spell at all, it's
+    // better to return some spell instead of SPELL_NO_SPELL.
+    if (weights.empty())
+        return SPELL_APPORTATION;
+
+    return *random_choose_weighted(weights);
+}
+
+static void _generate_book_item(item_def& item, int force_type, int item_level)
 {
     if (force_type != OBJ_RANDOM)
         item.sub_type = force_type;
     else if (x_chance_in_y(21 + item_level, 4200))
         item.sub_type = BOOK_MANUAL; // skill manual - rare!
+    else if (!one_chance_in(20))
+        item.sub_type = BOOK_PARCHMENT; // almost everything else is a parchment
     else
         item.sub_type = choose_book_type(item_level);
 
@@ -1333,48 +1538,40 @@ static void _generate_book_item(item_def& item, bool allow_uniques,
         item.skill = _choose_manual_skill();
         // Set number of bonus skill points.
         item.skill_points = random_range(2000, 3000);
-        // Preidentify.
-        set_ident_flags(item, ISFLAG_IDENT_MASK);
-        return; // rare enough without being replaced with randarts
     }
-
-    // Only randomly generate randart books for OBJ_RANDOM, since randart
-    // spellbooks aren't merely of-the-same-type-but-better, but
-    // have an entirely different set of spells.
-    if (allow_uniques && force_type == OBJ_RANDOM
-        && x_chance_in_y(101 + item_level * 3, 4000))
-    {
-        int choice = random_choose_weighted(
-            29, BOOK_RANDART_THEME,
-             1, BOOK_RANDART_LEVEL);
-
-        item.sub_type = choice;
-    }
-
-    if (item.sub_type == BOOK_RANDART_THEME)
+    else if (item.sub_type == BOOK_PARCHMENT)
+        item.plus = static_cast<int>(choose_parchment_spell(item_level));
+    else if (item.sub_type == BOOK_RANDART_THEME)
         build_themed_book(item, capped_spell_filter(20));
-    else if (item.sub_type == BOOK_RANDART_LEVEL)
-    {
-        int max_level  = min(9, max(1, item_level / 3));
-        int spl_level  = random_range(1, max_level);
-        make_book_level_randart(item, spl_level);
-    }
 }
 
 static stave_type _get_random_stave_type()
 {
-    stave_type r;
-    do
-    {
-        r = static_cast<stave_type>(random2(NUM_STAVES));
-    }
-    while (item_type_removed(OBJ_STAVES, r));
+    static vector<stave_type> valid_types;
+    if (valid_types.empty())
+        for (int i = STAFF_FIRST_STAFF; i < NUM_STAVES; i++)
+            if (!item_type_removed(OBJ_STAVES, (stave_type)i))
+                valid_types.push_back((stave_type)i);
 
-    return r;
+    return *random_iterator(valid_types);
+}
+
+// Choose a random stave type compatible with any fixed artprops. If no stave
+// type is compatible, we use the last chosen type and ignore the fixed
+// artprops.
+static void _roll_stave_type(item_def& item)
+{
+    for (int i = 0; i < 1000; ++i)
+    {
+        item.sub_type = _get_random_stave_type();
+        if (are_fixed_props_ok(item))
+            return;
+    }
 }
 
 static void _try_make_staff_artefact(item_def& item, bool allow_uniques,
-                                     int item_level, int agent)
+                                     int item_level, int agent,
+                                     bool acquirement)
 {
     const bool force_randart = item_level == ISPEC_RANDART;
 
@@ -1386,8 +1583,11 @@ static void _try_make_staff_artefact(item_def& item, bool allow_uniques,
         // TODO: ???
         item.base_type = OBJ_WEAPONS;
         int fake_force_type = WPN_STAFF;
-        if (_try_make_item_unrand(item, fake_force_type, item_level, agent))
+        if (_try_make_item_unrand(item, fake_force_type, item_level, agent,
+                                  acquirement))
+        {
             return;
+        }
         // We failed. Go back to trying a staff.
         // TODO: support hypothetical fallback to a specific staff type
         item.base_type = OBJ_STAVES;
@@ -1403,14 +1603,16 @@ static void _try_make_staff_artefact(item_def& item, bool allow_uniques,
 }
 
 static void _generate_staff_item(item_def& item, bool allow_uniques,
-                                 int force_type, int item_level, int agent)
+                                 int force_type, int item_level, int agent,
+                                 bool acquirement)
 {
     if (force_type == OBJ_RANDOM)
-        item.sub_type = _get_random_stave_type();
+        _roll_stave_type(item);
     else
         item.sub_type = force_type;
 
-    _try_make_staff_artefact(item, allow_uniques, item_level, agent);
+    _try_make_staff_artefact(item, allow_uniques, item_level, agent,
+                             acquirement);
 }
 
 static void _generate_rune_item(item_def& item, int force_type)
@@ -1439,6 +1641,26 @@ static void _generate_gem_item(item_def& item, int force_type)
     item.sub_type = force_type;
 }
 
+jewellery_type get_random_amulet_type()
+{
+    static vector<jewellery_type> valid_types;
+    if (valid_types.empty())
+        for (int i = AMU_FIRST_AMULET; i < NUM_JEWELLERY; i++)
+            if (!item_type_removed(OBJ_JEWELLERY, (jewellery_type)i))
+                valid_types.push_back((jewellery_type)i);
+    return *random_iterator(valid_types);
+}
+
+jewellery_type get_random_ring_type()
+{
+    static vector<jewellery_type> valid_types;
+    if (valid_types.empty())
+        for (int i = RING_FIRST_RING; i < NUM_RINGS; i++)
+            if (!item_type_removed(OBJ_JEWELLERY, (jewellery_type)i))
+                valid_types.push_back((jewellery_type)i);
+    return *random_iterator(valid_types);
+}
+
 static bool _try_make_jewellery_unrandart(item_def& item, int force_type,
                                           int item_level, int agent)
 {
@@ -1449,7 +1671,7 @@ static bool _try_make_jewellery_unrandart(item_def& item, int force_type,
         && one_chance_in(20)
         && x_chance_in_y(101 + item_level * 3, 2000))
     {
-        if (_try_make_item_unrand(item, type, item_level, agent))
+        if (_try_make_item_unrand(item, type, item_level, agent, false))
             return true;
     }
 
@@ -1457,15 +1679,19 @@ static bool _try_make_jewellery_unrandart(item_def& item, int force_type,
 }
 
 /**
- * A 'good' plus for stat rings is GOOD_STAT_RING_PLUS, for other rings it's
- * GOOD_RING_PLUS.
+ * Generate an appropriate 'plus' value for a given type of jewellery.
+ * Currently only rings use non-zero plus values, with stat rings usings
+ * GOOD_STAT_RING_PLUS, protection/slaying using GOOD_RING_PLUS, and evasion
+ * using its own value.
  *
- * @param subtype       The type of ring in question.
- * @return              4, 5 or 6.
- *                      (minor numerical variations are boring.)
+ * @param subtype       The type of jewellery in question.
+ * @return              A 'plus' for that jewellery.
  */
-static short _good_jewellery_plus(int subtype)
+short determine_jewellery_plus(int subtype)
 {
+    if (!jewellery_type_has_pluses(subtype))
+        return 0;
+
     switch (subtype)
     {
         case RING_STRENGTH:
@@ -1479,18 +1705,30 @@ static short _good_jewellery_plus(int subtype)
     }
 }
 
-/**
- * Generate a random 'plus' for a given type of ring.
- *
- * @param subtype       The type of ring in question.
- * @return              A 'plus' for that ring. 0 for most types.
- */
-static short _determine_ring_plus(int subtype)
+// Choose a random ring type compatible with any fixed artprops. If no ring
+// type is compatible, we use the last chosen type and ignore the fixed
+// artprops.
+static void _roll_ring_type(item_def& item)
 {
-    if (!jewellery_type_has_plusses(subtype))
-        return 0;
+    for (int i = 0; i < 1000; ++i)
+    {
+        item.sub_type = get_random_ring_type();
+        if (are_fixed_props_ok(item))
+            return;
+    }
+}
 
-    return _good_jewellery_plus(subtype);
+// Choose a random amulet type compatible with any fixed artprops. If no amulet
+// type is compatible, we use the last chosen type and ignore the fixed
+// artprops.
+static void _roll_amulet_type(item_def& item)
+{
+    for (int i = 0; i < 1000; ++i)
+    {
+        item.sub_type = get_random_amulet_type();
+        if (are_fixed_props_ok(item))
+            return;
+    }
 }
 
 static void _generate_jewellery_item(item_def& item, bool allow_uniques,
@@ -1504,25 +1742,22 @@ static void _generate_jewellery_item(item_def& item, bool allow_uniques,
     }
 
     // Determine subtype.
-    // Note: removed double probability reduction for some subtypes
     if (force_type != OBJ_RANDOM
+        // These values request a random ring or a random amulet, respectively.
         && force_type != NUM_RINGS
         && force_type != NUM_JEWELLERY)
     {
         item.sub_type = force_type;
     }
-    else
+    else if (force_type == NUM_RINGS
+             || force_type == OBJ_RANDOM && !one_chance_in(4))
     {
-        if (force_type == NUM_RINGS)
-            item.sub_type = get_random_ring_type();
-        else if (force_type == NUM_JEWELLERY)
-            item.sub_type = get_random_amulet_type();
-        else
-            item.sub_type = (one_chance_in(4) ? get_random_amulet_type()
-                                              : get_random_ring_type());
+        _roll_ring_type(item);
     }
+    else
+        _roll_amulet_type(item);
 
-    item.plus = _determine_ring_plus(item.sub_type);
+    item.plus = determine_jewellery_plus(item.sub_type);
 
     // All jewellery base types should now work. - bwr
     if (item_level == ISPEC_RANDART
@@ -1534,35 +1769,26 @@ static void _generate_jewellery_item(item_def& item, bool allow_uniques,
 }
 
 /// For a given dungeon depth (or item level), how much weight should we give
-/// to each talisman?
-static const vector<random_pick_entry<talisman_type>> talisman_weights =
+/// to each talisman tier?
+static const vector<random_pick_entry<int>> talisman_weights =
 {
-    // tier 0
-    {  0, 20,  45, FALL, TALISMAN_BEAST },
-    {  0, 35,   5, FLAT, TALISMAN_BEAST },
-    {  0, 20,  45, FALL, TALISMAN_FLUX },
-    {  0, 35,   5, FLAT, TALISMAN_FLUX },
-    // tier 1
-    {  0, 27,  90, PEAK, TALISMAN_MAW },
-    {  0, 35,  10, FLAT, TALISMAN_MAW },
-    {  0, 27,  90, PEAK, TALISMAN_SERPENT },
-    {  0, 35,  10, FLAT, TALISMAN_SERPENT },
-    {  0, 27,  90, PEAK, TALISMAN_BLADE },
-    {  0, 35,  10, FLAT, TALISMAN_BLADE },
-    // tier 2
-    {  8, 20,  25, RISE, TALISMAN_STATUE },
-    { 21, 35,  25, FLAT, TALISMAN_STATUE },
-    {  0, 35,   5, FLAT, TALISMAN_STATUE },
-    {  8, 20,  25, RISE, TALISMAN_DRAGON },
-    { 21, 35,  25, FLAT, TALISMAN_DRAGON },
-    {  0, 35,   5, FLAT, TALISMAN_DRAGON },
-    // tier 3
-    { 20, 27,  25, RISE, TALISMAN_DEATH },
-    { 28, 35,  25, FLAT, TALISMAN_DEATH },
-    {  0, 35,   5, FLAT, TALISMAN_DEATH },
-    { 20, 27,  25, RISE, TALISMAN_STORM },
-    { 28, 35,  25, FLAT, TALISMAN_STORM },
-    {  0, 35,   5, FLAT, TALISMAN_STORM },
+    {  0, 10,  65, FALL, 1 },
+    {  0, 35,   5, FLAT, 1 },
+
+    {  -5, 20, 56, PEAK, 2 },
+    {  0, 35,  12, FLAT, 2 },
+
+    {  5, 22,  30, RISE, 3 },
+    { 21, 35,  30, FLAT, 3 },
+    {  0, 35,   5, FLAT, 3 },
+
+    { 12, 27,  24, RISE, 4 },
+    { 28, 35,  24, FLAT, 4 },
+    {  0, 35,   5, FLAT, 4 },
+
+    { 20, 27,  15, RISE, 5 },
+    { 28, 35,  15, FLAT, 5 },
+    {  0, 35,   5, FLAT, 5 },
 };
 
 static int _talisman_level(int item_level)
@@ -1575,38 +1801,53 @@ static int _talisman_level(int item_level)
         return 15; // ?? arbitrary
     case ISPEC_RANDART:
     case ISPEC_GOOD_ITEM:
-        return 27; // ?? arbitrary
+        return 25; // Relatively even mix of higher-tier options
     default:
         return min(item_level, 35); // roughly the bottom of the Hells
     }
 }
 
-static int _pick_talisman_type(int force_type, int lvl)
+// Choose a random talisman type compatible with any fixed artprops. If no
+// talisman type is compatible, we use the last chosen type and ignore the
+// fixed artprops.
+static void _roll_talisman_type(item_def &item, int lvl)
 {
-    if (force_type != OBJ_RANDOM)
-        return force_type;
+    random_picker<int, 11> picker;
 
-    random_picker<talisman_type, NUM_TALISMANS * 3 /*ew*/> picker;
-    return picker.pick(talisman_weights, lvl, NUM_TALISMANS);
+    for (int i = 0; i < 1000; ++i)
+    {
+        const int tier = picker.pick(talisman_weights, lvl, 3);
+        const vector<talisman_type> types = talismans_by_tier(tier);
+        item.sub_type = types[random2(types.size())];
+        if (are_fixed_props_ok(item))
+            return;
+    }
 }
 
 static void _generate_talisman_item(item_def& item, int force_type, int item_level)
 {
     const int lvl = _talisman_level(item_level);
-    item.sub_type = _pick_talisman_type(force_type, lvl);
-    if (item_level == ISPEC_RANDART || x_chance_in_y(lvl, 270))
+
+    if (force_type != OBJ_RANDOM)
+        item.sub_type = force_type;
+    else
+        _roll_talisman_type(item, lvl);
+
+    // Make randarts significantly more common for 'low-tier' talisman rolls
+    // compared to the expected average at a given item level (very roughly).
+    const int tier = talisman_tier(static_cast<talisman_type>(item.sub_type));
+    const int randart_chance = max(0, lvl - (tier - 1) * 6) * 5 / 2 + 5;
+    if (item_level == ISPEC_RANDART || x_chance_in_y(randart_chance, 100))
         make_item_randart(item);
 }
 
 misc_item_type get_misc_item_type(int force_type, bool exclude)
 {
     if (force_type != OBJ_RANDOM)
-    {
-        if (exclude && you.generated_misc.count((misc_item_type)force_type))
-            return NUM_MISCELLANY;
         return (misc_item_type)force_type;
-    }
+
     set<misc_item_type> choices;
+
     if (exclude)
     {
         choices = {
@@ -1616,8 +1857,6 @@ misc_item_type get_misc_item_type(int force_type, bool exclude)
             MISC_PHANTOM_MIRROR,
             (misc_item_type)item_for_set(ITEM_SET_AREA_MISCELLANY)
         };
-        for (auto it : you.generated_misc)
-            choices.erase(it);
     }
     else
     {
@@ -1636,26 +1875,6 @@ misc_item_type get_misc_item_type(int force_type, bool exclude)
     return NUM_MISCELLANY;
 }
 
-// May also be called when a wanderer gets assigned a misc evoker at start
-void handle_generated_misc(misc_item_type typ)
-{
-    switch (typ)
-    {
-    case MISC_SACK_OF_SPIDERS:
-    case MISC_BOX_OF_BEASTS:
-    case MISC_LIGHTNING_ROD:
-    case MISC_PHIAL_OF_FLOODS:
-    case MISC_PHANTOM_MIRROR:
-    case MISC_TIN_OF_TREMORSTONES:
-    case MISC_CONDENSER_VANE:
-    case MISC_GRAVITAMBOURINE:
-        you.generated_misc.insert(typ);
-        break;
-    default:
-        break;
-    }
-}
-
 static void _generate_misc_item(item_def& item, int force_type, int item_level)
 {
     const auto typ = get_misc_item_type(force_type);
@@ -1666,7 +1885,6 @@ static void _generate_misc_item(item_def& item, int force_type, int item_level)
         return;
     }
     item.sub_type = typ;
-    handle_generated_misc(typ);
 }
 
 /**
@@ -1690,7 +1908,6 @@ static bool _ego_unrand_only(int base_type, int ego)
     {
         switch (static_cast<brand_type>(ego))
         {
-        case SPWPN_REAPING:
         case SPWPN_FOUL_FLAME:
         case SPWPN_ACID:
             return true;
@@ -1765,9 +1982,9 @@ static void _setup_fallback_randart(const int unrand_id,
         && !_ego_unrand_only(item.base_type, unrand.prpty[ARTP_BRAND])
         && item.base_type == unrand.base_type // brand isn't well-defined for != case
         && ((item.base_type == OBJ_WEAPONS
-             && is_weapon_brand_ok(item.sub_type, unrand.prpty[ARTP_BRAND], true))
+             && is_weapon_brand_ok(force_type, unrand.prpty[ARTP_BRAND], true))
             || (item.base_type == OBJ_ARMOUR
-             && is_armour_brand_ok(item.sub_type, unrand.prpty[ARTP_BRAND], true))))
+             && is_armour_brand_ok(force_type, unrand.prpty[ARTP_BRAND], true))))
     {
         // maybe do jewellery too?
         item.brand = unrand.prpty[ARTP_BRAND];
@@ -1796,8 +2013,10 @@ static void _setup_fallback_randart(const int unrand_id,
  * @param item_level How powerful the item is allowed to be
  * @param force_ego The desired ego/brand
  * @param agent The agent creating the item (Example: Xom) or -1 if NA
+ * @param acquirement Whether the item should be tailored to fit the player
  * @param custom_name A custom name for the item
  * @param props Any special item props
+ * @param mons The monster who must be able to wield this (if any)
  *
  * @return The generated item's item slot or NON_ITEM if it fails.
  */
@@ -1807,8 +2026,10 @@ int items(bool allow_uniques,
           int item_level,
           int force_ego,
           int agent,
+          bool acquirement,
           string custom_name,
-          CrawlHashTable const *fixed_props)
+          CrawlHashTable const *fixed_props,
+          monster *mons)
 {
     rng::subgenerator item_rng;
 
@@ -1827,8 +2048,6 @@ int items(bool allow_uniques,
 
     const bool force_good = item_level >= ISPEC_GIFT;
 
-    if (force_ego != 0)
-        allow_uniques = false;
 
     item.brand = force_ego;
 
@@ -1848,13 +2067,14 @@ int items(bool allow_uniques,
         // Total weight: 1660
         item.base_type = random_choose_weighted(
                                     10, OBJ_STAVES,
+                                    25, OBJ_TALISMANS,
                                     45, OBJ_JEWELLERY,
-                                    45, OBJ_BOOKS,
+                                    46, OBJ_MISSILES,
                                     70, OBJ_WANDS,
+                                   155, OBJ_BOOKS,
                                    212, OBJ_ARMOUR,
                                    212, OBJ_WEAPONS,
                                    176, OBJ_POTIONS,
-                                   180, OBJ_MISSILES,
                                    270, OBJ_SCROLLS,
                                    440, OBJ_GOLD);
 
@@ -1869,11 +2089,8 @@ int items(bool allow_uniques,
             item.base_type = random_choose(OBJ_POTIONS, OBJ_SCROLLS);
         }
 
-        // Sorry. Trying to get a high enough weight of talismans early
-        // so that folks can upgrade, etc, without deluging players with
-        // them later.
-        if (one_chance_in(100) && !x_chance_in_y(max(item_level, 5) * 2, 100))
-            item.base_type = OBJ_TALISMANS;
+        if (one_chance_in(275) && !x_chance_in_y(item_level, 35))
+            item.base_type = OBJ_BAUBLES;
     }
 
     ASSERT(force_type == OBJ_RANDOM
@@ -1912,7 +2129,7 @@ int items(bool allow_uniques,
     {
     case OBJ_WEAPONS:
         _generate_weapon_item(item, allow_uniques, force_type, item_level,
-                              agent);
+                              agent, acquirement, mons);
         break;
 
     case OBJ_MISSILES:
@@ -1933,7 +2150,7 @@ int items(bool allow_uniques,
         break;
 
     case OBJ_SCROLLS:
-        _generate_scroll_item(item, force_type, item_level, agent);
+        _generate_scroll_item(item, force_type, agent);
         break;
 
     case OBJ_JEWELLERY:
@@ -1942,14 +2159,14 @@ int items(bool allow_uniques,
         break;
 
     case OBJ_BOOKS:
-        _generate_book_item(item, allow_uniques, force_type, item_level);
+        _generate_book_item(item, force_type, item_level);
         break;
 
     case OBJ_STAVES:
         // Don't generate unrand staves this way except through acquirement,
         // since they also generate as OBJ_WEAPONS.
         _generate_staff_item(item, (agent != NO_AGENT), force_type,
-                             item_level, agent);
+                             item_level, agent, acquirement);
         break;
 
     case OBJ_ORBS:              // always forced in current setup {dlb}
@@ -1974,6 +2191,13 @@ int items(bool allow_uniques,
         item.sub_type = 0;
         break;
 
+    case OBJ_BAUBLES:
+        item.base_type = OBJ_BAUBLES;
+        item.sub_type = force_type != OBJ_RANDOM ? force_type
+                        : one_chance_in(3) ? BAUBLE_CENTIPEDE : BAUBLE_FLUX;
+        item.quantity = random_range(2, 3);
+        break;
+
     // that is, everything turns to gold if not enumerated above, so ... {dlb}
     default:
         item.base_type = OBJ_GOLD;
@@ -1987,16 +2211,15 @@ int items(bool allow_uniques,
         break;
     }
 
-    if (item.base_type == OBJ_WEAPONS
-          && !is_weapon_brand_ok(item.sub_type, get_weapon_brand(item), false)
-        || item.base_type == OBJ_ARMOUR
-          && !is_armour_brand_ok(item.sub_type, get_armour_ego_type(item), false)
-        || item.base_type == OBJ_MISSILES
-          && !is_missile_brand_ok(item.sub_type, item.brand, false))
+    if (item_has_invalid_brand(item))
     {
-        mprf(MSGCH_ERROR, "Invalid brand on item %s, annulling.",
-            item.name(DESC_PLAIN, false, true, false, false, ISFLAG_KNOW_PLUSES).c_str());
-        item.brand = 0;
+        dprf(DIAG_DNGN, "Invalid brand on item %s, annulling.",
+            item.name(DESC_PLAIN, false, true, false, false).c_str());
+
+        if (is_artefact(item))
+            item.props[ARTEFACT_PROPS_KEY].get_vector()[ARTP_BRAND].get_short() = 0;
+        else
+            item.brand = 0;
     }
 
     // Colour the item.
@@ -2038,6 +2261,18 @@ void reroll_brand(item_def &item, int item_level)
     item_set_appearance(item);
 }
 
+bool item_has_invalid_brand(const item_def& item)
+{
+    if (item.base_type == OBJ_WEAPONS)
+        return !is_weapon_brand_ok(item.sub_type, get_weapon_brand(item), false);
+    else if (item.base_type == OBJ_ARMOUR)
+        return !is_armour_brand_ok(item.sub_type, get_armour_ego_type(item), false);
+    else if (item.base_type == OBJ_MISSILES)
+        return !is_missile_brand_ok(item.sub_type, item.brand, false);
+
+    return false;
+}
+
 static bool _weapon_is_visibly_special(const item_def &item)
 {
     const int brand = get_weapon_brand(item);
@@ -2064,37 +2299,6 @@ static bool _armour_is_visibly_special(const item_def &item)
         return true;
 
     return false;
-}
-
-
-jewellery_type get_random_amulet_type()
-{
-    static vector<jewellery_type> valid_types;
-    if (valid_types.empty())
-        for (int i = AMU_FIRST_AMULET; i < NUM_JEWELLERY; i++)
-            if (!item_type_removed(OBJ_JEWELLERY, (jewellery_type)i))
-                valid_types.push_back((jewellery_type)i);
-    return *random_iterator(valid_types);
-}
-
-static jewellery_type _get_raw_random_ring_type()
-{
-    static vector<jewellery_type> valid_types;
-    if (valid_types.empty())
-        for (int i = RING_FIRST_RING; i < NUM_RINGS; i++)
-            if (!item_type_removed(OBJ_JEWELLERY, (jewellery_type)i))
-                valid_types.push_back((jewellery_type)i);
-    return *random_iterator(valid_types);
-}
-
-jewellery_type get_random_ring_type()
-{
-    const jewellery_type j = _get_raw_random_ring_type();
-    // Adjusted distribution here. - bwr
-    if (j == RING_SLAYING && !one_chance_in(3))
-        return _get_raw_random_ring_type();
-
-    return j;
 }
 
 // Sets item appearance to match brands, if any.
@@ -2125,6 +2329,56 @@ void item_set_appearance(item_def &item)
     default:
         break;
     }
+}
+
+void lucky_upgrade_item(item_def& item)
+{
+    // Only have a chance to discover a better item on first spotting it (and
+    // not for items that are already artefacts - which is harmless, but
+    // produces confusing messages).
+    if (item.flags & (ISFLAG_SEEN | ISFLAG_ARTEFACT_MASK))
+        return;
+
+    // 3-5% chance of upgrading an item.
+    if (!you.has_mutation(MUT_LUCKY)
+        || !x_chance_in_y(1 + you.get_mutation_level(MUT_LUCKY) * 2, 100))
+    {
+        return;
+    }
+
+    string old_name = uppercase_first(item.name(DESC_THE, false, true));
+    bool did_upgrade = false;
+
+    // Need to use the bespoke methods for weapons/armour so that it hands out
+    // plusses appropriately (or one ends up with tons of +0 randart armour,
+    // which isn't very useable).
+    if (item.base_type == OBJ_ARMOUR)
+        did_upgrade = _try_make_armour_artefact(item, 0, ISPEC_RANDART, 0);
+    else if (item.base_type == OBJ_WEAPONS)
+        did_upgrade = _try_make_weapon_artefact(item, 0, ISPEC_RANDART, true, 0, true);
+    else
+        did_upgrade = make_item_randart(item);
+
+    if (did_upgrade)
+    {
+        // Messaging is really weird if we don't do this, and it seems a
+        // relatively unimportant freebie.
+        identify_item(item);
+        mprf("<cyan>Lucky! %s is actually %s</cyan>!", old_name.c_str(), item.name(DESC_THE).c_str());
+    }
+}
+
+// Drop a fresh net on the ground after an actor somehow escapes from it.
+void drop_net_at(const coord_def& pos)
+{
+    item_def item;
+    item.base_type = OBJ_MISSILES;
+    item.sub_type  = MI_THROWING_NET;
+    item.quantity  = 1;
+    set_item_ego_type(item, OBJ_MISSILES, SPMSL_NORMAL);
+    item_colour(item);
+
+    copy_item_to_grid(item, pos);
 }
 
 #if defined(DEBUG_DIAGNOSTICS) || defined(DEBUG_TESTS)
@@ -2162,7 +2416,7 @@ void makeitem_tests()
         if (item.brand == SPWPN_ORC_SLAYING
             || item.brand == SPWPN_REACHING
             || item.brand == SPWPN_RETURNING
-            || item.brand == SPWPN_CONFUSE
+            || item.brand == SPWPN_CONFUSING_TOUCH
             || item.brand == SPWPN_DRAGON_SLAYING)
         {
             item.brand = SPWPN_FORBID_BRAND;

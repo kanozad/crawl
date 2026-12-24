@@ -17,6 +17,7 @@
 void packed_cell::clear()
 {
     num_dngn_overlay = 0;
+    dngn_overlay.fill(0);
     fg = 0;
     bg = 0;
     cloud = 0;
@@ -82,9 +83,25 @@ enum wave_type
     WV_DEEP,
 };
 
-static void _add_overlay(int tileidx, packed_cell& cell)
+
+void packed_cell::add_overlay(tileidx_t tileidx)
 {
-    cell.dngn_overlay[cell.num_dngn_overlay++] = tileidx;
+    // Deduplicate existing identical overlays
+    // There's a ton of ways to implement this.
+    // This way, which does rely on the empty portion of the array being
+    // zeroed, is friendly to auto-vectorization.
+    // Clang 19.1.0 happily auto-vectorizes this on -O2
+    // auto end = dngn_overlay.begin() + num_dngn_overlay;
+    // or something like that might be more efficient for gcc though?
+    auto end = dngn_overlay.end();
+    bool not_present = find(dngn_overlay.begin(), end, tileidx) == end;
+    if (not_present)
+    {
+        const int insert_pos = num_dngn_overlay++;
+        // If we get an assert here, we'll either add a check to ignore
+        // additional overlays or increase the overlay array size.
+        dngn_overlay[insert_pos] = tileidx;
+    }
 }
 
 typedef bool (*map_predicate) (const coord_def&, crawl_view_buffer& vbuf);
@@ -137,7 +154,7 @@ static void _add_directional_overlays(const coord_def& gc, crawl_view_buffer& vb
             continue;
 
         if (dir_mask & (1 << i))
-            _add_overlay(tileidx, cell);
+            cell.add_overlay(tileidx);
 
         tileidx++;
     }
@@ -158,12 +175,23 @@ static void _pack_shoal_waves(const coord_def &gc, crawl_view_buffer& vbuf)
 
     if (feat == DNGN_DEEP_WATER && feat_has_ink)
     {
-        _add_overlay(TILE_WAVE_INK_FULL, cell);
+        cell.add_overlay(TILE_WAVE_INK_FULL);
         return;
     }
 
-    if (feat_is_solid(feat) || feat == DNGN_LAVA)
+    // Wave tiles look quite bad over lava and are hidden by most solid features,
+    // but allow them to show through solid features that have large amounts of
+    // empty space in them.
+    if (feat == DNGN_LAVA
+        || (feat_is_solid(feat)
+                && feat != DNGN_TREE
+                && !feat_is_statuelike(feat)
+                && feat != DNGN_GRATE
+                && feat != DNGN_RUNED_CLEAR_DOOR
+                && feat != DNGN_MALIGN_GATEWAY))
+    {
         return;
+    }
 
     const bool ink_only = (feat == DNGN_DEEP_WATER);
 
@@ -276,13 +304,13 @@ static void _pack_shoal_waves(const coord_def &gc, crawl_view_buffer& vbuf)
     {
         // First check for shallow water.
         if (north == WV_SHALLOW)
-            _add_overlay(TILE_WAVE_N, cell);
+            cell.add_overlay(TILE_WAVE_N);
         if (south == WV_SHALLOW)
-            _add_overlay(TILE_WAVE_S, cell);
+            cell.add_overlay(TILE_WAVE_S);
         if (east == WV_SHALLOW)
-            _add_overlay(TILE_WAVE_E, cell);
+            cell.add_overlay(TILE_WAVE_E);
         if (west == WV_SHALLOW)
-            _add_overlay(TILE_WAVE_W, cell);
+            cell.add_overlay(TILE_WAVE_W);
 
         // Then check for deep water, overwriting shallow
         // corner waves, if necessary.
@@ -292,53 +320,53 @@ static void _pack_shoal_waves(const coord_def &gc, crawl_view_buffer& vbuf)
         int mod = (feat == DNGN_SHALLOW_WATER) ? 1 : 0;
 
         if (north == WV_DEEP)
-            _add_overlay(TILE_WAVE_DEEP_N + mod, cell);
+            cell.add_overlay(TILE_WAVE_DEEP_N + mod);
         if (south == WV_DEEP)
-            _add_overlay(TILE_WAVE_DEEP_S + mod, cell);
+            cell.add_overlay(TILE_WAVE_DEEP_S + mod);
         if (east == WV_DEEP)
-            _add_overlay(TILE_WAVE_DEEP_E + mod, cell);
+            cell.add_overlay(TILE_WAVE_DEEP_E + mod);
         if (west == WV_DEEP)
-            _add_overlay(TILE_WAVE_DEEP_W + mod, cell);
+            cell.add_overlay(TILE_WAVE_DEEP_W + mod);
 
         if (ne == WV_SHALLOW && !north && !east)
-            _add_overlay(TILE_WAVE_CORNER_NE, cell);
+            cell.add_overlay(TILE_WAVE_CORNER_NE);
         else if (ne == WV_DEEP && north != WV_DEEP && east != WV_DEEP)
-            _add_overlay(TILE_WAVE_DEEP_CORNER_NE + mod, cell);
+            cell.add_overlay(TILE_WAVE_DEEP_CORNER_NE + mod);
         if (nw == WV_SHALLOW && !north && !west)
-            _add_overlay(TILE_WAVE_CORNER_NW, cell);
+            cell.add_overlay(TILE_WAVE_CORNER_NW);
         else if (nw == WV_DEEP && north != WV_DEEP && west != WV_DEEP)
-            _add_overlay(TILE_WAVE_DEEP_CORNER_NW + mod, cell);
+            cell.add_overlay(TILE_WAVE_DEEP_CORNER_NW + mod);
         if (se == WV_SHALLOW && !south && !east)
-            _add_overlay(TILE_WAVE_CORNER_SE, cell);
+            cell.add_overlay(TILE_WAVE_CORNER_SE);
         else if (se == WV_DEEP && south != WV_DEEP && east != WV_DEEP)
-            _add_overlay(TILE_WAVE_DEEP_CORNER_SE + mod, cell);
+            cell.add_overlay(TILE_WAVE_DEEP_CORNER_SE + mod);
         if (sw == WV_SHALLOW && !south && !west)
-            _add_overlay(TILE_WAVE_CORNER_SW, cell);
+            cell.add_overlay(TILE_WAVE_CORNER_SW);
         else if (sw == WV_DEEP && south != WV_DEEP && west != WV_DEEP)
-            _add_overlay(TILE_WAVE_DEEP_CORNER_SW + mod, cell);
+            cell.add_overlay(TILE_WAVE_DEEP_CORNER_SW + mod);
     }
 
     // Overlay with ink sheen, if necessary.
     if (feat_has_ink)
-        _add_overlay(TILE_WAVE_INK_FULL, cell);
+        cell.add_overlay(TILE_WAVE_INK_FULL);
     else
     {
         if (inkn)
-            _add_overlay(TILE_WAVE_INK_N, cell);
+            cell.add_overlay(TILE_WAVE_INK_N);
         if (inks)
-            _add_overlay(TILE_WAVE_INK_S, cell);
+            cell.add_overlay(TILE_WAVE_INK_S);
         if (inke)
-            _add_overlay(TILE_WAVE_INK_E, cell);
+            cell.add_overlay(TILE_WAVE_INK_E);
         if (inkw)
-            _add_overlay(TILE_WAVE_INK_W, cell);
+            cell.add_overlay(TILE_WAVE_INK_W);
         if (inkne || inkn || inke)
-            _add_overlay(TILE_WAVE_INK_CORNER_NE, cell);
+            cell.add_overlay(TILE_WAVE_INK_CORNER_NE);
         if (inknw || inkn || inkw)
-            _add_overlay(TILE_WAVE_INK_CORNER_NW, cell);
+            cell.add_overlay(TILE_WAVE_INK_CORNER_NW);
         if (inkse || inks || inke)
-            _add_overlay(TILE_WAVE_INK_CORNER_SE, cell);
+            cell.add_overlay(TILE_WAVE_INK_CORNER_SE);
         if (inksw || inks || inkw)
-            _add_overlay(TILE_WAVE_INK_CORNER_SW, cell);
+            cell.add_overlay(TILE_WAVE_INK_CORNER_SW);
     }
 }
 
@@ -368,16 +396,6 @@ static bool _is_seen_shallow(coord_def gc, crawl_view_buffer& vbuf)
     return feat == DNGN_SHALLOW_WATER || feat == DNGN_MANGROVE;
 }
 
-static tileidx_t _base_wave_tile(colour_t colour)
-{
-    switch (colour)
-    {
-        case BLACK: return TILE_DNGN_WAVE_N;
-        case GREEN: return TILE_MURKY_WAVE_N;
-        default: die("no %s deep water wave tiles", colour_to_str(colour).c_str());
-    }
-}
-
 static void _pack_default_waves(const coord_def &gc, crawl_view_buffer& vbuf)
 {
     auto& cell = vbuf(gc).tile;
@@ -393,16 +411,16 @@ static void _pack_default_waves(const coord_def &gc, crawl_view_buffer& vbuf)
     if (!feat_is_water(feat) && !feat_is_lava(feat))
         return;
 
-    if (feat == DNGN_DEEP_WATER && (colour == BLACK || colour == GREEN))
+    if (feat == DNGN_DEEP_WATER)
     {
         // +7 and -- reverse the iteration order
-        int tile = _base_wave_tile(colour) + 7;
+        int tile = tile_dngn_coloured(TILE_DNGN_WAVE_N, colour) + 7;
         for (adjacent_iterator ai(gc); ai; ++ai, --tile)
         {
             if (ai->x < 0 || ai->x >= vbuf.size().x || ai->y < 0 || ai->y >= vbuf.size().y)
                 continue;
             if (_is_seen_shallow(*ai, vbuf))
-                _add_overlay(tile, cell);
+                cell.add_overlay(tile);
         }
     }
 
@@ -410,18 +428,18 @@ static void _pack_default_waves(const coord_def &gc, crawl_view_buffer& vbuf)
     bool west  = _is_seen_land(coord_def(gc.x - 1, gc.y), vbuf);
     bool east  = _is_seen_land(coord_def(gc.x + 1, gc.y), vbuf);
 
-    if (north || west || east && (colour == BLACK || colour == LIGHTGREEN))
+    if (north || west || east)
     {
         if (north)
-            _add_overlay(TILE_SHORE_N, cell);
+            cell.add_overlay(TILE_SHORE_N);
         if (west)
-            _add_overlay(TILE_SHORE_W, cell);
+            cell.add_overlay(TILE_SHORE_W);
         if (east)
-            _add_overlay(TILE_SHORE_E, cell);
+            cell.add_overlay(TILE_SHORE_E);
         if (north && west)
-            _add_overlay(TILE_SHORE_NW, cell);
+            cell.add_overlay(TILE_SHORE_NW);
         if (north && east)
-            _add_overlay(TILE_SHORE_NE, cell);
+            cell.add_overlay(TILE_SHORE_NE);
     }
 }
 
@@ -448,27 +466,27 @@ static void _pack_wall_shadows(const coord_def &gc, crawl_view_buffer& vbuf,
     if (_is_seen_wall(coord_def(gc.x - 1, gc.y), vbuf))
     {
         offset = _is_seen_wall(coord_def(gc.x - 1, gc.y - 1), vbuf) ? 0 : 5;
-        _add_overlay(tile + offset, cell);
+        cell.add_overlay(tile + offset);
         nw = 1;
     }
     if (_is_seen_wall(coord_def(gc.x, gc.y - 1), vbuf))
     {
-        _add_overlay(tile + 2, cell);
+        cell.add_overlay(tile + 2);
         ne = 1;
         nw = 1;
     }
     if (_is_seen_wall(coord_def(gc.x + 1, gc.y), vbuf))
     {
         offset = _is_seen_wall(coord_def(gc.x + 1, gc.y - 1), vbuf) ? 4 : 6;
-        _add_overlay(tile + offset, cell);
+        cell.add_overlay(tile + offset);
         ne = 1;
     }
 
     // corners
     if (nw == 0 && _is_seen_wall(coord_def(gc.x - 1, gc.y - 1), vbuf))
-        _add_overlay(tile + 1, cell);
+        cell.add_overlay(tile + 1);
     if (ne == 0 && _is_seen_wall(coord_def(gc.x + 1, gc.y - 1), vbuf))
-        _add_overlay(tile + 3, cell);
+        cell.add_overlay(tile + 3);
 }
 
 static bool _is_seen_slimy_wall(const coord_def& gc, crawl_view_buffer &vbuf)
@@ -494,20 +512,18 @@ void pack_cell_overlays(const coord_def &gc, crawl_view_buffer &vbuf)
     else
         _pack_default_waves(gc, vbuf);
 
-    if (env.level_state & LSTATE_SLIMY_WALL
-        && cell.map_knowledge.feat() != DNGN_SLIMY_WALL)
+    if (cell.map_knowledge.flags & MAP_CORRODING)
     {
         _add_directional_overlays(gc, vbuf, TILE_SLIME_OVERLAY,
                                   _is_seen_slimy_wall);
     }
-    else if (env.level_state & LSTATE_ICY_WALL
-             && cell.map_knowledge.flags & MAP_ICY)
+    else if (cell.map_knowledge.flags & MAP_ICY)
     {
         if (feat_is_wall(cell.map_knowledge.feat()))
         {
             const int count = tile_dngn_count(TILE_DNGN_WALL_ICY_WALL_OVERLAY);
-            _add_overlay(TILE_DNGN_WALL_ICY_WALL_OVERLAY
-                    + (gc.y * GXM + gc.x) % count, cell);
+            cell.add_overlay(TILE_DNGN_WALL_ICY_WALL_OVERLAY
+                    + (gc.y * GXM + gc.x) % count);
         }
         else
         {
@@ -522,5 +538,11 @@ void pack_cell_overlays(const coord_def &gc, crawl_view_buffer &vbuf)
             shadow_tile = TILE_DNGN_WALL_SHADOW_DARK;
         _pack_wall_shadows(gc, vbuf, shadow_tile);
     }
+}
+
+bool is_in_water(const packed_cell& cell)
+{
+    return cell.bg.has_flag(TILE_FLAG_WATER)
+           && !cell.fg.has_flag(TILE_FLAG_FLYING);
 }
 #endif //TILECELL.CC

@@ -39,9 +39,17 @@ Bai Suzhen title
 
 Bai Suzhen, Madame White Snake
 %%%%
+Boreas title
+
+Boreas, Scion of the North Wind
+%%%%
 Boris title
 
 Boris, Master of Life and Death
+%%%%
+Cassandra title
+
+Cassandra the Doomed Oracle
 %%%%
 Cerebov title
 
@@ -118,6 +126,10 @@ Geryon, Gatekeeper of Hell
 Gloorx Vloq title
 
 Gloorx Vloq, Demon Lord of Darkness
+%%%%
+Goji title
+
+Goji, Who Cannot Be Seen
 %%%%
 Grum title
 
@@ -247,6 +259,10 @@ Nikola title
 
 Nikola the Mad Inventor
 %%%%
+Nobody title
+
+Nobody, Grudge of the Unmourned
+%%%%
 Norris title
 
 Norris the Philosopher
@@ -266,10 +282,6 @@ Pikel, Merchant of Souls
 Polyphemus title
 
 Polyphemus the Watchful Shepherd
-%%%%
-Psyche title
-
-Psyche the Insane Magess
 %%%%
 Robin title
 
@@ -303,9 +315,13 @@ Sonja title
 
 Sonja, the Graceful Assassin
 %%%%
+Sprozz title
+
+Sprozz, Inventive Apiarist
+%%%%
 Terence title
 
-Terence the Incautious
+Terence the Veteran
 %%%%
 Tiamat title
 

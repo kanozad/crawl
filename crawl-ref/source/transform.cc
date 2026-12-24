@@ -10,12 +10,19 @@
 #include <cstdio>
 #include <cstring>
 
+#include "ability.h"
+#include "act-iter.h"
 #include "artefact.h"
 #include "art-enum.h"
+#include "colour.h"
+#include "coordit.h"
+#include "database.h"
 #include "delay.h"
 #include "describe.h"
 #include "english.h"
 #include "env.h"
+#include "equipment-slot.h"
+#include "god-abil.h"
 #include "god-item.h"
 #include "god-passive.h" // passive_t::resist_polymorph
 #include "invent.h" // check_old_item_warning
@@ -23,82 +30,126 @@
 #include "item-name.h"
 #include "item-prop.h"
 #include "items.h"
+#include "makeitem.h"
 #include "message.h"
 #include "mon-death.h"
+#include "mon-place.h"
+#include "mon-speak.h"
 #include "mutation.h"
+#include "nearby-danger.h"
 #include "output.h"
 #include "player-equip.h"
 #include "player-stats.h"
 #include "prompt.h"
 #include "religion.h"
+#include "shout.h"
+#include "skills.h"
 #include "spl-cast.h"
+#include "spl-zap.h"
 #include "state.h"
 #include "stringutil.h"
 #include "tag-version.h"
 #include "terrain.h"
+#include "timed-effects.h"
+#include "throw.h"
+#include "tilepick.h"
 #include "traps.h"
+#include "view.h"
 #include "xom.h"
 
+// List of valid monsters newly seen this turn for a sphinx to tell a riddle to.
+vector<monster*> riddle_targs;
+
+#define HAS_USED_DRAGON_TALISMAN_KEY "used_dragon_talisman"
+
 // transform slot enums into flags
-#define SLOTF(s) (1 << s)
+constexpr int SLOTF(equipment_slot s) {
+    return 1 << s;
+}
 
-static const int EQF_NONE = 0;
-// "hand" slots (not rings)
-static const int EQF_HANDS = SLOTF(EQ_WEAPON) | SLOTF(EQ_OFFHAND)
-                             | SLOTF(EQ_GLOVES);
+// Weapons and offhand items
+static constexpr int EQF_HELD = SLOTF(SLOT_WEAPON) | SLOTF(SLOT_OFFHAND)
+                                | SLOTF(SLOT_WEAPON_OR_OFFHAND);
 // auxen
-static const int EQF_AUXES = SLOTF(EQ_GLOVES) | SLOTF(EQ_BOOTS)
-                              | SLOTF(EQ_CLOAK) | SLOTF(EQ_HELMET);
-// core body slots (statue form)
-static const int EQF_STATUE = SLOTF(EQ_GLOVES) | SLOTF(EQ_BOOTS)
-                              | SLOTF(EQ_BODY_ARMOUR);
-// more core body slots (Lear's Hauberk)
-static const int EQF_LEAR = EQF_STATUE | SLOTF(EQ_HELMET);
+static constexpr int EQF_AUXES = SLOTF(SLOT_GLOVES) | SLOTF(SLOT_BOOTS)
+                                 | SLOTF(SLOT_BARDING)
+                                 | SLOTF(SLOT_CLOAK) | SLOTF(SLOT_HELMET);
 // everything you can (W)ear
-static const int EQF_WEAR = EQF_AUXES | SLOTF(EQ_BODY_ARMOUR)
-                            | SLOTF(EQ_OFFHAND);
+static constexpr int EQF_WEAR = EQF_AUXES | SLOTF(SLOT_BODY_ARMOUR)
+                            | SLOTF(SLOT_OFFHAND) | SLOTF(SLOT_WEAPON_OR_OFFHAND);
 // everything but jewellery
-static const int EQF_PHYSICAL = EQF_HANDS | EQF_WEAR;
-// all rings (except for the macabre finger amulet's)
-static const int EQF_RINGS = SLOTF(EQ_LEFT_RING) | SLOTF(EQ_RIGHT_RING)
-                             | SLOTF(EQ_RING_ONE) | SLOTF(EQ_RING_TWO)
-                             | SLOTF(EQ_RING_THREE) | SLOTF(EQ_RING_FOUR)
-                             | SLOTF(EQ_RING_FIVE) | SLOTF(EQ_RING_SIX)
-                             | SLOTF(EQ_RING_SEVEN) | SLOTF(EQ_RING_EIGHT);
-// amulet & pal
-static const int EQF_AMULETS = SLOTF(EQ_AMULET) | SLOTF(EQ_RING_AMULET);
+static constexpr int EQF_PHYSICAL = EQF_HELD | EQF_WEAR;
+// just rings
+static constexpr int EQF_RINGS = SLOTF(SLOT_RING);
+// all jewellery
+static constexpr int EQF_JEWELLERY = EQF_RINGS | SLOTF(SLOT_AMULET);
 // everything
-static const int EQF_ALL = EQF_PHYSICAL | EQF_RINGS | EQF_AMULETS;
+static constexpr int EQF_ALL = EQF_PHYSICAL | EQF_JEWELLERY;
 
-string Form::melding_description() const
+string Form::melding_description(bool itemized) const
 {
-    // this is a bit rough and ready...
-    // XX simplify slot melding rather than complicate this function?
-    if (blocked_slots == EQF_ALL)
-        return "Your equipment is entirely melded.";
-    else if (blocked_slots == EQF_PHYSICAL)
-        return "Your armour is entirely melded.";
-    else if ((blocked_slots & EQF_PHYSICAL) == EQF_PHYSICAL)
-        return "Your equipment is almost entirely melded.";
-    else if ((blocked_slots & EQF_STATUE) == EQF_STATUE
-             && (you_can_wear(EQ_GLOVES, false) != false
-                 || you_can_wear(EQ_BOOTS, false) != false
-                 || you_can_wear(EQ_BODY_ARMOUR, false) != false))
+    vector<string> tags;
+
+    if (!itemized)
     {
-        return "Your equipment is partially melded.";
+        // this is a bit rough and ready...
+        if (blocked_slots == EQF_ALL)
+            return "Your equipment is entirely melded.";
+        else if (blocked_slots == EQF_PHYSICAL
+                 && !(you.has_mutation(MUT_NO_ARMOUR) && you.has_mutation(MUT_NO_GRASPING)))
+        {
+            return "Your weapons and armour are melded.";
+        }
+        else
+        {
+            for (int i = SLOT_WEAPON; i < SLOT_GIZMO; ++i)
+            {
+                equipment_slot slot = static_cast<equipment_slot>(i);
+                if (testbits(blocked_slots, SLOTF(slot))
+                    && you.equipment.num_slots[slot] > 0)
+                {
+                    tags.emplace_back(lowercase_string(equip_slot_name(slot)));
+                }
+            }
+            if (!tags.empty())
+            {
+                if (testbits(blocked_slots, EQF_AUXES))
+                    return "Your auxiliary armour is melded.";
+                else if (tags.size() > 5)
+                    return "Your equipment is almost entirely melded";
+                else
+                {
+                    return make_stringf("Your %s %s melded.",
+                                        comma_separated_line(tags.begin(), tags.end()).c_str(),
+                                        tags.size() > 1 ? "are" : "is");
+                }
+            }
+        }
+        // Nothing melded (for this player, anyway).
+        return "";
     }
-    // otherwise, rely on the form description to convey what is melded.
-    return "";
+
+    if (blocked_slots == EQF_ALL)
+        tags.emplace_back("All Equipment");
+    else if (blocked_slots == EQF_PHYSICAL)
+        tags.emplace_back("All Weapons and Armour");
+    else
+    {
+        for (int i = SLOT_WEAPON; i < SLOT_GIZMO; ++i)
+        {
+            equipment_slot slot = static_cast<equipment_slot>(i);
+            if (testbits(blocked_slots, SLOTF(slot)))
+                tags.emplace_back(equip_slot_name(slot));
+        }
+    }
+
+    return comma_separated_line(tags.begin(), tags.end(), ", ");
 }
 
 static const FormAttackVerbs DEFAULT_VERBS = FormAttackVerbs(nullptr, nullptr,
                                                              nullptr, nullptr);
 static const FormAttackVerbs ANIMAL_VERBS = FormAttackVerbs("hit", "bite",
                                                             "maul", "maul");
-
-static const FormDuration DEFAULT_DURATION = FormDuration(20, PS_DOUBLE, 100);
-static const FormDuration BAD_DURATION = FormDuration(15, PS_ONE_AND_A_HALF,
-                                                      100);
 
 // Class form_entry and the formdata array
 #include "form-data.h"
@@ -108,117 +159,54 @@ static const form_entry &_find_form_entry(transformation form)
     for (const form_entry &entry : formdata)
         if (entry.tran == form)
             return entry;
-    die("No formdata entry found for form %d", (int)form);
+    die("No formdata entry found for form %d", static_cast<int>(form));
 }
 
 Form::Form(const form_entry &fe)
     : short_name(fe.short_name), wiz_name(fe.wiz_name),
-      duration(fe.duration),
       min_skill(fe.min_skill), max_skill(fe.max_skill),
-      str_mod(fe.str_mod), dex_mod(fe.dex_mod),
+      hp_skill_penalty_mult(fe.hp_skill_penalty_mult),
+      str_mod(fe.str_mod), int_mod(fe.int_mod), dex_mod(fe.dex_mod),
+      base_move_speed(fe.move_speed),
       blocked_slots(fe.blocked_slots), size(fe.size),
       can_cast(fe.can_cast),
       uc_colour(fe.uc_colour), uc_attack_verbs(fe.uc_attack_verbs),
-      can_bleed(fe.can_bleed),
-      keeps_mutations(fe.keeps_mutations),
-      changes_physiology(fe.changes_physiology),
+      changes_anatomy(fe.changes_anatomy),
+      changes_substance(fe.changes_substance),
+      holiness(fe.holiness),
+      undead_state(fe.undead_state),
+      is_badform(fe.is_badform),
+      has_blood(fe.has_blood), has_hair(fe.has_hair),
+      has_bones(fe.has_bones), has_feet(fe.has_feet),
+      has_ears(fe.has_ears),
       shout_verb(fe.shout_verb),
       shout_volume_modifier(fe.shout_volume_modifier),
       hand_name(fe.hand_name), foot_name(fe.foot_name),
       flesh_equivalent(fe.flesh_equivalent),
+      special_dice_name(fe.special_dice_name),
       long_name(fe.long_name), description(fe.description),
-      resists(fe.resists), ac(fe.ac),
+      resists(fe.resists), ac(fe.ac), ev(fe.ev), body_ac_mult(fe.body_ac_mult),
       unarmed_bonus_dam(fe.unarmed_bonus_dam),
-      can_fly(fe.can_fly), can_swim(fe.can_swim),
+      fakemuts(fe.fakemuts), badmuts(fe.badmuts),
+      can_fly(fe.can_fly), can_swim(fe.can_swim), offhand_punch(fe.offhand_punch),
       uc_brand(fe.uc_brand), uc_attack(fe.uc_attack),
       prayer_action(fe.prayer_action), equivalent_mons(fe.equivalent_mons),
-      hp_mod(fe.hp_mod), fakemuts(fe.fakemuts)
+      hp_mod(fe.hp_mod), special_dice(fe.special_dice)
 { }
 
 Form::Form(transformation tran)
     : Form(_find_form_entry(tran))
 { }
 /**
- * Is the given equipment slot available for use in this form?
+ * Is the given equipment slot blocked by this form?
  *
- * @param slot      The equipment slot in question. (May be a weird fake
- *                  slot - EQ_STAFF or EQ_ALL_ARMOUR.)
- * @return          Whether at least some items can be worn in this slot in
- *                  this form.
- *                  (The player's race, or mutations, may still block the
- *                  slot, or it may be restricted to subtypes.)
+ * @param slot      The equipment slot in question.
+ * @return          True if this slot is fully blocked by this form.
  */
-bool Form::slot_available(int slot) const
+bool Form::slot_is_blocked(equipment_slot slot) const
 {
-    if (slot == EQ_ALL_ARMOUR)
-        return !all_blocked(EQF_WEAR);
-    if (slot == EQ_RINGS || slot == EQ_RINGS_PLUS)
-        return !all_blocked(EQF_RINGS);
-
-    if (slot == EQ_STAFF)
-        slot = EQ_WEAPON;
-    return !(blocked_slots & SLOTF(slot));
-}
-
-/**
- * Can the player wear the given item while in this form?
- *
- * Does not take mutations into account.
- *
- * @param item  The item in question
- * @return      Whether this form prevents the player from wearing the
- *              item. (Other things may also prevent it, of course)
- */
-bool Form::can_wear_item(const item_def& item) const
-{
-    if (item.base_type == OBJ_JEWELLERY)
-    {
-        if (jewellery_is_amulet(item))
-            return slot_available(EQ_AMULET);
-        return !all_blocked(EQF_RINGS);
-    }
-
-    if (is_unrandom_artefact(item, UNRAND_LEAR))
-        return !(blocked_slots & EQF_LEAR); // ok if no body slots blocked
-
-    const equipment_type slot = is_weapon(item) ? EQ_OFFHAND
-                                                : get_armour_slot(item);
-    return slot_available(slot);
-}
-
-/**
- * Get the bonus to form duration granted for a given (spell)power.
- *
- * @param pow               The spellpower/equivalent of the form.
- * @return                  A bonus to form duration.
- */
-int FormDuration::power_bonus(int pow) const
-{
-    switch (scaling_type)
-    {
-        case PS_NONE:
-            return 0;
-        case PS_SINGLE:
-            return random2(pow);
-        case PS_ONE_AND_A_HALF:
-            return random2(pow) + random2(pow/2);
-        case PS_DOUBLE:
-            return random2(pow) + random2(pow);
-        default:
-            die("Unknown scaling type!");
-            return -1;
-    }
-}
-
-/**
- * Get the duration for this form, when newly entered.
- *
- * @param pow   The power of the effect creating this form. (Spellpower, etc.)
- * @return      The duration of the form. (XXX: in turns...?)
- */
-int Form::get_duration(int pow) const
-{
-    return min(duration.base + duration.power_bonus(pow), duration.max);
+    ASSERT_RANGE(slot, 0, NUM_EQUIP_SLOTS);
+    return (1 << slot) & blocked_slots;
 }
 
 /**
@@ -252,27 +240,9 @@ string Form::get_description(bool past_tense) const
  *
  * @return The message for turning into this form.
  */
-string Form::transform_message(bool was_flying) const
+string Form::transform_message() const
 {
-    // XXX: refactor this into a second function (and also rethink the logic)
-    string start = "Buggily, y";
-    if (!was_flying
-        && player_can_fly()
-        && feat_is_water(env.grid(you.pos())))
-    {
-        start = "You fly out of the water as y";
-    }
-    else if (was_flying
-             && player_can_swim()
-             && feat_is_water(env.grid(you.pos())))
-    {
-        start = "As you dive into the water, y";
-    }
-    else
-        start = "Y";
-
-    return make_stringf("%sou turn into %s", start.c_str(),
-                        get_transform_description().c_str());
+    return make_stringf("You turn into %s", get_transform_description().c_str());
 }
 
 /**
@@ -285,70 +255,139 @@ string Form::get_untransform_message() const
     return "Your transformation has ended.";
 }
 
-int Form::scaling_value(const FormScaling &sc, bool random,
-                        bool get_max, int scale) const
+int Form::raw_scaling_value(const FormScaling &sc, int level) const
 {
+    const int scale = 100;
+
     if (sc.xl_based)
     {
         const int s = sc.scaling * you.experience_level * scale;
-        if (random)
-            return sc.base * scale + div_rand_round(s, 27);
         return sc.base * scale + s / 27;
     }
     if (max_skill == min_skill)
         return sc.base * scale;
 
-    const int lvl = get_max ? max_skill * scale : get_level(scale);
+    const int lvl = level == -1 ? get_level(scale) : level * scale;
     const int over_min = lvl - min_skill * scale; // may be negative
     const int denom = max_skill - min_skill;
-    if (random)
-        return sc.base * scale + div_rand_round(over_min * sc.scaling, denom);
+
     return sc.base * scale + over_min * sc.scaling / denom;
 }
 
-int Form::divided_scaling(const FormScaling &sc, bool random,
-                          bool get_max, int scale) const
+int Form::scaling_value(const FormScaling &sc, int level, bool random, int divisor) const
 {
-    const int scaled_val = scaling_value(sc, random, get_max, scale);
+    const int scaled_val = raw_scaling_value(sc, level);
     if (random)
-        return div_rand_round(scaled_val, scale);
-    return scaled_val / scale;
+        return div_rand_round(scaled_val, divisor);
+    return scaled_val / divisor;
 }
 
 /**
  * What AC bonus does the player get while in this form?
  *
- * Many forms are power-dependent, so the answer given may be strange if the
- * player isn't currently in the form in question.
+ * @param level The shapeshifting skill level to calculate this bonus for.
+ *              (Default is -1, meaning 'Use the player's current skill')
  *
  * @return  The AC bonus currently granted by the form, multiplied by 100 to
  *          allow for pseudo-decimal flexibility (& to match
  *          player::armour_class())
  */
-int Form::get_ac_bonus(bool get_max) const
+int Form::get_ac_bonus(int skill) const
 {
-    return max(0, scaling_value(ac, false, get_max, 100));
+    return max(0, scaling_value(ac, skill, false, 1));
 }
 
-int Form::get_base_unarmed_damage(bool random, bool get_max) const
+
+/**
+ * What EV bonus does the player get while in this form?
+ *
+ * @param level The shapeshifting skill level to calculate this bonus for.
+ *              (Default is -1, meaning 'Use the player's current skill')
+ *
+ * @return  The EV bonus currently granted by the form, multiplied by 100 to
+ *          allow for pseudo-decimal flexibility and to match the scale used
+ *          in the player evasion calculation.
+ */
+int Form::ev_bonus(int skill) const
+{
+    return max(0, scaling_value(ev, skill, false, 1));
+}
+
+/**
+ * What percentile modifier to base body armour AC does the player get while
+ * in this form?
+ *
+ * @param level The shapeshifting skill level to calculate this bonus for.
+ *              (Default is -1, meaning 'Use the player's current skill')
+ *
+ * @return  A percentile bonus/penalty to base body armour AC. (ie: 0 is
+ *          equivalent to 'no change', while '20' is '+20% body armour AC' and
+ *          '-20' is '-20% body armour AC')
+ */
+int Form::get_body_ac_mult(int skill) const
+{
+    return max(-100, scaling_value(body_ac_mult, skill));
+}
+
+int Form::get_base_unarmed_damage(bool random, int skill) const
 {
     // All forms start with base 3 UC damage.
-    return 3 + max(0, divided_scaling(unarmed_bonus_dam, random, get_max, 100));
+    return 3 + max(0, scaling_value(unarmed_bonus_dam, skill, random));
+}
+
+bool Form::can_offhand_punch() const
+{
+    if (offhand_punch == FC_ENABLE)
+        return true;
+    else if (offhand_punch == FC_FORBID)
+        return false;
+    else
+        return can_wield();
 }
 
 /// `force_talisman` means to calculate HP as if we were in a talisman form (i.e. with penalties with insufficient Shapeshifting skill),
 /// without checking whether we actually are.
-int Form::mult_hp(int base_hp, bool force_talisman) const
+int Form::mult_hp(int base_hp, bool force_talisman, int skill) const
 {
     const int scale = 100;
-    const int lvl = get_level(scale);
-    // Only penalize if you're in a talisman form with insufficient skill.
-    const int shortfall = min_skill * scale - lvl;
-    if (shortfall <= 0 || you.default_form != you.form && !force_talisman)
-        return hp_mod * base_hp / 10;
+    const int lvl = skill == -1 ? get_level(scale) : skill * scale;
+    // Only penalize if you're in a talisman/bauble form with insufficient skill.
+    const int shortfall = (min_skill * scale - lvl) * hp_skill_penalty_mult;
+    const bool should_downscale = force_talisman
+                                  || you.default_form == you.form
+                                  || you.form == transformation::flux;
+
+    if (shortfall <= 0 || !should_downscale)
+        return hp_mod * base_hp / 100;
     // -10% hp per skill level short, down to -90%
     const int penalty = min(shortfall, 9 * scale);
-    return base_hp * hp_mod * (10 * scale - penalty) / (scale * 10 * 10);
+    return base_hp * hp_mod * (10 * scale - penalty) / (scale * 100 * 10);
+}
+
+/**
+ * What is the damage of some form-specific specify ability or passive used
+ * by this form (eg: Blinkbolt damage for Storm or contam damage for Flux)?
+ *
+ * @param random    Whether to randomly divide power or round down.
+ * @param skill     Shapeshifting skill to use (default of -1 to use the
+ *                  player's current skill with this form).
+ *
+ * @return The damage dice used by this form's special action.
+ */
+dice_def Form::get_special_damage(bool random, int skill) const
+{
+    if (skill == -1)
+        skill = get_level(1);
+
+    if (special_dice)
+    {
+        dice_def dmg = (*special_dice)(skill, random);
+        if (dmg.size <= 0)
+            dmg.size = 1;
+        return dmg;
+    }
+    else
+        return dice_def();
 }
 
 /**
@@ -429,9 +468,9 @@ bool Form::res_miasma() const
 /**
  * Does this form provide resistance against acid?
  */
-bool Form::res_acid() const
+bool Form::res_corr() const
 {
-    return get_resist(resists, MR_RES_ACID);
+    return get_resist(resists, MR_RES_CORR);
 }
 
 /**
@@ -441,7 +480,6 @@ bool Form::res_petrify() const
 {
     return get_resist(resists, MR_RES_PETRIFY);
 }
-
 
 /**
  * Does this form enable flight?
@@ -496,18 +534,6 @@ bool Form::player_can_swim() const
 }
 
 /**
- * Are all of the given equipment slots blocked while in this form?
- *
- * @param slotflags     A set of flags, corresponding to the union of
- (1 << the slot enum) for each slot in question.
- * @return              Whether all of the given slots are blocked.
- */
-bool Form::all_blocked(int slotflags) const
-{
-    return slotflags == (blocked_slots & slotflags);
-}
-
-/**
  * What message should be printed when the player prays at an altar?
  * To be inserted into "You %s the altar of foo."
  *
@@ -534,12 +560,14 @@ string Form::player_prayer_action() const
     return species::prayer_action(you.species);
 }
 
-vector<string> Form::get_fakemuts(bool terse) const
+vector<pair<string, string>> Form::get_fakemuts() const
 {
-    vector<string> result;
-    for (const auto &p : fakemuts)
-        result.push_back(terse ? p.first : p.second);
-    return result;
+    return fakemuts;
+}
+
+vector<pair<string, string>> Form::get_bad_fakemuts() const
+{
+    return badmuts;
 }
 
 
@@ -558,7 +586,6 @@ public:
     string get_transform_description() const override { return "your old self."; }
 };
 
-#if TAG_MAJOR_VERSION == 34
 class FormSpider : public Form
 {
 private:
@@ -566,8 +593,12 @@ private:
     DISALLOW_COPY_AND_ASSIGN(FormSpider);
 public:
     static const FormSpider &instance() { static FormSpider inst; return inst; }
+
+    int get_web_chance(int skill = -1) const override
+    {
+        return scaling_value(FormScaling().Base(20).Scaling(20), skill);
+    }
 };
-#endif
 
 class FormFlux : public Form
 {
@@ -577,55 +608,46 @@ private:
 public:
     static const FormFlux &instance() { static FormFlux inst; return inst; }
 
-    int contam_dam(bool random = true, bool max = false) const override
+    string get_description(bool past_tense) const override
     {
-        return divided_scaling(FormScaling().Base(30).Scaling(20), random, max, 100);
+        return make_stringf("You %s overflowing with transmutational energy.",
+                            past_tense ? "were" : "are");
     }
 
-    int ev_bonus(bool /*get_max*/) const override
+    string transform_message() const override
     {
-        return 4;
+        return "Your body destabilises.";
     }
 
+    string get_untransform_message() const override
+    {
+        return "Your body stabilises again.";
+    }
 };
 
 class FormBlade : public Form
 {
 private:
-    FormBlade() : Form(transformation::blade_hands) { }
+    FormBlade() : Form(transformation::blade) { }
     DISALLOW_COPY_AND_ASSIGN(FormBlade);
 public:
     static const FormBlade &instance() { static FormBlade inst; return inst; }
-
-    /**
-     * % screen description
-     */
-    string get_long_name() const override
-    {
-        return you.base_hand_name(true, true);
-    }
 
     /**
      * @ description
      */
     string get_description(bool past_tense) const override
     {
-        return make_stringf("You %s blades for %s.",
-                            past_tense ? "had" : "have",
-                            blade_parts().c_str());
+        return make_stringf("You %s blades growing out of your body.",
+                            past_tense ? "had" : "have");
     }
 
     /**
      * Get a message for transforming into this form.
      */
-    string transform_message(bool /*was_flying*/) const override
+    string transform_message() const override
     {
-        const bool singular = you.arm_count() == 1;
-
-        // XXX: a little ugly
-        return make_stringf("Your %s turn%s into%s razor-sharp scythe blade%s.",
-                            blade_parts().c_str(), singular ? "s" : "",
-                            singular ? " a" : "", singular ? "" : "s");
+        return "Blades grow out of your body!";
     }
 
     /**
@@ -633,36 +655,18 @@ public:
      */
     string get_untransform_message() const override
     {
-        const bool singular = you.arm_count() == 1;
-
-        // XXX: a little ugly
-        return make_stringf("Your %s revert%s to %s normal proportions.",
-                            blade_parts().c_str(), singular ? "s" : "",
-                            singular ? "its" : "their");
+        return "Your blades shrink back into your body and disappear.";
     }
 
-    /**
-     * How much AC do you lose from body armour from being in this form?
-     * 100% at `min_skill` or below, 0% at `max_skill` or above.
-     */
-    int get_base_ac_penalty(int base) const override
+    int get_aux_damage(bool random, int skill) const override
     {
-        const int scale = 100;
-        const int lvl = max(get_level(scale), min_skill * scale);
-        const int shortfall = max(0, max_skill * scale - lvl);
-        const int div = (max_skill - min_skill) * scale;
-        // Round up.
-        return (shortfall * base + div - 1) / div;
+        return scaling_value(FormScaling().Base(10).Scaling(6), skill, random);
     }
 
-    bool can_offhand_punch() const override { return true; }
-
-    /**
-     * Get the name displayed in the UI for the form's unarmed-combat 'weapon'.
-     */
-    string get_uc_attack_name(string /*default_name*/) const override
+    // Base parrying bonus
+    int get_effect_size(int skill = -1) const override
     {
-        return "Blade " + blade_parts(true);
+        return max(0, scaling_value(FormScaling().Base(6).Scaling(6), skill));
     }
 };
 
@@ -677,15 +681,13 @@ public:
     /**
      * Get a message for transforming into this form.
      */
-    string transform_message(bool was_flying) const override
+    string transform_message() const override
     {
 #if TAG_MAJOR_VERSION == 34
         if (you.species == SP_DEEP_DWARF && one_chance_in(10))
             return "You inwardly fear your resemblance to a lawn ornament.";
 #endif
-        if (you.species == SP_GARGOYLE)
-            return "Your body stiffens and grows slower.";
-        return Form::transform_message(was_flying);
+        return Form::transform_message();
     }
 
     /**
@@ -702,9 +704,6 @@ public:
      */
     string get_untransform_message() const override
     {
-        // This only handles lava orcs going statue -> stoneskin.
-        if (you.species == SP_GARGOYLE)
-            return "You revert to a slightly less stony form.";
         return "You revert to your normal fleshy form.";
     }
 
@@ -726,6 +725,15 @@ private:
     DISALLOW_COPY_AND_ASSIGN(FormSerpent);
 public:
     static const FormSerpent &instance() { static FormSerpent inst; return inst; }
+
+    vector<pair<string, string>> get_fakemuts() const override
+    {
+        // Don't claim felids can wear two hats
+        if (you.has_mutation(MUT_NO_ARMOUR))
+            return vector<pair<string, string>>({fakemuts[0]});
+
+        return fakemuts;
+    }
 };
 
 class FormDragon : public Form
@@ -763,9 +771,9 @@ public:
      * The AC bonus of the form, multiplied by 100 to match
      * player::armour_class().
      */
-    int get_ac_bonus(bool max) const override
+    int get_ac_bonus(int skill = -1) const override
     {
-        const int normal = Form::get_ac_bonus(max);
+        const int normal = Form::get_ac_bonus(skill);
         if (!species::is_draconian(you.species))
             return normal;
         return normal - 600;
@@ -777,10 +785,8 @@ public:
     {
         switch (species::dragon_form(you.species))
         {
-            case MONS_FIRE_DRAGON:
-                return 2;
-            case MONS_ICE_DRAGON:
-                return -1;
+            case MONS_GOLDEN_DRAGON:
+                return 1;
             default:
                 return 0;
         }
@@ -793,16 +799,31 @@ public:
     {
         switch (species::dragon_form(you.species))
         {
-            case MONS_ICE_DRAGON:
-                return 2;
-            case MONS_FIRE_DRAGON:
-                return -1;
+            case MONS_GOLDEN_DRAGON:
+                return 1;
             default:
                 return 0;
         }
     }
 
-    bool can_offhand_punch() const override { return true; }
+    // Note that this is only used for UI purposes. The actual breath weapons
+    // calculate their damage from draconian_breath_power() directly.
+    dice_def get_special_damage(bool random = true, int skill = -1) const override
+    {
+        ability_type abil = species::draconian_breath(you.species);
+        spell_type spell = abil == ABIL_NON_ABILITY ? SPELL_GOLDEN_BREATH
+                                                    : draconian_breath_to_spell(abil);
+
+        const zap_type zap = spell_to_zap(spell);
+
+        if (skill == -1)
+            skill = get_level(1);
+
+        if (spell == SPELL_COMBUSTION_BREATH)
+            return combustion_breath_damage(draconian_breath_power(skill), random);
+        else
+            return zap_damage(zap, draconian_breath_power(skill), false, random);
+    }
 };
 
 class FormDeath : public Form
@@ -816,7 +837,7 @@ public:
     /**
      * Get a message for transforming into this form.
      */
-    string transform_message(bool /*was_flying*/) const override
+    string transform_message() const override
     {
         return "Your flesh twists and warps into a mockery of life!";
     }
@@ -826,11 +847,10 @@ public:
      */
     string get_untransform_message() const override
     {
-        if (you.undead_state(false) == US_ALIVE)
-            return "You feel yourself come back to life.";
-        return "You feel your undeath return to normal.";
-        // ^^^ vampires only, probably
+        return "You feel yourself come back to life.";
     }
+
+    int will_bonus() const override { return WL_PIP; }
 };
 
 class FormBat : public Form
@@ -840,33 +860,6 @@ private:
     DISALLOW_COPY_AND_ASSIGN(FormBat);
 public:
     static const FormBat &instance() { static FormBat inst; return inst; }
-
-    /**
-     * Get an monster type corresponding to the transformation.
-     *
-     * (Used for console player glyphs.)
-     *
-     * @return  A monster type corresponding to the player in this form.
-     */
-    monster_type get_equivalent_mons() const override
-    {
-        return you.has_mutation(MUT_VAMPIRISM) ? MONS_VAMPIRE_BAT : MONS_BAT;
-    }
-
-    /// Does this form care about skill for UC damage and accuracy, or only XL?
-    bool get_unarmed_uses_skill() const override {
-        return you.get_mutation_level(MUT_VAMPIRISM) >= 2;
-    }
-
-    /**
-     * Get a string describing the form you're turning into. (If not the same
-     * as the one used to describe this form in @.
-     */
-    string get_transform_description() const override
-    {
-        return make_stringf("a %sbat.",
-                            you.has_mutation(MUT_VAMPIRISM) ? "vampire " : "");
-    }
 
     string get_untransform_message() const override { return "You feel less batty."; }
 };
@@ -935,7 +928,6 @@ public:
     string get_untransform_message() const override { return "You condense into your normal self."; }
 };
 
-#if TAG_MAJOR_VERSION == 34
 class FormJelly : public Form
 {
 private:
@@ -944,7 +936,6 @@ private:
 public:
     static const FormJelly &instance() { static FormJelly inst; return inst; }
 };
-#endif
 
 class FormFungus : public Form
 {
@@ -960,6 +951,7 @@ public:
     string get_untransform_message() const override { return "You stop sporulating."; }
 };
 
+#if TAG_MAJOR_VERSION == 34
 class FormShadow : public Form
 {
 private:
@@ -978,6 +970,7 @@ public:
         return "You emerge from the shadows.";
     }
 };
+#endif
 
 class FormStorm : public Form
 {
@@ -986,14 +979,6 @@ private:
     DISALLOW_COPY_AND_ASSIGN(FormStorm);
 public:
     static const FormStorm &instance() { static FormStorm inst; return inst; }
-
-    int ev_bonus(bool get_max) const override
-    {
-        return max(0, divided_scaling(FormScaling().Base(20).Scaling(7),
-                                    false, get_max, 100));
-    }
-
-    bool can_offhand_punch() const override { return true; }
 
     /**
      * Get the name displayed in the UI for the form's unarmed-combat 'weapon'.
@@ -1006,25 +991,22 @@ public:
     }
 };
 
-class FormBeast : public Form
+class FormQuill : public Form
 {
 private:
-    FormBeast() : Form(transformation::beast) { }
-    DISALLOW_COPY_AND_ASSIGN(FormBeast);
+    FormQuill() : Form(transformation::quill) { }
+    DISALLOW_COPY_AND_ASSIGN(FormQuill);
 public:
-    static const FormBeast &instance() { static FormBeast inst; return inst; }
-    int slay_bonus(bool random, bool max) const override
+    static const FormQuill &instance() { static FormQuill inst; return inst; }
+
+    string transform_message() const override
     {
-        return divided_scaling(FormScaling().Scaling(4), random, max, 100);
+        return "Sharp quills grow all over your body.";
     }
 
-    vector<string> get_fakemuts(bool terse) const override {
-        return {
-            make_stringf(terse ?
-                         "beast (slay +%d)" :
-                         "Your limbs bulge with bestial killing power. (Slay +%d)",
-                         slay_bonus(false, false))
-        };
+    string get_untransform_message() const override
+    {
+        return "Your quills recede back into your body.";
     }
 };
 
@@ -1036,9 +1018,17 @@ private:
 public:
     static const FormMaw &instance() { static FormMaw inst; return inst; }
 
-    int get_aux_damage(bool random, bool max) const override
+    int get_aux_damage(bool random, int skill) const override
     {
-        return divided_scaling(FormScaling().Base(12).Scaling(8), random, max, 100);
+        return scaling_value(FormScaling().Base(8).Scaling(6), skill, random)
+                    + (random ? div_rand_round(you.strength() * 3, 4)
+                              : you.strength() * 3 / 4);
+    }
+
+    // Engorged regeneration rate
+    int get_effect_size(int skill = -1) const override
+    {
+        return max(0, scaling_value(FormScaling().Base(220).Scaling(280), skill));
     }
 };
 
@@ -1054,12 +1044,513 @@ public:
 };
 #endif
 
+class FormSlaughter : public Form
+{
+private:
+    FormSlaughter() : Form(transformation::slaughter) { }
+    DISALLOW_COPY_AND_ASSIGN(FormSlaughter);
+public:
+    static const FormSlaughter &instance() { static FormSlaughter inst; return inst; }
+
+    /**
+     * Get a message for untransforming from this form.
+     */
+    string get_untransform_message() const override
+    {
+        return "Makhleb calls their payment due...";
+    }
+
+    /**
+     * % screen description
+     */
+    string get_long_name() const override
+    {
+        const int boost = you.props[MAKHLEB_SLAUGHTER_BOOST_KEY].get_int();
+        return make_stringf("vessel of slaughter (+%d%% damage done)", boost);
+    }
+};
+
+class FormVampire : public Form
+{
+private:
+    FormVampire() : Form(transformation::vampire) { }
+    DISALLOW_COPY_AND_ASSIGN(FormVampire);
+public:
+    static const FormVampire &instance() { static FormVampire inst; return inst; }
+
+    // Bat swarm recharge rate
+    int get_effect_size(int skill = -1) const override
+    {
+        return max(50, scaling_value(FormScaling().Base(100).Scaling(100), skill));
+    }
+
+    // Daze power
+    int get_effect_chance(int skill = -1) const override
+    {
+        return max(0, scaling_value(FormScaling().Base(70).Scaling(75), skill));
+    }
+};
+
+class FormBatswarm : public Form
+{
+private:
+    FormBatswarm() : Form(transformation::bat_swarm) { }
+    DISALLOW_COPY_AND_ASSIGN(FormBatswarm);
+public:
+    static const FormBatswarm &instance() { static FormBatswarm inst; return inst; }
+};
+
+class FormRimeYak : public Form
+{
+private:
+FormRimeYak() : Form(transformation::rime_yak) { }
+    DISALLOW_COPY_AND_ASSIGN(FormRimeYak);
+public:
+    static const FormRimeYak &instance() { static FormRimeYak inst; return inst; }
+};
+
+class FormHive : public Form
+{
+private:
+FormHive() : Form(transformation::hive) { }
+    DISALLOW_COPY_AND_ASSIGN(FormHive);
+public:
+    static const FormHive &instance() { static FormHive inst; return inst; }
+
+    int regen_bonus(int skill = -1) const override
+    {
+        return max(0, scaling_value(FormScaling().Base(160).Scaling(120), skill));
+    }
+
+    int mp_regen_bonus(int skill = -1) const override
+    {
+        return max(0, scaling_value(FormScaling().Base(60).Scaling(40), skill));
+    }
+
+    // Number of bees created (x10)
+    int get_effect_size(int skill = -1) const override
+    {
+        return max(10, scaling_value(FormScaling().Base(32).Scaling(23), skill));
+    }
+};
+
+class FormWater : public Form
+{
+private:
+FormWater() : Form(transformation::aqua) { }
+    DISALLOW_COPY_AND_ASSIGN(FormWater);
+public:
+    static const FormWater &instance() { static FormWater inst; return inst; }
+
+    string get_description(bool past_tense) const override
+    {
+        return make_stringf("Your body %s made of elemental water.",
+                            past_tense ? "was" : "is");
+    }
+
+    string transform_message() const override
+    {
+        return "Your body transforms into elemental water.";
+    }
+
+    string get_untransform_message() const override
+    {
+        return "Your body returns to its normal shape and substance.";
+    }
+};
+
+class FormSphinx : public Form
+{
+private:
+FormSphinx() : Form(transformation::sphinx) { }
+    DISALLOW_COPY_AND_ASSIGN(FormSphinx);
+public:
+    static const FormSphinx &instance() { static FormSphinx inst; return inst; }
+
+    int will_bonus() const override { return WL_PIP; }
+};
+
+dice_def player_airstrike_melee_damage(int open_spaces, int skill)
+{
+    if (skill == -1)
+        skill = FormSphinx::instance().get_level(1);
+    return dice_def(1 + open_spaces / 2, 1 + skill * 5 / 7);
+}
+
+class FormWerewolf : public Form
+{
+private:
+FormWerewolf() : Form(transformation::werewolf) { }
+    DISALLOW_COPY_AND_ASSIGN(FormWerewolf);
+public:
+    static const FormWerewolf &instance() { static FormWerewolf inst; return inst; }
+
+    int will_bonus() const override { return -WL_PIP; }
+
+    int regen_bonus(int /*skill*/ = -1) const override { return REGEN_PIP; }
+
+    // Amount of slaying gained per kill (multiplied by 10). 50% more for initial kill.
+    int get_werefury_kill_bonus(int skill = -1) const override
+    {
+        return scaling_value(FormScaling().Base(12).Scaling(10), skill);
+    }
+
+    virtual int get_takedown_multiplier(int skill = -1) const override
+    {
+        return scaling_value(FormScaling().Base(75).Scaling(50), skill);
+    }
+
+    virtual int get_howl_power(int skill = -1) const override
+    {
+        return scaling_value(FormScaling().Base(80).Scaling(40), skill);
+    }
+};
+
+class FormWalkingScroll : public Form
+{
+private:
+FormWalkingScroll() : Form(transformation::walking_scroll) { }
+    DISALLOW_COPY_AND_ASSIGN(FormWalkingScroll);
+public:
+    static const FormWalkingScroll &instance() { static FormWalkingScroll inst; return inst; }
+
+    int max_mp_bonus(int skill = -1) const override
+    {
+        return scaling_value(FormScaling().Base(4).Scaling(5), skill);
+    }
+};
+
+int walking_scroll_skill_bonus(int scale, int skill)
+{
+    int scaled_skill = skill == -1 ? FormWalkingScroll::instance().get_level(10) : skill * 10;
+    return (10 + scaled_skill) * scale / 20;
+}
+
+class FormFortressCrab : public Form
+{
+private:
+FormFortressCrab() : Form(transformation::fortress_crab) { }
+    DISALLOW_COPY_AND_ASSIGN(FormFortressCrab);
+public:
+    static const FormFortressCrab &instance() { static FormFortressCrab inst; return inst; }
+
+    // Number of clouds placed
+    int get_effect_size(int skill = -1) const override
+    {
+        return scaling_value(FormScaling().Base(9).Scaling(16), skill);
+    }
+};
+
+class FormSunScarab : public Form
+{
+private:
+    FormSunScarab() : Form(transformation::sun_scarab) { }
+    DISALLOW_COPY_AND_ASSIGN(FormSunScarab);
+public:
+    static const FormSunScarab &instance() { static FormSunScarab inst; return inst; }
+
+};
+
+class FormMedusa : public Form
+{
+private:
+FormMedusa() : Form(transformation::medusa) { }
+    DISALLOW_COPY_AND_ASSIGN(FormMedusa);
+public:
+    static const FormMedusa &instance() { static FormMedusa inst; return inst; }
+
+    string transform_message() const override
+    {
+        return "A mane of stinging tendrils grows from your head.";
+    }
+
+    string get_untransform_message() const override
+    {
+        return "Your tendrils shrivel away.";
+    }
+
+    string get_description(bool past_tense) const override
+    {
+        return make_stringf("You %s a mane of long, stinging tendrils on your head.",
+                            past_tense ? "had" : "have");
+    }
+
+    // Number of monsters affected by tendrils per attack (multiplied by 10,
+    // so that it can start at 2.5)
+    int get_effect_size(int skill = -1) const override
+    {
+        return scaling_value(FormScaling().Base(25).Scaling(15), skill);
+    }
+
+    // Chance of lithotoxin petrification.
+    int get_effect_chance(int skill = -1) const override
+    {
+        return scaling_value(FormScaling().Base(55).Scaling(15), skill);
+    }
+};
+
+class FormEelHands : public Form
+{
+private:
+    FormEelHands() : Form(transformation::eel_hands) { }
+    DISALLOW_COPY_AND_ASSIGN(FormEelHands);
+public:
+    static const FormEelHands &instance() { static FormEelHands inst; return inst; }
+
+    /**
+     * % screen description
+     */
+    string get_long_name() const override
+    {
+        return you.base_hand_name(true, true);
+    }
+
+    /**
+     * @ description
+     */
+    string get_description(bool past_tense) const override
+    {
+        return make_stringf("You %s %s for %s.",
+                            past_tense ? "had" : "have",
+                            you.arm_count() == 1 ? "an electric eel" : "electric eels",
+                            hand_transform_parts().c_str());
+    }
+
+    /**
+     * Get a message for transforming into this form.
+     */
+    string transform_message() const override
+    {
+        const bool singular = you.arm_count() == 1;
+
+        // XXX: a little ugly
+        return make_stringf("Your %s turn%s into%s wriggling electric eel%s!",
+                            hand_transform_parts().c_str(), singular ? "s" : "",
+                            singular ? " a" : " a pair of", singular ? "" : "s");
+    }
+
+    /**
+     * Get a message for untransforming from this form.
+     */
+    string get_untransform_message() const override
+    {
+        const bool singular = you.arm_count() == 1;
+
+        // XXX: a little ugly
+        return make_stringf("Your %s revert%s to %s normal form.",
+                            hand_transform_parts().c_str(), singular ? "s" : "",
+                            singular ? "its" : "their");
+    }
+
+    /**
+     * Get the name displayed in the UI for the form's unarmed-combat 'weapon'.
+     */
+    string get_uc_attack_name(string /*default_name*/) const override
+    {
+        return "Eel " + hand_transform_parts(true);
+    }
+};
+
+class FormSpore : public Form
+{
+private:
+    FormSpore() : Form(transformation::spore) { }
+    DISALLOW_COPY_AND_ASSIGN(FormSpore);
+public:
+    static const FormSpore &instance() { static FormSpore inst; return inst; }
+
+    /**
+     * Get a message for transforming into this form.
+     */
+    string transform_message() const override
+    {
+        return make_stringf("Dense mycelia sprout from your %s and %s.",
+                            you.arm_name(false).c_str(),
+                            you.foot_name(true).c_str());
+    }
+
+    /**
+     * Get a message for untransforming from this form.
+     */
+    string get_untransform_message() const override
+    {
+        return make_stringf("Your mycelia shrivel away.");
+    }
+
+    string get_description(bool past_tense) const override
+    {
+        return make_stringf("Your %s %s a mass of colorful fungus.",
+                            you.arm_name(false).c_str(),
+                            past_tense ? "was" : "is");
+    }
+};
+
+class FormVision : public Form
+{
+private:
+    FormVision() : Form(transformation::vision) { }
+    DISALLOW_COPY_AND_ASSIGN(FormVision);
+public:
+    static const FormVision &instance() { static FormVision inst; return inst; }
+
+    /**
+     * @ description
+     */
+    string get_description(bool past_tense) const override
+    {
+        return make_stringf("Your third eye %s open.", past_tense ? "was" : "is");
+    }
+
+    /**
+     * Get a message for transforming into this form.
+     */
+    string transform_message() const override
+    {
+        return "Your third eye opens!";
+    }
+
+    /**
+     * Get a message for untransforming from this form.
+     */
+    string get_untransform_message() const override
+    {
+        return "Your third eye closes.";
+    }
+};
+
+class FormJademantle : public Form
+{
+private:
+    FormJademantle() : Form(transformation::jademantle) { }
+    DISALLOW_COPY_AND_ASSIGN(FormJademantle);
+public:
+    static const FormJademantle &instance() { static FormJademantle inst; return inst; }
+
+    /**
+     * @ description
+     */
+    string get_description(bool past_tense) const override
+    {
+        return make_stringf("Jade crystal %s your upper body.",
+                            past_tense ? "shrouded" : "shrouds");
+    }
+
+    /**
+     * Get a message for transforming into this form.
+     */
+    string transform_message() const override
+    {
+        return "A mantle of jade grows out of you.";
+    }
+
+    /**
+     * Get a message for untransforming from this form.
+     */
+    string get_untransform_message() const override
+    {
+        return "Your mantle of jade crumbles away.";
+    }
+
+    // HP of crystals
+    int get_effect_size(int skill = -1) const override
+    {
+        return max(1, scaling_value(FormScaling().Base(13).Scaling(12), skill));
+    }
+
+    // Indomitable HP on fully charging. (...not really a 'chance')
+    int get_effect_chance(int skill = -1) const override
+    {
+        return max(10, scaling_value(FormScaling().Base(15).Scaling(20), skill));
+    }
+
+    // Flat bonus to elemental magic skills (x10).
+    // Caps at +2 at minskill, but is worse below that.
+    int get_skill_bonus(int skill = -1) const override
+    {
+        return min(20, max(0, scaling_value(FormScaling().Base(20).Scaling(20), skill)));
+    }
+};
+
+class FormHypnogecko : public Form
+{
+private:
+    FormHypnogecko() : Form(transformation::hypnogecko) { }
+    DISALLOW_COPY_AND_ASSIGN(FormHypnogecko);
+public:
+    static const FormHypnogecko &instance() { static FormHypnogecko inst; return inst; }
+
+    // HP of shed tail
+    int get_effect_size(int skill = -1) const override
+    {
+        return max(0, scaling_value(FormScaling().Base(12).Scaling(12), skill));
+    }
+
+    // Additional chance to land distraction stabs
+    int get_effect_chance(int skill = -1) const override
+    {
+        return max(0, scaling_value(FormScaling().Base(5).Scaling(10), skill));
+    }
+
+    int regen_bonus(int /*skill*/ = -1) const override { return REGEN_PIP / 4; }
+};
+
+class FormMistmane : public Form
+{
+private:
+    FormMistmane() : Form(transformation::mistmane) { }
+    DISALLOW_COPY_AND_ASSIGN(FormMistmane);
+public:
+    static const FormMistmane &instance() { static FormMistmane inst; return inst; }
+
+    /**
+     * @ description
+     */
+    string get_description(bool past_tense) const override
+    {
+        return make_stringf("Your head %s a mane of billowing mist.",
+                            past_tense ? "was" : "is");
+    }
+
+    /**
+     * Get a message for transforming into this form.
+     */
+    string transform_message() const override
+    {
+        return "Your head dissolves into a mane of billowing mist!";
+    }
+
+    /**
+     * Get a message for untransforming from this form.
+     */
+    string get_untransform_message() const override
+    {
+        return "Your head returns to normal.";
+    }
+
+    // Maximum range of the cloud spew (multiplied by 10, so that 55 is randomly
+    // either 5 or 6).
+    int get_effect_size(int skill = -1) const override
+    {
+        return max(30, scaling_value(FormScaling().Base(30).Scaling(25), skill));
+    }
+
+    // Rate of distilling mist potions
+    int get_effect_chance(int skill = -1) const override
+    {
+        return max(0, scaling_value(FormScaling().Base(100).Scaling(50), skill));
+    }
+
+    // Duration multiplier for spewed clouds
+    int get_cloud_duration(int skill = -1) const override
+    {
+        return max(50, scaling_value(FormScaling().Base(100).Scaling(100), skill));
+    }
+};
+
 static const Form* forms[] =
 {
     &FormNone::instance(),
-#if TAG_MAJOR_VERSION == 34
     &FormSpider::instance(),
-#endif
     &FormBlade::instance(),
     &FormStatue::instance(),
 
@@ -1078,18 +1569,34 @@ static const Form* forms[] =
 #endif
 
     &FormWisp::instance(),
-#if TAG_MAJOR_VERSION == 34
     &FormJelly::instance(),
-#endif
     &FormFungus::instance(),
-    &FormShadow::instance(),
 #if TAG_MAJOR_VERSION == 34
+    &FormShadow::instance(),
     &FormHydra::instance(),
 #endif
     &FormStorm::instance(),
-    &FormBeast::instance(),
+    &FormQuill::instance(),
     &FormMaw::instance(),
     &FormFlux::instance(),
+    &FormSlaughter::instance(),
+    &FormVampire::instance(),
+    &FormBatswarm::instance(),
+    &FormRimeYak::instance(),
+    &FormHive::instance(),
+    &FormWater::instance(),
+    &FormSphinx::instance(),
+    &FormWerewolf::instance(),
+    &FormWalkingScroll::instance(),
+    &FormFortressCrab::instance(),
+    &FormSunScarab::instance(),
+    &FormMedusa::instance(),
+    &FormEelHands::instance(),
+    &FormSpore::instance(),
+    &FormVision::instance(),
+    &FormJademantle::instance(),
+    &FormHypnogecko::instance(),
+    &FormMistmane::instance(),
 };
 
 const Form* get_form(transformation xform)
@@ -1169,220 +1676,113 @@ bool form_can_swim(transformation form)
     return get_form(form)->player_can_swim();
 }
 
-// Used to mark transformations which override species intrinsics.
-bool form_changed_physiology(transformation form)
+bool form_is_bad(transformation form)
 {
-    return get_form(form)->changes_physiology;
+    return get_form(form)->is_badform;
+}
+
+// Used to mark transformations which change the basic matter the player is
+// made up of (ie: statue/storm form)
+bool form_changes_substance(transformation form)
+{
+    return get_form(form)->changes_substance;
+}
+
+// Used to mark forms which have a significantly different body plan and
+// thus suppress most anatomy-based mutations.
+bool form_changes_anatomy(transformation form)
+{
+    return get_form(form)->changes_anatomy;
 }
 
 /**
  * Does this form have blood?
  *
  * @param form      The form in question.
- * @return          Whether the form can bleed, sublime, etc.
+ * @return          Whether the form has blood (can bleed, sublime, etc.).
  */
-bool form_can_bleed(transformation form)
+bool form_has_blood(transformation form)
 {
-    return get_form(form)->can_bleed != FC_FORBID;
-}
+    form_capability result = get_form(form)->has_blood;
 
-// Used to mark forms which keep most form-based mutations.
-bool form_keeps_mutations(transformation form)
-{
-    return get_form(form)->keeps_mutations;
-}
-
-static set<equipment_type>
-_init_equipment_removal(transformation form)
-{
-    set<equipment_type> result;
-    if (!form_can_wield(form))
-    {
-        if (you.weapon() || you.melded[EQ_WEAPON])
-            result.insert(EQ_WEAPON);
-        if (you.offhand_weapon() || you.melded[EQ_OFFHAND])
-            result.insert(EQ_OFFHAND); // ^ dubious!
-    }
-
-    for (int i = EQ_FIRST_EQUIP; i < NUM_EQUIP; ++i)
-    {
-        if (i == EQ_WEAPON)
-            continue;
-        const equipment_type eq = static_cast<equipment_type>(i);
-        const item_def *pitem = you.slot_item(eq, true);
-
-        if (pitem && (get_form(form)->blocked_slots & SLOTF(i)
-                      || (i != EQ_RING_AMULET && i != EQ_GIZMO
-                          && !get_form(form)->can_wear_item(*pitem))))
-        {
-            result.insert(eq);
-        }
-    }
-    return result;
-}
-
-static void _remove_equipment(const set<equipment_type>& removed,
-                              transformation form,
-                              bool meld = true, bool mutation = false)
-{
-    // Meld items into you in (reverse) order. (set is a sorted container)
-    for (const equipment_type e : removed)
-    {
-        item_def *equip = you.slot_item(e, true);
-        if (equip == nullptr)
-            continue;
-
-        bool unequip = !meld;
-        if (!unequip && e == EQ_WEAPON)
-        {
-            if (form_can_wield(form))
-                unequip = true;
-            if (!is_weapon(*equip))
-                unequip = true;
-        }
-
-        const string msg = make_stringf("%s %s%s %s",
-             equip->name(DESC_YOUR).c_str(),
-             unequip ? "fall" : "meld",
-             equip->quantity > 1 ? "" : "s",
-             unequip ? "away" : "into your body.");
-
-        if (you_worship(GOD_ASHENZARI) && unequip && equip->cursed())
-            mprf(MSGCH_GOD, "%s, shattering the curse!", msg.c_str());
-        else if (unequip)
-            mprf("%s!", msg.c_str());
-        else
-            mpr(msg);
-
-        if (unequip)
-        {
-            if (e == EQ_WEAPON)
-            {
-                unwield_item(*you.weapon(), !you.berserk());
-                canned_msg(MSG_EMPTY_HANDED_NOW);
-            }
-            else
-                unequip_item(e);
-
-            if (mutation)
-            {
-                // A mutation made us not only lose an equipment slot
-                // but actually removed a worn item: Funny!
-                xom_is_stimulated(is_artefact(*equip) ? 200 : 100);
-            }
-        }
-        else
-            meld_slot(e);
-    }
-
-    if (meld)
-    {
-        for (const equipment_type e : removed)
-            if (you.slot_item(e, true) != nullptr)
-                unequip_effect(e, you.equip[e], true, true);
-    }
-}
-
-static void _unmeld_equipment_type(equipment_type e)
-{
-    item_def& item = you.inv[you.equip[e]];
-    bool force_remove = false;
-
-    if (e == EQ_WEAPON)
-    {
-        if (you.slot_item(EQ_OFFHAND)
-            && is_shield_incompatible(item, you.slot_item(EQ_OFFHAND)))
-        {
-            force_remove = true;
-        }
-    }
-    else if (item.base_type == OBJ_ARMOUR)
-    {
-        // This could happen if the player was mutated during the form.
-        if (!can_wear_armour(item, false, true))
-            force_remove = true;
-
-        // If you switched weapons during the transformation, make
-        // sure you can still wear your shield.
-        // (This is only possible with Statue Form.)
-        if (e == EQ_OFFHAND
-            && you.weapon()
-            && is_shield_incompatible(*you.weapon(), &item))
-        {
-            force_remove = true;
-        }
-    }
-
-    if (force_remove)
-    {
-        mprf("%s is pushed off your body!", item.name(DESC_YOUR).c_str());
-        unequip_item(e);
-    }
+    if (result == FC_ENABLE)
+        return true;
+    else if (result == FC_FORBID)
+        return false;
     else
-    {
-        mprf("%s unmelds from your body.", item.name(DESC_YOUR).c_str());
-        unmeld_slot(e);
-    }
+        return species::has_blood(you.species);
 }
 
-static void _unmeld_equipment(const set<equipment_type>& melded)
+/**
+ * Does this form have hair?
+ *
+ * @param form      The form in question.
+ * @return          Whether the form has hair.
+ */
+bool form_has_hair(transformation form)
 {
-    // Unmeld items in order.
-    for (const equipment_type e : melded)
-    {
-        if (you.equip[e] == -1)
-            continue;
+    form_capability result = get_form(form)->has_hair;
 
-        _unmeld_equipment_type(e);
-    }
-
-    for (const equipment_type e : melded)
-        if (you.equip[e] != -1)
-            equip_effect(e, you.equip[e], true, true);
+    if (result == FC_ENABLE)
+        return true;
+    else if (result == FC_FORBID)
+        return false;
+    else
+        return species::has_hair(you.species);
 }
 
-static bool _lears_takes_slot(equipment_type eq)
+/**
+ * Does this form have bones?
+ *
+ * @param form      The form in question.
+ * @return          Whether the form has bones.
+ */
+bool form_has_bones(transformation form)
 {
-    return eq >= EQ_HELMET && eq <= EQ_BOOTS
-        || eq == EQ_BODY_ARMOUR;
+    form_capability result = get_form(form)->has_bones;
+
+    if (result == FC_ENABLE)
+        return true;
+    else if (result == FC_FORBID)
+        return false;
+    else
+        return species::has_bones(you.species);
 }
 
-static bool _form_melds_lears(transformation which_trans)
+/**
+ * Does this form have feet?
+ *
+ * @param form      The form in question.
+ * @return          Whether the form has feet.
+ */
+bool form_has_feet(transformation form)
 {
-    for (equipment_type eq : _init_equipment_removal(which_trans))
-        if (_lears_takes_slot(eq))
-            return true;
-    return false;
+    form_capability result = get_form(form)->has_feet;
+
+    if (result == FC_ENABLE)
+        return true;
+    else if (result == FC_FORBID)
+        return false;
+    else
+        return species::has_feet(you.species);
 }
 
-void unmeld_one_equip(equipment_type eq)
+/**
+ * Does this form have ears?
+ *
+ * @param form      The form in question.
+ * @return          Whether the form has ears.
+ */
+bool form_has_ears(transformation form)
 {
-    if (_lears_takes_slot(eq))
-    {
-        const item_def* arm = you.slot_item(EQ_BODY_ARMOUR, true);
-        if (arm && is_unrandom_artefact(*arm, UNRAND_LEAR))
-        {
-            // Don't unmeld lears when de-fishtailing if you're in
-            // a form that should keep it melded.
-            if (_form_melds_lears(you.form))
-                return;
-            eq = EQ_BODY_ARMOUR;
-        }
-    }
+    form_capability result = get_form(form)->has_ears;
 
-    set<equipment_type> e;
-    e.insert(eq);
-    _unmeld_equipment(e);
-}
-
-void remove_one_equip(equipment_type eq, bool meld, bool mutation)
-{
-    if (player_equip_unrand(UNRAND_LEAR) && _lears_takes_slot(eq))
-        eq = EQ_BODY_ARMOUR;
-
-    set<equipment_type> r;
-    r.insert(eq);
-    _remove_equipment(r, you.form, meld, mutation);
+    if (result == FC_ENABLE)
+        return true;
+    else if (result == FC_FORBID)
+        return false;
+    else
+        return species::has_ears(you.species);
 }
 
 /**
@@ -1398,25 +1798,29 @@ monster_type transform_mons()
 }
 
 /**
- * What is the name of the player parts that will become blades?
+ * What is the name of the player parts that will transform with an eel talisman?
  */
-string blade_parts(bool terse)
+string hand_transform_parts(bool terse)
 {
-    // there's special casing in base_hand_name to use "blade" everywhere, so
+    // there's special casing in base_hand_name to use "eel" everywhere, so
     // use the non-temp name
     string str = you.base_hand_name(true, false);
 
-    // creatures with paws (aka felids) have four paws, but only two of them
-    // turn into blades.
+    // creatures with paws (aka felids) have four paws, but only two of them transform.
     if (!terse && you.has_mutation(MUT_PAWS, false))
         str = "front " + str;
     else if (!terse && you.arm_count() > 2)
         str = "main " + str; // Op have four main tentacles
 
+    if (you.arm_count() == 1)
+        str = "a " + str;
+
     return str;
 }
 
-static bool _flying_in_new_form(transformation which_trans)
+// Checks whether the player would be flying in a given form (possibly caused by
+// using a given talisman).
+static bool _flying_in_new_form(transformation which_trans, const item_def* talisman)
 {
     if (get_form(which_trans)->forbids_flight())
         return false;
@@ -1425,35 +1829,70 @@ static bool _flying_in_new_form(transformation which_trans)
     if (you.racial_permanent_flight())
         return true;
 
-    // not airborne right now (XX does this handle emergency flight correctly?)
-    if (!you.duration[DUR_FLIGHT] && !you.attribute[ATTR_PERM_FLIGHT])
-        return false;
-
     // tempflight (e.g. from potion) enabled, no need for equip check
     if (you.duration[DUR_FLIGHT])
         return true;
 
-    // Finally, do the calculation about what would be melded: are there equip
-    // sources left?
-    int sources = you.equip_flight();
-    int sources_removed = 0;
-    for (auto eq : _init_equipment_removal(which_trans))
+    // We know for sure this can't get melded or fall off.
+    if (which_trans != transformation::none && talisman && is_artefact(*talisman)
+        && artefact_property(*talisman, ARTP_FLY))
     {
-        item_def *item = you.slot_item(eq, true);
-        if (item == nullptr)
-            continue;
-        item_def inf = get_item_known_info(*item);
-
-        //similar code to safe_to_remove from item-use.cc
-        if (inf.is_type(OBJ_JEWELLERY, RING_FLIGHT))
-            sources_removed++;
-        if (inf.base_type == OBJ_ARMOUR && inf.brand == SPARM_FLYING)
-            sources_removed++;
-        if (is_artefact(inf) && artefact_known_property(inf, ARTP_FLY))
-            sources_removed++;
+        return true;
     }
 
-    return sources > sources_removed;
+    // At this point, check the player's gear to see if anything they have can
+    // theoretically grant flight (whether currently melded or not).
+    bool has_flight_item = false;
+    for (player_equip_entry& entry : you.equipment.items)
+    {
+        if (entry.is_overflow)
+            continue;
+
+        if (item_grants_flight(entry.get_item()))
+        {
+            has_flight_item = true;
+            break;
+        }
+    }
+
+    // If there's no relevant item, we can abort before doing a full melding sim.
+    if (!has_flight_item)
+        return false;
+
+    // Finally, test actually transforming to see if there will be equip sources
+    // left. This is a bit heavyweight, but should only be called when a player
+    // tries to evoke a talisman (or a monster tries to polymorph you) and only
+    // while it is possible that this could return true.
+    //
+    // It would be nice to have a simpler way to do this, but overflow items and
+    // items which grant equipment slots can cause effects that are hard to
+    // predict without actually simulating them.
+    unwind_var<player_equip_set> unwind_eq(you.equipment);
+    unwind_var<int8_t> unwind_talisman(you.cur_talisman);
+    unwind_var<transformation> unwind_default_form(you.default_form);
+    unwind_var<transformation> unwind_form(you.form);
+
+    you.default_form = which_trans;
+    you.form = which_trans;
+    if (talisman)
+    {
+        ASSERT(in_inventory(*talisman));
+        you.cur_talisman = talisman->link;
+    }
+    else
+        you.cur_talisman = -1;
+
+    you.equipment.unmeld_all_equipment(true);
+    you.equipment.meld_equipment(get_form(which_trans)->blocked_slots, true);
+
+    // Pretend incompatible items fell away.
+    vector<item_def*> forced_remove = you.equipment.get_forced_removal_list();
+    for (item_def* item : forced_remove)
+        you.equipment.remove(*item);
+
+    you.equipment.update();
+
+    return you.equip_flight();
 }
 
 /**
@@ -1465,106 +1904,101 @@ static bool _flying_in_new_form(transformation which_trans)
  *
  * @param which_trans       The form being checked.
  * @param feat              The dungeon feature to be checked for danger.
+ * @param talisman          The talisman by which the player is entering this
+ *                          form. (Can be nullptr if untransforming, or no
+ *                          talisman is involved - polymorph, etc.)
  * @return                  If the feat is lethal for the player in the form.
  */
 bool feat_dangerous_for_form(transformation which_trans,
-                             dungeon_feature_type feat)
+                             dungeon_feature_type feat,
+                             const item_def* talisman)
 {
-    // Everything is okay if we can fly.
-    if (form_can_fly(which_trans) || _flying_in_new_form(which_trans))
+    // Only these terrain are potentially dangerous.
+    if (feat != DNGN_DEEP_WATER && feat != DNGN_LAVA)
         return false;
 
-    if (feat == DNGN_LAVA)
-        return true;
+    // Check for swimming first (since _flying_in_new_form is potentially
+    // heavyweight if it has do a melding sim).
+    if (feat == DNGN_DEEP_WATER && (you.can_water_walk() || form_can_swim(which_trans)))
+        return false;
 
-    if (feat == DNGN_DEEP_WATER)
-        return !you.can_water_walk() && !form_can_swim(which_trans);
-
-    return false;
+    // Beyond this, we require flight.
+    return !form_can_fly(which_trans) && !_flying_in_new_form(which_trans, talisman);
 }
 
 /**
- * If we transform into the given form, will all of our stats remain above 0,
- * based purely on the stat modifiers of the current & destination form?
- *
- * May prompt the player.
- *
- * @param new_form  The form to check the safety of.
- * @param quiet     Whether to prompt the player.
- * @return          Whether it's okay to go ahead with the transformation.
+ * Checks if it would be unsafe for the player to transform into a specific form
+ * at the present time (and prints an appropriate message, if so)
  */
-bool check_form_stat_safety(transformation new_form, bool quiet)
+bool transforming_is_unsafe(transformation which_trans)
 {
-    const int str_mod = get_form(new_form)->str_mod - get_form()->str_mod;
-    const int dex_mod = get_form(new_form)->dex_mod - get_form()->dex_mod;
-
-    const bool bad_str = you.strength() > 0 && str_mod + you.strength() <= 0;
-    const bool bad_dex = you.dex() > 0 && dex_mod + you.dex() <= 0;
-    if (!bad_str && !bad_dex)
+    if (feat_dangerous_for_form(which_trans, env.grid(you.pos())))
+    {
+        mprf(MSGCH_PROMPT, "%s right now would cause you to %s!",
+                which_trans == transformation::none ? "Untransforming" : "Transforming",
+                env.grid(you.pos()) == DNGN_LAVA ? "burn" : "drown");
         return true;
-    if (quiet)
-        return false;
+    }
 
-    string prompt = make_stringf("%s will reduce your %s to zero. Continue?",
-                                 new_form == transformation::none
-                                     ? "Turning back"
-                                     : "Transforming",
-                                 bad_str ? "strength" : "dexterity");
-    if (yesno(prompt.c_str(), false, 'n'))
-        return true;
+    // Now check if there are any items that would break if we changed form in
+    // this way.
+    const transformation old_form = you.form;
+    unwind_var<player_equip_set> unwind_eq(you.equipment);
+    unwind_var<transformation> unwind_default_form(you.default_form);
+    unwind_var<transformation> unwind_form(you.form);
 
-    canned_msg(MSG_OK);
+    you.default_form = which_trans;
+    you.form = which_trans;
+
+    you.equipment.unmeld_all_equipment(true);
+
+    if (old_form == transformation::fortress_crab)
+        you.equipment.shift_twohander_to_slot(SLOT_OFFHAND);
+
+    you.equipment.update();
+    you.equipment.meld_equipment(get_form(which_trans)->blocked_slots, true);
+
+    // Pretend incompatible items fell away.
+    vector<item_def*> forced_remove = you.equipment.get_forced_removal_list(true);
+    for (item_def* item : forced_remove)
+    {
+        // Now see if any of them would break if they did so.
+        if (item->cursed()
+            || (is_artefact(*item) && artefact_property(*item, ARTP_FRAGILE)))
+        {
+            mprf(MSGCH_PROMPT, "%s right now would shatter %s!",
+                 which_trans == transformation::none ? "Untransforming" : "Transforming",
+                 item->name(DESC_YOUR).c_str());
+            return true;
+        }
+    }
+
     return false;
-}
-
-static int _transform_duration(transformation which_trans, int pow)
-{
-    return get_form(which_trans)->get_duration(pow);
 }
 
 /**
  * Is the player alive enough to become the given form?
  *
- * All undead can enter shadow form; vampires also can enter batform, and, when
- * full, other forms (excepting lichform).
+ * All undead can use Vessel of Slaughter; vampires also can also use their
+ * batform ability.
  *
  * @param which_trans   The transformation which the player is undergoing
  *                      (default you.form).
- * @param involuntary   Whether the transformation is involuntary or not.
- * @param temp                   Whether to factor in temporary limits, e.g. wrong blood level.
- * @return              UFR_GOOD if the player is not blocked from entering the
- *                      given form by their undead race; UFR_TOO_ALIVE if the
- *                      player is too satiated as a vampire; UFR_TOO_DEAD if
- *                      the player is too dead (or too thirsty as a vampire).
+ * @return              True if the player is not blocked from entering the
+ *                      given form by their undead race; false otherwise.
  */
-undead_form_reason lifeless_prevents_form(transformation which_trans,
-                                          bool involuntary, bool temp)
+bool lifeless_prevents_form(transformation which_trans)
 {
     if (!you.undead_state(false)) // intentionally don't pass temp in here
-        return UFR_GOOD; // not undead!
+        return false; // not undead!
 
     if (which_trans == transformation::none)
-        return UFR_GOOD; // everything can become itself
+        return false; // everything can become itself
 
-    if (which_trans == transformation::shadow)
-        return UFR_GOOD; // even the undead can use dith's shadow form
+    if (which_trans == transformation::slaughter)
+        return false; // Godly power can transcend such things as unlife
 
-    if (!you.has_mutation(MUT_VAMPIRISM))
-        return UFR_TOO_DEAD; // ghouls & mummies can't become anything else
-
-    if (which_trans == transformation::death)
-        return UFR_TOO_DEAD; // vampires can never lichform
-
-    if (which_trans == transformation::bat) // can batform bloodless
-    {
-        if (involuntary)
-            return UFR_TOO_DEAD; // but not as a forced polymorph effect
-
-        return !you.vampire_alive || !temp ? UFR_GOOD : UFR_TOO_ALIVE;
-    }
-
-    // other forms can only be entered when alive
-    return you.vampire_alive || !temp ? UFR_GOOD : UFR_TOO_DEAD;
+    return true;
 }
 
 /**
@@ -1577,7 +2011,7 @@ string cant_transform_reason(transformation which_trans,
         return "You have sacrificed the ability to change form!";
 
     // the undead cannot enter most forms.
-    if (lifeless_prevents_form(which_trans, involuntary, temp) == UFR_TOO_DEAD)
+    if (lifeless_prevents_form(which_trans))
         return "Your unliving flesh cannot be transformed in this way.";
 
     if (SP_GARGOYLE == you.species && which_trans == transformation::statue)
@@ -1586,31 +2020,87 @@ string cant_transform_reason(transformation which_trans,
     if (!temp)
         return "";
 
-    if (you.transform_uncancellable)
+    if (you.transform_uncancellable && which_trans != transformation::slaughter)
         return "You are stuck in your current form!";
-
-    const auto feat = env.grid(you.pos());
-    if (feat_dangerous_for_form(which_trans, feat))
-    {
-        return make_stringf("You would %s in your new form.",
-                            feat == DNGN_DEEP_WATER ? "drown" : "burn");
-    }
-
-    if (which_trans == transformation::death && you.duration[DUR_DEATHS_DOOR])
-        return "You cannot mock death while in death's door.";
 
     return "";
 }
 
-bool check_transform_into(transformation which_trans, bool involuntary)
+bool check_transform_into(transformation which_trans, bool involuntary,
+                          const item_def* talisman)
 {
-    const string reason = cant_transform_reason(which_trans, involuntary);
+
+    if (!involuntary && talisman && you.active_talisman()
+            && !check_warning_inscriptions(*you.active_talisman(), OPER_REMOVE))
+    {
+        canned_msg(MSG_OK);
+        return false;
+    }
+    if (!involuntary && talisman && you.active_talisman() != talisman
+            && !check_warning_inscriptions(*talisman , OPER_PUTON))
+    {
+        canned_msg(MSG_OK);
+        return false;
+    }
+
+    const string reason = cant_transform_reason(which_trans, involuntary, true);
     if (!reason.empty())
     {
         if (!involuntary)
             mpr(reason);
         return false;
     }
+
+    // XXX: This is left out of cant_transform_reason because it can involve
+    //      melding and unwinding the player's entire inventory, which feels a
+    //      bit heavyweight for item_is_useless()
+    const auto feat = env.grid(you.pos());
+    if (!involuntary && feat_dangerous_for_form(which_trans, feat, talisman))
+    {
+        mprf("Transforming right now would cause you to %s!",
+             feat == DNGN_DEEP_WATER ? "drown" : "burn");
+        return false;
+    }
+
+    if (!involuntary && get_form(which_trans)->mult_hp(100) < 90)
+    {
+        if (!yesno("This transformation would significantly lower your maximum hit points. "
+                  "Transform anyway?", true, 'n'))
+        {
+            return false;
+        }
+    }
+
+    if (!involuntary && you.duration[DUR_DEATHS_DOOR]
+                     && (which_trans == transformation::vampire
+                        || which_trans == transformation::death))
+    {
+        if (!yesno("Becoming undead will pull you out of death's doorway! "
+                   "Transform anyway?", true, 'n'))
+        {
+            return false;
+        }
+    }
+
+    if (!involuntary && you.form == transformation::mistmane
+                     && you.default_form == transformation::mistmane
+                     && which_trans != transformation::mistmane
+                     && talisman)
+    {
+        for (const item_def& inv : you.inv)
+        {
+            if (inv.is_type(OBJ_POTIONS, POT_MIST))
+            {
+                if (!yesno("Leaving this form will destroy all of your potions of mist! "
+                           "Transform anyway?", true, 'n'))
+                {
+                    return false;
+                }
+                break;
+            }
+        }
+    }
+
     return true;
 }
 
@@ -1648,49 +2138,28 @@ static void _on_enter_form(transformation which_trans)
             mpr("You feel strangely stable.");
         }
         you.duration[DUR_FLIGHT] = 0;
-
-        if (you.attribute[ATTR_HELD])
-        {
-            const trap_def *trap = trap_at(you.pos());
-            if (trap && trap->type == TRAP_WEB)
-            {
-                leave_web(true);
-                if (trap_at(you.pos()))
-                    mpr("Your branches slip out of the web.");
-                else
-                    mpr("Your branches shred the web that entangled you.");
-            }
-        }
-        // Fall through to dragon form to leave nets.
+        break;
 
     case transformation::dragon:
-        if (you.attribute[ATTR_HELD])
+        // The first time the player becomes a dragon, given them a charge of
+        // their breath weapon so they can actually use them.
+        if (!you.props.exists(HAS_USED_DRAGON_TALISMAN_KEY)
+            && !species::is_draconian(you.species))
         {
-            int net = get_trapping_net(you.pos());
-            if (net != NON_ITEM)
-            {
-                mpr("The net rips apart!");
-                destroy_item(net);
-                stop_being_held();
-            }
+            gain_draconian_breath_uses(1);
+            you.props[HAS_USED_DRAGON_TALISMAN_KEY] = true;
         }
         break;
 
     case transformation::death:
+        you.duration[DUR_DEATHS_DOOR] = 0;
         you.redraw_status_lights = true;
         _print_death_brand_changes(you.weapon(), true);
         _print_death_brand_changes(you.offhand_weapon(), true);
         break;
 
-    case transformation::shadow:
-        drain_player(25, true, true);
-        if (you.duration[DUR_CORONA])
-            you.duration[DUR_CORONA] = 0;
-
-        if (you.invisible())
-            mpr("You fade into the shadows.");
-        else
-            mpr("You feel less conspicuous.");
+    case transformation::vampire:
+        you.duration[DUR_DEATHS_DOOR] = 0;
         break;
 
     case transformation::maw:
@@ -1701,39 +2170,57 @@ static void _on_enter_form(transformation which_trans)
         }
         break;
 
+    case transformation::sun_scarab:
+        sun_scarab_spawn_ember(true);
+        break;
+
+    // It's hard to tell what properties might be affected by armour doubling, so redraw all.
+    case transformation::fortress_crab:
+        notify_stat_change();
+        you.redraw_armour_class = true;
+        you.redraw_evasion = true;
+        break;
+
+    case transformation::vision:
+        mpr("You can see so much more now....");
+        update_vision_range();
+        break;
+
+    case transformation::jademantle:
+        jademantle_handle_crystal_revival(true);
+        break;
+
+    case transformation::mistmane:
+        if (!you.props.exists(MISTMANE_POTION_PROGRESS_KEY))
+            you.props[MISTMANE_POTION_PROGRESS_KEY] = random_range(350, 600);
+        break;
+
     default:
         break;
     }
 }
 
-void set_form(transformation which_trans, int dur)
+void set_form(transformation which_trans, int dur, bool scale_hp)
 {
-    const transformation old_form = you.form;
     you.form = which_trans;
-    you.duration[DUR_TRANSFORMATION] = dur * BASELINE_DELAY;
+    you.duration[DUR_TRANSFORMATION] = max(1, dur * BASELINE_DELAY);
     update_player_symbol();
 
     const int str_mod = get_form(which_trans)->str_mod;
+    const int int_mod = get_form(which_trans)->int_mod;
     const int dex_mod = get_form(which_trans)->dex_mod;
 
     if (str_mod)
         notify_stat_change(STAT_STR, str_mod, true);
 
+    if (int_mod)
+        notify_stat_change(STAT_INT, int_mod, true);
+
     if (dex_mod)
         notify_stat_change(STAT_DEX, dex_mod, true);
 
-    // Don't scale HP when going from nudity to a talisman form
-    // or vice versa. This is to discourage regenerating in a -90%
-    // underskilled talisman form and scaling back up to full, or
-    // leaving a +HP form to regen.
-    // Do scale HP when entering or leaving eg tree form, regardless
-    // of whether you're going from a talisman form or not.
-    const bool leaving_default = you.default_form == old_form
-                                 && which_trans == transformation::none;
-    const bool entering_default = you.default_form == which_trans
-                                 && old_form == transformation::none;
-    const bool scale_hp = !entering_default && !leaving_default;
     calc_hp(scale_hp);
+    calc_mp();
 
     you.redraw_evasion      = true;
     you.redraw_armour_class = true;
@@ -1741,27 +2228,41 @@ void set_form(transformation which_trans, int dur)
     quiver::set_needs_redraw();
 }
 
-static void _enter_form(int pow, transformation which_trans, bool was_flying)
+static void _enter_form(int dur, transformation which_trans, bool using_talisman = true)
 {
-    set<equipment_type> rem_stuff = _init_equipment_removal(which_trans);
-
-    if (form_changed_physiology(which_trans))
-        merfolk_stop_swimming();
+    const bool was_flying = you.airborne();
 
     // Give the transformation message.
-    mpr(get_form(which_trans)->transform_message(was_flying));
+    // (Vampire bat swarm ability skips this part.)
+    if (!(you.form == transformation::vampire || you.form == transformation::bat_swarm)
+         && !(which_trans == transformation::vampire || which_trans == transformation::bat_swarm))
+    {
+        mpr(get_form(which_trans)->transform_message());
+    }
+
+    // If we're wielding a two-hander, shift it into the crab two-hander slot
+    // *before* melding gear (or it will be caught be melding offhand)
+    if (which_trans == transformation::fortress_crab)
+        you.equipment.shift_twohander_to_slot(SLOT_TWOHANDER_ONLY);
 
     // Update your status.
     // Order matters here, take stuff off (and handle attendant HP and stat
     // changes) before adjusting the player to be transformed.
-    _remove_equipment(rem_stuff, which_trans);
+    you.equipment.meld_equipment(get_form(which_trans)->blocked_slots, false);
+    set_form(which_trans, dur, !using_talisman);
 
-    set_form(which_trans, _transform_duration(which_trans, pow));
-
-    if (you.digging && !form_keeps_mutations(which_trans))
+    if (you.digging && form_changes_anatomy(which_trans))
     {
         mpr("Your mandibles meld away.");
         you.digging = false;
+    }
+
+    if ((you.is_nonliving() || you.is_lifeless_undead())
+        && you.duration[DUR_POISONING])
+    {
+        you.duration[DUR_POISONING] = 0;
+        mprf(MSGCH_RECOVERY, "You are no longer poisoned.");
+        you.redraw_hit_points = true;
     }
 
     _on_enter_form(which_trans);
@@ -1770,10 +2271,10 @@ static void _enter_form(int pow, transformation which_trans, bool was_flying)
     // from one form that allows constricting to another, but that seems too
     // rare to justify the complexity. The confusion of changing forms makes
     // you lose your grip, or something.
-    you.stop_directly_constricting_all(false);
+    you.stop_directly_constricting_all();
 
     // Stop being constricted if we are now too large, or are now immune.
-    if (you.get_constrict_type() == CONSTRICT_MELEE)
+    if (you.constricted_type == CONSTRICT_MELEE)
     {
         actor* const constrictor = actor_by_mid(you.constricted_by);
         ASSERT(constrictor);
@@ -1800,14 +2301,11 @@ static void _enter_form(int pow, transformation which_trans, bool was_flying)
     // for example if Xom decides to transform you while you're busy
     // running around.
     // If you're turned into a tree, you stop taking stairs.
-    stop_delay(which_trans == transformation::tree);
+    if (!using_talisman)
+        stop_delay(which_trans == transformation::tree);
 
     if (crawl_state.which_god_acting() == GOD_XOM)
        you.transform_uncancellable = true;
-
-    // Land the player if we stopped flying.
-    if (was_flying && !you.airborne())
-        move_player_to_grid(you.pos(), false);
 
     // Stop emergency flight if it's activated and this form can fly
     if (you.props[EMERGENCY_FLIGHT_KEY]
@@ -1819,7 +2317,21 @@ static void _enter_form(int pow, transformation which_trans, bool was_flying)
 
     // Update merfolk swimming for the form change.
     if (you.has_innate_mutation(MUT_MERTAIL))
-        merfolk_check_swimming(env.grid(you.pos()), false);
+        merfolk_check_swimming(env.grid(you.pos()));
+
+    // In the case where we didn't actually meld any gear (but possibly used
+    // a new artefact talisman or were forcibly polymorphed away from one),
+    // refresh equipment properties.
+    you.equipment.update();
+    if (which_trans == transformation::fortress_crab)
+        calc_mp();
+
+    if (using_talisman && is_artefact(*you.active_talisman()))
+        equip_artefact_effect(*you.active_talisman(), nullptr, false);
+
+    // Update flight status now (won't actually land the player if we're still flying).
+    if (was_flying)
+        land_player();
 
     // Update skill boosts for the current state of equipment melds
     // Must happen before the HP check!
@@ -1839,20 +2351,23 @@ static void _enter_form(int pow, transformation which_trans, bool was_flying)
  * If the player is already in that form, attempt to refresh its duration and
  * power.
  *
- * @param pow               The power of the transformation (equivalent to
- *                          spellpower of form spells)
+ * @param dur               The duration of the transformation (0 if the
+ *                          transformation should be permanent.)
  * @param which_trans       The form which the player should become.
  * @param involuntary       Checks for inscription warnings are skipped, and
  *                          failure is silent.
+ * @param using_talisman    True if this transformation was caused by the player
+ *                          evoking a talisman.
  * @return                  If the player was transformed, or if they were
  *                          already in the given form, returns true.
  *                          Otherwise, false.
  */
-bool transform(int pow, transformation which_trans, bool involuntary)
+bool transform(int dur, transformation which_trans, bool involuntary,
+               bool using_talisman)
 {
     // Zin's protection.
     if (have_passive(passive_t::resist_polymorph)
-        && x_chance_in_y(you.piety, MAX_PIETY)
+        && x_chance_in_y(you.piety(), piety_breakpoint(5))
         && which_trans != transformation::none)
     {
         simple_god_message(" protects your body from unnatural transformation!");
@@ -1862,39 +2377,31 @@ bool transform(int pow, transformation which_trans, bool involuntary)
     if (!involuntary && crawl_state.is_god_acting())
         involuntary = true;
 
-    if (!check_transform_into(which_trans, involuntary))
-        return false;
-
-    // This must occur before the untransform().
-    if (you.form == which_trans)
+    if (!check_transform_into(which_trans, involuntary,
+                                using_talisman ? you.active_talisman() : nullptr))
     {
-        // update power
-        if (which_trans != transformation::none)
-        {
-            you.redraw_armour_class = true;
-            // ^ could check more carefully for the exact cases, but I'm
-            // worried about making the code too fragile
-        }
+        return false;
+    }
 
-        int dur = _transform_duration(which_trans, pow);
-        if (you.duration[DUR_TRANSFORMATION] < dur * BASELINE_DELAY)
-        {
-            mpr("You extend your transformation's duration.");
-            you.duration[DUR_TRANSFORMATION] = dur * BASELINE_DELAY;
-
-        }
-        else if (!involuntary && which_trans != transformation::none)
-            mpr("You fail to extend your transformation any further.");
+    // If swapping to a different talisman of the same type, make sure to
+    // activate properties of the new one.
+    if (using_talisman && you.form == which_trans
+        && is_artefact(*you.active_talisman()))
+    {
+        you.equipment.update();
+        equip_artefact_effect(*you.active_talisman(), nullptr, false);
 
         return true;
     }
 
-    const bool was_flying = you.airborne();
+    // Vampire should shift into bat swarm without reverting to fully untransformed in the middle
+    if (you.form != transformation::none
+        && !(you.form == transformation::vampire && which_trans == transformation::bat_swarm))
+    {
+        untransform(true, !using_talisman, !using_talisman, which_trans);
+    }
 
-    if (you.form != transformation::none)
-        untransform(true);
-
-    _enter_form(pow, which_trans, was_flying);
+    _enter_form(dur, which_trans, using_talisman);
 
     return true;
 }
@@ -1904,90 +2411,165 @@ bool transform(int pow, transformation which_trans, bool involuntary)
  * form.
  * @param skip_move      If true, skip any move that was in progress before
  *                       the transformation ended.
+ * @param scale_hp       Whether keep the player's HP percentage the same if
+ *                       their max HP changes. (Should be false for
+ *                       talisman-related shapeshifting, to prevent exploits
+ *                       such as instantly healing via entering a -90% HP form
+ *                       and then leaving it again immediately.)
+ * @param preserve_equipment    True if incompatible equipment should be melded
+ *                              instead of being unequipped (such as when
+ *                              entering a temporary form from a talisman that
+ *                              gave additional equipment slotsshifting).
+ * @param new_form       If this untransform is being done in the process of
+ *                       entering a new form, what form is that?
  */
-void untransform(bool skip_move)
+void untransform(bool skip_move, bool scale_hp, bool preserve_equipment,
+                 transformation new_form)
 {
+    // Skip if there's nothing that needs doing.
+    if (you.form == transformation::none)
+        return;
+
     const transformation old_form = you.form;
     const bool was_flying = you.airborne();
 
     if (!form_can_wield(old_form))
         you.received_weapon_warning = false;
 
-    // We may have to unmeld a couple of equipment types.
-    set<equipment_type> melded = _init_equipment_removal(old_form);
-
     const string message = get_form(old_form)->get_untransform_message();
     if (!message.empty())
         mprf(MSGCH_DURATION, "%s", message.c_str());
 
-    set_form(transformation::none, 0);
+    set_form(transformation::none, 0, scale_hp);
 
     const int str_mod = get_form(old_form)->str_mod;
+    const int int_mod = get_form(old_form)->int_mod;
     const int dex_mod = get_form(old_form)->dex_mod;
 
     if (str_mod)
         notify_stat_change(STAT_STR, -str_mod, true);
 
+    if (int_mod)
+        notify_stat_change(STAT_DEX, -int_mod, true);
+
     if (dex_mod)
         notify_stat_change(STAT_DEX, -dex_mod, true);
 
-    // If you're a mer in water, boots stay melded even after the form ends.
-    if (you.fishtail)
-    {
-        melded.erase(EQ_BOOTS);
-        const item_def* arm = you.slot_item(EQ_BODY_ARMOUR, true);
-        if (arm && is_unrandom_artefact(*arm, UNRAND_LEAR))
-        {
-            // I hate you, King Lear.
-            melded.erase(EQ_HELMET);
-            melded.erase(EQ_GLOVES);
-            melded.erase(EQ_BODY_ARMOUR);
-        }
-    }
-    _unmeld_equipment(melded);
+    // This will keep merfolk boots melded, if mertail is currently active.
+    you.equipment.unmeld_all_equipment();
+
+    if (old_form == transformation::fortress_crab)
+        you.equipment.shift_twohander_to_slot(SLOT_OFFHAND);
+
+    // Update regarding talisman properties, just in case we didn't actually
+    // meld or unmeld anything.
+    you.equipment.update();
 
     if (old_form == transformation::death)
     {
         _print_death_brand_changes(you.weapon(), false);
         _print_death_brand_changes(you.offhand_weapon(), false);
     }
+    else if (old_form == transformation::sun_scarab)
+    {
+        if (monster* ember = get_solar_ember())
+        {
+            monster_die(*ember, KILL_RESET, NON_MONSTER);
+            mprf(MSGCH_DURATION, "Your tiny sun winks out.");
+        }
+    }
+    else if (old_form == transformation::rime_yak)
+    {
+        you.duration[DUR_FRIGID_WALLS_ACTIVE] = 0;
+        end_terrain_changes(TERRAIN_CHANGE_RIME_YAK);
+    }
+    else if (old_form == transformation::werewolf)
+        you.duration[DUR_WEREFURY] = 0;
+    else if (old_form == transformation::maw)
+        you.duration[DUR_ENGORGED] = 0;
+    else if (old_form == transformation::eel_hands)
+        you.duration[DUR_EELJOLT_COOLDOWN] = 0;
+    else if (old_form == transformation::fortress_crab)
+    {
+        calc_mp();
+        notify_stat_change();
+        you.redraw_armour_class = true;
+        you.redraw_evasion = true;
+    }
+    else if (old_form == transformation::vision)
+    {
+        mpr("Your vision is no longer so expansive.");
+        update_vision_range();
+    }
+    else if (old_form == transformation::jademantle)
+    {
+        for (monster_iterator mi; mi; ++mi)
+            if (mi->was_created_by(MON_SUMM_JADEMANTLE))
+                monster_die(**mi, KILL_TIMEOUT, NON_MONSTER, true);
+    }
+    else if (old_form == transformation::mistmane)
+    {
+        // Only destroy potions if we're leaving the form for real, and not
+        // merely as part of a polymorph.
+        if (you.default_form != transformation::mistmane)
+        {
+            for (const item_def& inv : you.inv)
+            {
+                if (inv.is_type(OBJ_POTIONS, POT_MIST))
+                {
+                    mprf(MSGCH_WARN, "%s evaporate!", inv.name(DESC_YOUR).c_str());
+                    dec_inv_item_quantity(inv.link, inv.quantity);
+                }
+            }
+        }
+
+        you.duration[DUR_VAPOURISE] = 0;
+        you.props.erase(MISTMANE_VAPOUR_KEY);
+    }
+
+    // If the player is no longer be eligible to equip some of the items that
+    // they were wearing (possibly due to losing slots from their default form
+    // changing), calculate that now. If they're outright exiting the form,
+    // make them fall off. If they're entering a temporary form, meld them.
+    // If they're returning back to the form that granted those slots in the
+    // first place, do nothing.
+    vector<item_def*> forced_remove = you.equipment.get_forced_removal_list(true);
+    if (preserve_equipment && new_form != you.default_form)
+        you.equipment.meld_equipment(forced_remove);
+    else if (!preserve_equipment)
+    {
+        for (item_def* item : forced_remove)
+        {
+            mprf("%s falls away%s!", item->name(DESC_YOUR).c_str(),
+                    item->cursed() ? ", shattering the curse!" : "");
+
+            unequip_item(*item, false);
+        }
+    }
 
     // Update skill boosts for the current state of equipment melds
     // Must happen before the HP check!
     ash_check_bondage();
 
+    // Not necessary for proper functioning, but printing a message feels appropriate.
+    if (get_form(old_form)->forbids_flight() && you.airborne())
+        float_player();
+
     if (!skip_move)
     {
-        // Land the player if we stopped flying.
+        // Activate emergency flight, if we have to.
         if (is_feat_dangerous(env.grid(you.pos())))
             enable_emergency_flight();
-        else if (was_flying && !you.airborne())
-            move_player_to_grid(you.pos(), false);
 
         // Update merfolk swimming for the form change.
         if (you.has_innate_mutation(MUT_MERTAIL))
-            merfolk_check_swimming(env.grid(you.pos()), false);
+            merfolk_check_swimming(env.grid(you.pos()));
     }
 
 #ifdef USE_TILE
     if (you.has_innate_mutation(MUT_MERTAIL))
         init_player_doll();
 #endif
-
-    // If nagas wear boots while transformed, they fall off again afterwards:
-    // I don't believe this is currently possible, and if it is we
-    // probably need something better to cover all possibilities.  -bwr
-
-    // Removed barding check, no transformed creatures can wear barding
-    // anyway.
-    // *coughs* Ahem, blade hands... -- jpeg
-    if (you.wear_barding())
-    {
-        const int arm = you.equip[EQ_BOOTS];
-
-        if (arm != -1 && you.inv[arm].sub_type == ARM_BOOTS)
-            remove_one_equip(EQ_BOOTS);
-    }
 
     if (you.hp <= 0)
     {
@@ -1997,30 +2579,40 @@ void untransform(bool skip_move)
     }
 
     // Stop being constricted if we are now too large.
-    if (you.get_constrict_type() == CONSTRICT_MELEE)
+    if (you.constricted_type == CONSTRICT_MELEE)
     {
         actor* const constrictor = actor_by_mid(you.constricted_by);
         if (you.body_size(PSIZE_BODY) > constrictor->body_size(PSIZE_BODY))
             you.stop_being_constricted();
     }
 
-    you.turn_is_over = true;
+    // Called so that artprop flight on talismans specifically ends properly.
+    // (Won't land the player if anything else is keeping them afloat.)
+    if (was_flying)
+        land_player();
+
     if (you.transform_uncancellable)
         you.transform_uncancellable = false;
+
+    if (old_form == transformation::slaughter)
+        makhleb_enter_crucible_of_flesh(15);
+
+    if (old_form == transformation::sphinx)
+        riddle_targs.clear();
 }
 
-void return_to_default_form()
+void return_to_default_form(bool new_form)
 {
     if (you.default_form == transformation::none)
-        untransform();
+        untransform(false, false);
     else
     {
         // Forcibly break out of forced forms at this point (since this should
         // only be called in situations where those should end and transform()
         // will refuse to do that on its own)
         if (you.transform_uncancellable)
-            untransform(true);
-        transform(0, you.default_form, true);
+            untransform(true, false, !new_form, you.default_form);
+        transform(0, you.default_form, true, new_form);
     }
     ASSERT(you.form == you.default_form);
 }
@@ -2032,16 +2624,15 @@ void return_to_default_form()
  * redundantly checking conditions.
  *
  * @param old_grid The feature type that the player was previously on.
- * @param stepped  Whether the player is performing a normal walking move.
  */
-void merfolk_check_swimming(dungeon_feature_type old_grid, bool stepped)
+void merfolk_check_swimming(dungeon_feature_type old_grid)
 {
     const dungeon_feature_type grid = env.grid(you.pos());
-    if (you.ground_level()
+    if (!you.airborne()
         && feat_is_water(grid)
         && you.has_mutation(MUT_MERTAIL))
     {
-        merfolk_start_swimming(stepped);
+        merfolk_start_swimming();
     }
     else
         merfolk_stop_swimming();
@@ -2051,15 +2642,12 @@ void merfolk_check_swimming(dungeon_feature_type old_grid, bool stepped)
         you.redraw_evasion = true;
 }
 
-void merfolk_start_swimming(bool stepped)
+void merfolk_start_swimming()
 {
     if (you.fishtail)
         return;
 
-    if (stepped)
-        mpr("Your legs become a tail as you enter the water.");
-    else
-        mpr("Your legs become a tail as you dive into the water.");
+    mpr("Your legs become a tail as you dive into the water.");
 
     if (you.invisible())
         mpr("...but don't expect to remain undetected.");
@@ -2067,9 +2655,10 @@ void merfolk_start_swimming(bool stepped)
     you.fishtail = true;
     you.redraw_evasion = true;
 
-    if (!you.melded[EQ_BOOTS])
+    // Don't meld boots if we're in a form that already melded them.
+    if (!get_form()->slot_is_blocked(SLOT_BOOTS))
     {
-        remove_one_equip(EQ_BOOTS);
+        you.equipment.meld_equipment(1 << SLOT_BOOTS);
         ash_check_bondage();
     }
 
@@ -2086,9 +2675,10 @@ void merfolk_stop_swimming()
     you.fishtail = false;
     you.redraw_evasion = true;
 
-    if (!_init_equipment_removal(you.form).count(EQ_BOOTS))
+    // Don't unmeld boots if we're in a form that would meld them on its own.
+    if (!get_form()->slot_is_blocked(SLOT_BOOTS))
     {
-        unmeld_one_equip(EQ_BOOTS);
+        you.equipment.unmeld_slot(SLOT_BOOTS);
         ash_check_bondage();
     }
 
@@ -2099,61 +2689,32 @@ void merfolk_stop_swimming()
 
 void unset_default_form()
 {
-    if (is_artefact(you.active_talisman))
-        unequip_artefact_effect(you.active_talisman, nullptr, false, EQ_NONE, false);
-
     you.default_form = transformation::none;
-    you.active_talisman.clear();
+    set_default_form(transformation::none, nullptr);
 }
 
-void set_default_form(transformation t, const item_def *source)
+void set_default_form(transformation t, const item_def *talisman)
 {
-    if (is_artefact(you.active_talisman))
-        unequip_artefact_effect(you.active_talisman, nullptr, false, EQ_NONE, false);
+    if (item_def* old_talisman = you.active_talisman())
+    {
+        you.cur_talisman = -1;
+        if (is_artefact(*old_talisman))
+        {
+            // We need to remove any artifact properties before running the unequip
+            // effects so that max health and magic are updated properly
+            you.equipment.update();
+
+            unequip_artefact_effect(*old_talisman, nullptr, false);
+        }
+    }
+
+    if (talisman)
+    {
+        ASSERT(in_inventory(*talisman));
+        you.cur_talisman = talisman->link;
+    }
 
     you.default_form = t;
-    if (source)
-    {
-        you.active_talisman = *source; // iffy
-        if (is_artefact(you.active_talisman))
-            equip_artefact_effect(you.active_talisman, nullptr, false, EQ_NONE);
-    }
-    else
-        you.active_talisman.clear();
-}
-
-void vampire_update_transformations()
-{
-    const undead_form_reason form_reason = lifeless_prevents_form();
-    if (form_reason != UFR_GOOD && you.duration[DUR_TRANSFORMATION])
-    {
-        print_stats();
-        update_screen();
-        mprf(MSGCH_WARN,
-             "Your blood-%s body can't sustain your transformation.",
-             form_reason == UFR_TOO_DEAD ? "deprived" : "filled");
-        unset_default_form();
-        untransform();
-    }
-}
-
-// TODO: dataify? move to member functions?
-int form_base_movespeed(transformation tran)
-{
-    // statue form is handled as a multiplier in player_speed, not a movespeed.
-    if (tran == transformation::bat)
-        return 5; // but allowed minimum is six
-    else if (tran == transformation::pig)
-        return 7;
-    else
-        return 10;
-}
-
-bool draconian_dragon_exception()
-{
-    return species::is_draconian(you.species)
-           && (you.form == transformation::dragon
-               || !form_changed_physiology());
 }
 
 transformation form_for_talisman(const item_def &talisman)
@@ -2164,128 +2725,553 @@ transformation form_for_talisman(const item_def &talisman)
     return transformation::none;
 }
 
-static void _pad_talisman_descs(vector<pair<string,string>> &descs)
+talisman_type talisman_for_form(transformation form)
 {
-    size_t max_len = 0;
-    for (const pair<string,string> &d : descs)
-        if (d.first.size() > max_len)
-            max_len = d.first.size();
-    for (pair<string,string> &d : descs)
-        d.second = string(max_len - d.first.size(), ' ') + d.second;
+    return _find_form_entry(form).talisman;
 }
 
-static string _int_with_plus(int i)
+void clear_form_info_on_exit()
 {
-    if (i < 0)
-        return make_stringf("%d", i);
-    return make_stringf("+%d", i);
+    for (const form_entry &entry : formdata)
+        delete entry.special_dice;
 }
 
-static string _maybe_desc_prop(int val, int max = -1)
+// Returns whether the player's current form was the only base form the player
+// gained XP in, starting at a specific XL. (In other words, they stayed in
+// their current default form essentially the entire time from that point onward.)
+bool player_exclusively_used_form_since(int xl)
 {
-    if (val == 0 && max <= 0)
-        return "";
-    const string base = _int_with_plus(val);
-    if (max == val || max == -1)
-        return base;
-    return base + make_stringf(" (%s at max skill)",
-                               _int_with_plus(max).c_str());
+    if (you.experience_level < xl)
+        return false;
+
+    // First check that this form was at least used for every XL since then.
+    for (int i = xl - 1; i < you.experience_level; ++i)
+        if (you.xp_by_form[i][static_cast<int>(you.default_form)] == 0)
+            return false;
+
+    // Now see if any *other* form was used at any point.
+    for (int form = 0; form < NUM_TRANSFORMS; ++form)
+    {
+        if (form == static_cast<int>(you.default_form))
+            continue;
+
+        for (int i = xl - 1; i < you.experience_level; ++i)
+            if (you.xp_by_form[i][form] != 0)
+                return false;
+    }
+
+    return true;
 }
 
-static void _maybe_add_prop(vector<pair<string, string>> &props, string name,
-                            int val, int max = -1)
+/**
+ * What are the odds of fungus-form's attack confusing a monster of the given HD?
+ *
+ * @param HD    The current hit dice (level) of the monster to confuse.
+ * @return      A percentage chance (0-100) of confusing that monster.
+ *              (Except it tops out at 80%.)
+ */
+int fungus_confuse_chance(int HD)
 {
-    const string desc = _maybe_desc_prop(val, max);
-    if (!desc.empty())
-        props.push_back(pair<string, string>(name, desc));
+    return max(80 * (24 - HD) / 24, 0);
 }
 
-void describe_talisman_form(transformation form_type, talisman_form_desc &d,
-                            bool incl_special /* hack - TODO REMOVEME */)
+void sphinx_notice_riddle_target(monster* mon)
 {
-    const Form* form = get_form(form_type);
-    string minskill_desc = to_string(form->min_skill);
-    const int sk = you.skill(SK_SHAPESHIFTING, 10);
-    const bool below_min = sk/10 < form->min_skill;
-    if (below_min)
-        minskill_desc += " (insufficient skill lowers this form's max HP)";
-    d.skills.push_back(pair<string, string>("Minimum skill", minskill_desc));
-    d.skills.push_back(pair<string, string>("Maximum skill", to_string(form->max_skill)));
-    if (incl_special)
+    if (!mon->is_peripheral() && !mons_aligned(&you, mon))
+        riddle_targs.push_back(mon);
+}
+
+static int _riddle_score(const monster& mon)
+{
+    return mons_intel(mon) + (mons_is_unique(mon.type) ? 3 : 0);
+}
+
+void sphinx_check_riddle()
+{
+    if (you.form != transformation::sphinx)
+        return;
+
+    bool unique_found = false;
+    vector<monster*> valid_targs;
+    for (monster* mon : riddle_targs)
     {
-        const string sk_desc = make_stringf("%d.%d", sk / 10, sk % 10);
-        d.skills.push_back(pair<string, string>("Your skill", sk_desc));
+        if (mon->alive() && you.see_cell_no_trans(mon->pos()))
+        {
+            valid_targs.push_back(mon);
+            if (mons_is_unique(mon->type))
+                unique_found = true;
+        }
     }
 
-    const int hp = form->mult_hp(100, true);
-    if (below_min || hp != 100)
-    {
-        string hp_desc = make_stringf("%d%%", hp);
-        if (below_min)
-            hp_desc += " (reduced by your low skill)";
-        d.defenses.push_back(pair<string,string>("HP", hp_desc));
-    }
-    _maybe_add_prop(d.defenses, "Bonus AC", form->get_ac_bonus() / 100,
-                                            form->get_ac_bonus(true) / 100);
-    _maybe_add_prop(d.defenses, "Bonus EV", form->ev_bonus(),
-                                            form->ev_bonus(true));
+    riddle_targs.clear();
 
-    const int body_ac_loss_percent = form->get_base_ac_penalty(100);
-    const bool loses_body_ac = body_ac_loss_percent && you_can_wear(EQ_BODY_ARMOUR) != false;
-    if (loses_body_ac)
-    {
-        const item_def *body_armour = you.slot_item(EQ_BODY_ARMOUR, false);
-        const int base_ac = body_armour ? property(*body_armour, PARM_AC) : 0;
-        const int ac_penalty = form->get_base_ac_penalty(base_ac);
-        const string body_loss = make_stringf("-%d (-%d%% of your body armour's %d base AC)",
-                                              ac_penalty, body_ac_loss_percent, base_ac);
-        d.defenses.push_back(pair<string,string>("AC", body_loss));
-    }
-    if (form->size != SIZE_CHARACTER)
-        d.defenses.push_back(pair<string,string>("Size", uppercase_first(get_size_adj(form->size))));
+    // Be more likely to ask a riddle the more monsters we see at once, but always
+    // ask one to any unique we see. They look more interesting!
+    if (!unique_found && !x_chance_in_y(valid_targs.size(), valid_targs.size() + 5))
+        return;
 
-    const int normal_uc = 3; // TODO: dedup this
-    const int uc = form->get_base_unarmed_damage(false) - normal_uc;
-    const int max_uc = form->get_base_unarmed_damage(false, true) - normal_uc;
-    _maybe_add_prop(d.offenses, "UC base dam+", uc, max_uc);
-    _maybe_add_prop(d.offenses, "Slay", form->slay_bonus(false),
-                                         form->slay_bonus(false, true));
-    switch (form_type) {
-    case transformation::statue:
-        d.offenses.push_back(pair<string, string>("Melee damage", "+50%"));
-        break;
-    case transformation::flux:
-    {
-        d.offenses.push_back(pair<string, string>("Melee damage", "-33%"));
-        const int contam_dam = form->contam_dam(false);
-        const int max_contam_dam = form->contam_dam(false, true);
-        _maybe_add_prop(d.offenses, "Contam damage", contam_dam, max_contam_dam);
-        break;
-    }
-    case transformation::maw:
-    {
-        if (!incl_special)
-            break;
-        const int aux_dam = form->get_aux_damage(false);
-        const int max_aux_dam = form->get_aux_damage(false, true);
-        _maybe_add_prop(d.offenses, "Maw damage", aux_dam, max_aux_dam);
-        break;
-    }
-    case transformation::dragon:
-    {
-        if (!incl_special)
-            break;
-        _maybe_add_prop(d.offenses, "Bite dam", 1 + DRAGON_FANGS * 2);
-        _maybe_add_prop(d.offenses, "Tail slap dam", 6); // big time hack alert
-        break;
-    }
-    default:
-        break;
-    }
-    _maybe_add_prop(d.offenses, "Str", form->str_mod);
-    _maybe_add_prop(d.offenses, "Dex", form->dex_mod);
+    // Pick the best candidate to pose a riddle to, favoring uniques and then
+    // monsters with human intelligence. (But don't ignore the pseudo-shoutitits
+    // against animals altogether.)
+    monster* best_mon = valid_targs[0];
+    for (monster* mon : valid_targs)
+        if (_riddle_score(*mon) > _riddle_score(*best_mon))
+            best_mon = mon;
 
-   _pad_talisman_descs(d.skills);
-   _pad_talisman_descs(d.defenses);
-   _pad_talisman_descs(d.offenses);
+    // Tiny chance to do something other than make noise.
+    if (one_chance_in(20))
+    {
+        string msg = getShoutString("Sphinx riddle success");
+        msg = do_mon_str_replacements(msg, *best_mon, S_SILENT);
+        mpr(msg);
+
+        if (coinflip())
+            best_mon->vex(&you, random_range(5, 8));
+        else
+            best_mon->confuse(&you, 10);
+    }
+    else
+    {
+        // Check if a monster would have a specific reaction first, to skip
+        // messages about them ignoring you.
+        string mon_msg = getSpeakString(best_mon->name(DESC_PLAIN) + " riddle");
+
+        string msg = getShoutString(mon_msg.empty() ? "Sphinx riddle failure"
+                                                    : "Sphinx riddle failure acknowledged");
+        msg = do_mon_str_replacements(msg, *best_mon, S_SILENT);
+        mpr(msg);
+
+        if (!mon_msg.empty())
+            mons_speaks_msg(best_mon, mon_msg, MSGCH_TALK);
+    }
+
+    noisy(you.shout_volume(), you.pos(), MID_PLAYER);
+}
+
+void sun_scarab_spawn_ember(bool first_time)
+{
+    // Don't let the player cheat the revival timer by exiting and reentering
+    // the form.
+    if (first_time && you.props.exists(SOLAR_EMBER_REVIVAL_KEY))
+        return;
+
+    mgen_data mg(MONS_SOLAR_EMBER, BEH_COPY, you.pos(), MHITYOU, MG_AUTOFOE);
+              mg.set_summoned(&you, MON_SUMM_SUN_SCARAB, 0, false)
+                .set_range(1);
+
+    if (monster* mon = create_monster(mg))
+    {
+        you.props[SOLAR_EMBER_MID_KEY].get_int() = mon->mid;
+        mprf(MSGCH_DURATION, first_time ? "A tiny sun coalesces beside you."
+                                        : "You reconstitute your solar ember.");
+        you.props.erase(SOLAR_EMBER_REVIVAL_KEY);
+    }
+}
+
+monster* get_solar_ember()
+{
+    if (!you.props.exists(SOLAR_EMBER_MID_KEY))
+        return nullptr;
+
+    return monster_by_mid(you.props[SOLAR_EMBER_MID_KEY].get_int());
+}
+
+bool maw_considers_appetising(const monster& mon)
+{
+    return (mon.holiness() & (MH_NATURAL | MH_PLANT))
+           && !mon.is_firewood()
+           && !mon.is_summoned()
+           && !(mon.flags & MF_HARD_RESET);
+}
+
+bool maw_hunger_check(monster* mon)
+{
+    if (you.beheld())
+        return false;
+
+    // Only become mesmerised by things that look edible. (Alas, they still look
+    // edible for Gozag worshippers, even if you are doomed to suffer the curse
+    // of Midas.)
+    if (maw_considers_appetising(*mon) && one_chance_in(6))
+    {
+        if (!you.clarity())
+        {
+            mprf("Your maw growls hungrily at the sight of %s.", mon->name(DESC_THE).c_str());
+            you.add_beholder(*mon, true, random_range(6, 10));
+        }
+        else
+        {
+            mprf("Your maw growls hungrily at the sight of %s, but you resist your urges.",
+                 mon->name(DESC_THE).c_str());
+        }
+
+        noisy(you.shout_volume(), you.pos(), MID_PLAYER);
+        return true;
+    }
+
+    return false;
+}
+
+bool vampire_mesmerism_check(monster& mon)
+{
+    if (you.form == transformation::vampire && you.can_see(mon) && mon.can_see(you)
+        && mon.has_soul()
+        && !one_chance_in(4))
+    {
+        if (mon.check_willpower(&you, get_form()->get_effect_chance()) <= 0)
+        {
+            mprf("%s loses %s in your eye%s.",
+                    mon.name(DESC_THE).c_str(),
+                    mon.pronoun(PRONOUN_REFLEXIVE).c_str(),
+                    you.has_mutation(MUT_MISSING_EYE) ? "" : "s");
+            mon.daze(random_range(3, 5));
+        }
+        else
+        {
+            mprf("%s is briefly mesmerised by your gaze.", mon.name(DESC_THE).c_str());
+            // This works even if called during the stealth check, whereas a 1-turn daze
+            // would wear off with no effect and produce extra messages on top of that.
+            mon.speed_increment -= 10;
+        }
+
+        return true;
+    }
+
+    return false;
+}
+
+static monster* _jademantle_make_crystal(monster_type type, bool quiet)
+{
+    mgen_data mg(type, BEH_FRIENDLY, you.pos(), MHITYOU);
+    mg.set_summoned(&you, MON_SUMM_JADEMANTLE, 0, false, false);
+    mg.hp = get_form()->get_effect_size();
+    coord_def pos = you.pos();
+    switch (type)
+    {
+        default:
+        case MONS_JADE_CRYSTAL_AIR:     pos += coord_def(-1, -1);   break;
+        case MONS_JADE_CRYSTAL_EARTH:   pos += coord_def(1, 1);     break;
+        case MONS_JADE_CRYSTAL_FIRE:    pos += coord_def(-1, 1);    break;
+        case MONS_JADE_CRYSTAL_ICE:     pos += coord_def(1, -1);    break;
+    }
+
+    if (in_bounds(pos) && !actor_at(pos) && monster_habitable_grid(type, pos))
+    {
+        mg.pos = pos;
+        mg.flags |= MG_FORCE_PLACE;
+    }
+    else
+        mg.set_range(1, 3);
+
+    if (monster* mon = create_monster(mg))
+    {
+        mon->behaviour = BEH_SEEK;
+        mon->speed_increment = 80;
+        you.props.erase(JADEMANTLE_CRYSTAL_REVIVAL_KEY + to_string(mon->type));
+
+        if (!quiet)
+            mprf("%s finishes recrystalising.", mon->name(DESC_THE).c_str());
+
+        return mon;
+    }
+
+    return nullptr;
+}
+
+void jademantle_handle_crystal_revival(bool quiet)
+{
+    bool found[4] = {};
+    for (monster_iterator mi; mi; ++mi)
+    {
+        if (mi->was_created_by(MON_SUMM_JADEMANTLE))
+            found[mi->type - MONS_JADE_CRYSTAL_AIR] = true;
+    }
+
+    for (int i = 0; i < 4; ++i)
+    {
+        if (found[i])
+            continue;
+
+        monster_type mtype = static_cast<monster_type>(MONS_JADE_CRYSTAL_AIR + i);
+        int timer = you.props[JADEMANTLE_CRYSTAL_REVIVAL_KEY + to_string(mtype)].get_int();
+        if (you.elapsed_time >= timer)
+            _jademantle_make_crystal(mtype, quiet);
+    }
+}
+
+static bolt _populate_jade_crystal_surge(monster& crystal)
+{
+    bolt beam(you, ZAP_JADEMANTLE_SHOT, 100);
+    beam.damage = get_form()->get_special_damage();
+    beam.source = crystal.pos();
+    beam.target = crystal.pos();
+
+    if (crystal.type == MONS_JADE_CRYSTAL_FIRE)
+    {
+        beam.flavour = BEAM_FIRE;
+        beam.colour = LIGHTRED;
+        beam.name = "surge of fire";
+    }
+    else if (crystal.type == MONS_JADE_CRYSTAL_ICE)
+    {
+        beam.flavour = BEAM_COLD;
+        beam.colour = LIGHTBLUE;
+        beam.name = "surge of cold";
+    }
+    else if (crystal.type == MONS_JADE_CRYSTAL_AIR)
+    {
+        beam.flavour = BEAM_ELECTRICITY;
+        beam.colour = LIGHTCYAN;
+        beam.name = "surge of electricity";
+    }
+    else if (crystal.type == MONS_JADE_CRYSTAL_EARTH)
+    {
+        beam.flavour = BEAM_SEISMIC;
+        beam.colour = YELLOW;
+        beam.name = "surge of tremors";
+    }
+
+    return beam;
+}
+
+void jademantle_crystal_charge(spell_type spell)
+{
+    const spschools_type ele_schools =
+        get_spell_disciplines(spell) & (spschool::earth | spschool::air | spschool::fire | spschool::ice);
+
+    if (!ele_schools)
+        return;
+
+    int already_charged = 0;
+    vector<monster*> crystals;
+    for (monster_iterator mi; mi; ++mi)
+    {
+        if (mi->was_created_by(MON_SUMM_JADEMANTLE))
+        {
+            crystals.push_back(*mi);
+            if (mi->has_ench(ENCH_SPELL_CHARGED))
+                ++already_charged;
+        }
+    }
+
+    shuffle_array(crystals);
+
+    bool did_charge = false;
+    for (monster* crystal : crystals)
+    {
+        if (!you.see_cell_no_trans(crystal->pos()) || crystal->has_ench(ENCH_SPELL_CHARGED))
+            continue;
+
+        spschool element = jade_crystal_to_school(crystal->type);
+        if (!(element & ele_schools))
+            continue;
+
+        bolt beam = _populate_jade_crystal_surge(*crystal);
+        beam.draw_delay = 20;
+
+        vector<monster*> targs;
+        for (radius_iterator ri(crystal->pos(), 3, C_SQUARE, LOS_SOLID_SEE, true); ri; ++ri)
+        {
+            if (monster* mon = monster_at(*ri))
+            {
+                if (!mon->wont_attack() && !mon->is_firewood()
+                    && you.see_cell_no_trans(mon->pos()))
+                {
+                    targs.push_back(mon);
+                }
+            }
+        }
+
+        if (targs.empty())
+            continue;
+
+        tileidx_t wave_tile =
+            (element == spschool::air     ? TILE_BOLT_JADE_CHARGE_AIR :
+             element == spschool::earth   ? TILE_BOLT_JADE_CHARGE_EARTH :
+             element == spschool::fire    ? TILE_BOLT_JADE_CHARGE_FIRE :
+             element == spschool::ice     ? TILE_BOLT_JADE_CHARGE_ICE
+                                          : TILE_BOLT_DEFAULT_BLACK);
+
+        draw_ring_animation(crystal->pos(), 3, beam.colour, beam.colour, true, 25, wave_tile);
+        mprf(MSGCH_DURATION, "%s surges with power!", crystal->name(DESC_THE).c_str());
+
+        shuffle_array(targs);
+        for (size_t i = 0; i < targs.size() && i < 3; ++i)
+        {
+            beam.source = beam.target = targs[i]->pos();
+            beam.fire();
+        }
+
+        crystal->heal(1000);
+        crystal->add_ench(mon_enchant(ENCH_SPELL_CHARGED, &you, random_range(150, 200)));
+
+        // Update the status light
+        int& crystal_hud = you.props[JADEMANTLE_CRYSTAL_KEY].get_int();
+        crystal_hud |= static_cast<int>(element);
+
+        did_charge = true;
+        break;
+    }
+
+    if (did_charge && already_charged == 3)
+    {
+        draw_ring_animation(you.pos(), 3, ETC_JADE, ETC_JADE, false, 35);
+        mprf(MSGCH_DURATION, "Your mantle thrums with power.");
+        const int dur = random_range(15, 20);
+        you.increase_duration(DUR_RESISTANCE, dur);
+        you.duration[DUR_INDOMITABLE] += get_form()->get_effect_chance() * random_range(90, 110);
+
+        // Set their charge timers to the same duration, so that you can't have
+        // just one uncharge and immediately rebuff yourself.
+        for (monster* crystal : crystals)
+        {
+            mon_enchant ench = crystal->get_ench(ENCH_SPELL_CHARGED);
+            ench.duration = dur * 10;
+            crystal->update_ench(ench);
+        }
+    }
+}
+
+void jademantle_crystal_uncharge(monster_type type)
+{
+    int& crystals = you.props[JADEMANTLE_CRYSTAL_KEY].get_int();
+    crystals &= ~static_cast<int>(jade_crystal_to_school(type));
+    if (crystals == 0)
+        you.props.erase(JADEMANTLE_CRYSTAL_KEY);
+}
+
+bool jademantle_is_fully_charged()
+{
+    if (you.props.exists(JADEMANTLE_CRYSTAL_KEY))
+    {
+        spschool schools = static_cast<spschool>(you.props[JADEMANTLE_CRYSTAL_KEY].get_int());
+        return (schools & (spschool::air | spschool::earth | spschool::fire | spschool::ice))
+                        == (spschool::air | spschool::earth | spschool::fire | spschool::ice);
+    }
+    return false;
+}
+
+void mistmane_distill_potions(int tiles_explored)
+{
+    // Apply distillation rate modifier
+    tiles_explored = div_rand_round(tiles_explored * get_form()->get_effect_chance(), 100);
+
+    int& remaining = you.props[MISTMANE_POTION_PROGRESS_KEY].get_int();
+    while (tiles_explored >= remaining)
+    {
+        tiles_explored -= remaining;
+        remaining = random_range(350, 600);
+
+        int count = 0;
+        for (const item_def& inv : you.inv)
+        {
+            if (inv.is_type(OBJ_POTIONS, POT_MIST))
+            {
+                count = inv.quantity;
+                break;
+            }
+        }
+
+        if (count >= 5)
+            continue;
+
+        int pot = items(false, OBJ_POTIONS, POT_MIST, 0);
+        if (pot != NON_ITEM)
+        {
+            item_def& item = env.item[pot];
+            item.quantity = 1;
+            identify_item(item);
+            if (move_item_to_inv(item, true))
+            {
+                // XXX: Have to do this manually or we'll get an unlinked item
+                //      error (since it was never on the floor).
+                dec_mitm_item_quantity(pot, 1);
+                mprf("You condense the dungeon air into a potion of mist.");
+            }
+            else
+                destroy_item(pot, true);
+        }
+
+    }
+
+    remaining -= tiles_explored;
+}
+
+cloud_type mistmane_cloud_type(potion_type potion)
+{
+    switch (potion)
+    {
+        case POT_MIST:
+        case POT_CURING:
+            return CLOUD_BLINDING_HAZE;
+
+        case POT_BERSERK_RAGE:
+        case POT_BERSERK_SAGE:
+            return CLOUD_FIRE;
+
+        case POT_MUTATION:
+            return CLOUD_MUTAGENIC;
+
+        default:
+            return CLOUD_MEPHITIC;
+    }
+}
+
+void mistmane_quaff_potion(potion_type potion)
+{
+    mprf("The potion decomposes into %s within you.", cloud_type_name(mistmane_cloud_type(potion)).c_str());
+    you.props[MISTMANE_VAPOUR_KEY].get_int() = potion;
+    you.duration[DUR_VAPOURISE] = random_range(40, 60);
+}
+
+void mistmane_spew_potion(const coord_def& target)
+{
+    potion_type potion = static_cast<potion_type>(you.props[MISTMANE_VAPOUR_KEY].get_int());
+    cloud_type ctype = mistmane_cloud_type(potion);
+
+    // Clouds can be placed as far as max_range away, but their chance of this
+    // is based on scaled_range (which is 'range * 10')
+    const int scaled_range = get_form()->get_effect_size();
+    const int max_range = div_round_up(scaled_range, 10);
+
+    bolt path = bolt::path_tracer(you.pos(), target, max_range);
+
+    cloud_struct cloud;
+    cloud.type = ctype;
+    cloud.decay = 100;
+    cloud_info ci(cloud.type, get_cloud_colour(cloud), 3, 0, you.pos(), KILL_YOU);
+
+    bolt visual = bolt::visual_beam(you.pos(),
+                                    path.path_taken.size() > 0 ? path.path_taken.front()
+                                                               : target,
+                                    10, ci.colour, tileidx_cloud(ci));
+    visual.range = max_range;
+    visual.aimed_at_spot = false;
+    multi_beam multi(visual, MULTI_BEAM_WIDE, 3);
+
+    // Draw the visual beam.
+    multi.fire();
+
+    // Then place clouds along its path.
+    vector<coord_def> spots = multi.get_all_affected_cells();
+    for (coord_def p : spots)
+    {
+        // Clouds at the maximal range have a randomized chance of being placed.
+        if (grid_distance(you.pos(), p) >= max_range - 1
+            && grid_distance(you.pos(), p) > div_rand_round(scaled_range, 10))
+        {
+            continue;
+        }
+
+        int base_dur = 1 + roll_dice(2, 2);
+        if (ctype == CLOUD_MEPHITIC)
+            base_dur += 1;
+        else if (ctype == CLOUD_MUTAGENIC)
+            base_dur += 2;
+
+        place_cloud(ctype, p, div_rand_round(base_dur * get_form()->get_cloud_duration(), 100), &you);
+    }
+
+    mprf("%s billows from you!", cloud_type_name(ctype, true).c_str());
+    you.duration[DUR_VAPOURISE] = 0;
 }

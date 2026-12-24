@@ -38,6 +38,7 @@
 #include "errors.h"
 #include "exercise.h"
 #include "files.h"
+#include "fineff.h"
 #include "god-abil.h"
 #include "god-conduct.h"
 #include "god-passive.h"
@@ -52,8 +53,10 @@
 #include "level-state-type.h"
 #include "libutil.h"
 #include "macro.h"
+#include "map-knowledge.h"
 #include "melee-attack.h"
 #include "message.h"
+#include "mon-behv.h"
 #include "mon-place.h"
 #include "movement.h"
 #include "mutation.h"
@@ -61,6 +64,8 @@
 #include "notes.h"
 #include "output.h"
 #include "player-equip.h"
+#include "player-notices.h"
+#include "player-reacts.h"
 #include "player-save-info.h"
 #include "player-stats.h"
 #include "prompt.h"
@@ -68,8 +73,10 @@
 #include "shout.h"
 #include "skills.h"
 #include "species.h" // random_starting_species
+#include "spl-book.h"
 #include "spl-clouds.h" // explode_blastmotes_at
 #include "spl-damage.h"
+#include "spl-monench.h"
 #include "spl-selfench.h"
 #include "spl-summoning.h"
 #include "spl-transloc.h"
@@ -102,7 +109,6 @@ static void _pruneify()
         return;
 
     mpr("The curse of the Prune overcomes you.");
-    did_god_conduct(DID_CHAOS, 10);
 }
 
 static void _moveto_maybe_repel_stairs()
@@ -141,18 +147,24 @@ static void _moveto_maybe_repel_stairs()
     }
 }
 
-bool check_moveto_cloud(const coord_def& p, const string &move_verb,
+bool check_moveto_cloud(const vector<coord_def> &areas, const string &move_verb,
                         bool *prompted)
 {
-    if (you.confused())
+    if (crawl_state.disables[DIS_CONFIRMATIONS])
         return true;
 
-    const cloud_type ctype = env.map_knowledge(p).cloud();
-    // Don't prompt if already in a cloud of the same type.
-    if (is_damaging_cloud(ctype, true, cloud_is_yours_at(p))
-        && ctype != cloud_type_at(you.pos())
-        && !crawl_state.disables[DIS_CONFIRMATIONS])
+    int count = 0;
+    cloud_type found_ctype = CLOUD_NONE;
+    bool multiple_types = false;
+    for (auto p : areas)
     {
+        const cloud_type ctype = env.map_knowledge(p).cloud();
+        // Don't prompt if already in a cloud of the same type.
+        if (!is_damaging_cloud(ctype, true, cloud_is_yours_at(p))
+            || ctype == cloud_type_at(you.pos()))
+        {
+            continue;
+        }
         // Don't prompt for steam unless we're at uncomfortably low hp.
         if (ctype == CLOUD_STEAM)
         {
@@ -162,24 +174,122 @@ bool check_moveto_cloud(const coord_def& p, const string &move_verb,
             threshold = threshold * you.time_taken / BASELINE_DELAY;
             // Do prompt if we'd lose icemail, though.
             if (you.hp > threshold && !you.has_mutation(MUT_CONDENSATION_SHIELD))
-                return true;
+                continue;
         }
         // Don't prompt for meph if we have clarity
         if (ctype == CLOUD_MEPHITIC && you.clarity(false))
-            return true;
+            continue;
 
-        if (prompted)
-            *prompted = true;
-        string prompt = make_stringf("Really %s into that cloud of %s?",
-                                     move_verb.c_str(),
-                                     cloud_type_name(ctype).c_str());
-        learned_something_new(HINT_CLOUD_WARNING);
+        if (found_ctype == CLOUD_NONE)
+            found_ctype = ctype;
+        else if (ctype != found_ctype)
+            multiple_types = true;
+        count++;
+    }
+    if (count == 0)
+        return true;
 
-        if (!yesno(prompt.c_str(), false, 'n'))
+    if (prompted)
+        *prompted = true;
+    learned_something_new(HINT_CLOUD_WARNING);
+
+    const bool certain = count == (int) areas.size();
+    // If several different damaging clouds are in range, we can't name one.
+    const string what = multiple_types
+        ? "dangerous cloud"
+        : make_stringf("cloud of %s",
+                       cloud_type_name(found_ctype).c_str());
+    string prompt = make_stringf(certain
+            ? "Really %s into that %s?"
+            : "You might %s into a %s, are you sure?",
+        move_verb.c_str(), what.c_str());
+
+    if (!yesno(prompt.c_str(), false, 'n'))
+    {
+        canned_msg(MSG_OK);
+        return false;
+    }
+    return true;
+}
+
+bool check_moveto_cloud(const coord_def& p, const string &move_verb,
+                        bool *prompted)
+{
+    return check_moveto_cloud(vector<coord_def>{p}, move_verb, prompted);
+}
+
+bool check_moveto_trap(const vector<coord_def> &areas, const string &move_verb,
+                       bool *prompted)
+{
+    if (crawl_state.disables[DIS_CONFIRMATIONS])
+        return true;
+
+    int count = 0;
+    int zot_count = 0;
+    coord_def trap_pos;
+    dungeon_feature_type trap_feat = DNGN_FLOOR;
+    bool multiple_types = false;
+    for (auto p : areas)
+    {
+        dungeon_feature_type feat = env.map_knowledge(p).feat();
+        if (!feat_is_trap(feat) || trap_is_safe(feat))
+            continue;
+        if (feat == DNGN_TRAP_ZOT)
+            zot_count++;
+        else
+        {
+            if (trap_feat == DNGN_FLOOR)
+                trap_feat = feat;
+            else if (feat != trap_feat)
+                multiple_types = true;
+            trap_pos = p;
+        }
+        count++;
+    }
+    if (count == 0)
+        return true;
+
+    if (prompted)
+        *prompted = true;
+
+    if (zot_count > 0)
+    {
+        string prompt = make_stringf(zot_count == (int) areas.size()
+                ? "Do you really want to %s into the Zot trap?"
+                : "You might %s into a Zot trap, are you sure?",
+            move_verb.c_str());
+        if (!confirm_prompt("yes", "%s", prompt.c_str()))
         {
             canned_msg(MSG_OK);
             return false;
         }
+        return true;
+    }
+
+    const bool certain = count == (int) areas.size();
+    string prompt;
+    if (multiple_types)
+    {
+        // Several different dangerous traps in range; we can't name one.
+        prompt = make_stringf(certain
+                ? "Really %s into a trap?"
+                : "You might %s into a trap, are you sure?",
+            move_verb.c_str());
+    }
+    else
+    {
+        prompt = make_stringf(certain
+                ? "Really %s %s that %s?"
+                : "You might %s %s that %s, are you sure?",
+            move_verb.c_str(),
+            (trap_feat == DNGN_TRAP_ALARM || trap_feat == DNGN_TRAP_PLATE)
+                ? "onto" : "into",
+            feature_description_at(trap_pos, false, DESC_BASENAME).c_str());
+    }
+    if (!yesno(prompt.c_str(), true, 'n'))
+    {
+        canned_msg(MSG_OK);
+        return false;
     }
     return true;
 }
@@ -187,47 +297,7 @@ bool check_moveto_cloud(const coord_def& p, const string &move_verb,
 bool check_moveto_trap(const coord_def& p, const string &move_verb,
                        bool *prompted)
 {
-    // Boldly go into the unknown (for shadow step and other ranged move
-    // prompts)
-    if (env.map_knowledge(p).trap() == TRAP_UNASSIGNED)
-        return true;
-
-    // If there's no trap, let's go.
-    trap_def* trap = trap_at(p);
-    if (!trap)
-        return true;
-
-    if (trap->type == TRAP_ZOT && !trap->is_safe() && !crawl_state.disables[DIS_CONFIRMATIONS])
-    {
-        string msg = "Do you really want to %s into the Zot trap?";
-        string prompt = make_stringf(msg.c_str(), move_verb.c_str());
-
-        if (prompted)
-            *prompted = true;
-        if (!yes_or_no("%s", prompt.c_str()))
-        {
-            canned_msg(MSG_OK);
-            return false;
-        }
-    }
-    else if (!trap->is_safe() && !crawl_state.disables[DIS_CONFIRMATIONS])
-    {
-        string prompt;
-
-        if (prompted)
-            *prompted = true;
-        prompt = make_stringf("Really %s %s that %s?", move_verb.c_str(),
-                              (trap->type == TRAP_ALARM
-                               || trap->type == TRAP_PLATE) ? "onto"
-                              : "into",
-                              feature_description_at(p, false, DESC_BASENAME).c_str());
-        if (!yesno(prompt.c_str(), true, 'n'))
-        {
-            canned_msg(MSG_OK);
-            return false;
-        }
-    }
-    return true;
+    return check_moveto_trap(vector<coord_def>{p}, move_verb, prompted);
 }
 
 static bool _check_moveto_dangerous(const coord_def& p, const string& msg)
@@ -250,85 +320,171 @@ static bool _check_moveto_dangerous(const coord_def& p, const string& msg)
     return false;
 }
 
+static bool check_moveto_binding_sigil(const vector<coord_def> &areas,
+                                       const string &move_verb,
+                                       const string &msg, bool *prompted)
+{
+    if (you.is_binding_sigil_immune())
+        return true;
+
+    int count = 0;
+    for (auto p : areas)
+        if (env.map_knowledge(p).feat() == DNGN_BINDING_SIGIL)
+            count++;
+    if (count == 0)
+        return true;
+
+    if (prompted)
+        *prompted = true;
+
+    string prompt;
+    if (!msg.empty())
+        prompt = msg + " ";
+
+    prompt += make_stringf(count == (int) areas.size()
+            ? "Are you sure you want to %s onto a binding sigil?"
+            : "You might %s onto a binding sigil, are you sure?",
+        move_verb.c_str());
+
+    if (!yesno(prompt.c_str(), false, 'n'))
+    {
+        canned_msg(MSG_OK);
+        return false;
+    }
+    return true;
+}
+
+static bool check_moveto_binding_sigil(const coord_def& p,
+                                       const string &move_verb,
+                                       const string &msg, bool *prompted)
+{
+    return check_moveto_binding_sigil(vector<coord_def>{p}, move_verb, msg,
+                                       prompted);
+}
+
+static bool check_moveto_expiring_flight(const vector<coord_def> &areas,
+                                         const string &move_verb,
+                                         const string &msg,
+                                         bool *prompted)
+{
+    if (need_expiration_warning() || crawl_state.disables[DIS_CONFIRMATIONS])
+        return true;
+
+    int count = 0;
+    string danger_feature;
+    string condition;
+    for (auto p : areas)
+    {
+        if (need_expiration_warning(p))
+        {
+            danger_feature = env.map_knowledge(p).feat() == DNGN_DEEP_WATER
+                             ? "deep water" : "lava";
+            condition = need_expiration_warning(DUR_FLIGHT, p)
+                ? "while you are losing your buoyancy"
+                : "while your transformation is expiring";
+            count++;
+        }
+    }
+    if (count == 0)
+        return true;
+
+    if (prompted)
+        *prompted = true;
+
+    string prompt;
+    if (!msg.empty())
+        prompt = msg + " ";
+
+    prompt += make_stringf(count == (int) areas.size()
+            ? "Are you sure you want to %s %s %s %s?"
+            : "You might %s %s %s %s, are you sure?",
+        move_verb.c_str(),
+        you.airborne() ? "over" : "into",
+        danger_feature.c_str(),
+        condition.c_str());
+
+    if (!yesno(prompt.c_str(), false, 'n'))
+    {
+        canned_msg(MSG_OK);
+        return false;
+    }
+    return true;
+}
+
+static bool check_moveto_toxic_bog(const vector<coord_def> &areas,
+                                   const string &move_verb,
+                                   const string &msg, bool *prompted)
+{
+    if (you.airborne() || you.duration[DUR_NOXIOUS_BOG]
+        || env.grid(you.pos()) == DNGN_TOXIC_BOG
+        || crawl_state.disables[DIS_CONFIRMATIONS])
+    {
+        return true;
+    }
+
+    int count = 0;
+    for (auto p : areas)
+        if (env.map_knowledge(p).feat() == DNGN_TOXIC_BOG)
+            count++;
+    if (count == 0)
+        return true;
+
+    if (prompted)
+        *prompted = true;
+
+    string prompt;
+    if (!msg.empty())
+        prompt = msg + " ";
+
+    prompt += make_stringf(count == (int) areas.size()
+            ? "Are you sure you want to %s into a toxic bog?"
+            : "You might %s into a toxic bog, are you sure?",
+        move_verb.c_str());
+
+    if (!yesno(prompt.c_str(), false, 'n'))
+    {
+        canned_msg(MSG_OK);
+        return false;
+    }
+    return true;
+}
+
+bool check_terrain_warnings(const vector<coord_def> &areas,
+                            const string &move_verb,
+                            const string &msg, bool *prompted)
+{
+    if (!check_moveto_binding_sigil(areas, move_verb, msg, prompted))
+        return false;
+
+    if (!check_moveto_toxic_bog(areas, move_verb, msg, prompted))
+        return false;
+
+    if (!check_moveto_expiring_flight(areas, move_verb, msg, prompted))
+        return false;
+
+    return true;
+}
+
+static bool check_terrain_warnings(const coord_def& p, const string &move_verb,
+                                   const string &msg, bool *prompted)
+{
+    return check_terrain_warnings(vector<coord_def>{p}, move_verb, msg,
+                                  prompted);
+}
+
 bool check_moveto_terrain(const coord_def& p, const string &move_verb,
                           const string &msg, bool *prompted)
 {
-    // Boldly go into the unknown (for shadow step and other ranged move
-    // prompts)
+    // Boldly go into the unknown (for ranged move prompts)
     if (!env.map_knowledge(p).known())
         return true;
 
     if (!_check_moveto_dangerous(p, msg))
         return false;
-    if (env.grid(p) == DNGN_BINDING_SIGIL && !you.is_binding_sigil_immune())
-    {
-        string prompt;
-        if (prompted)
-            *prompted = true;
 
-        if (!msg.empty())
-            prompt = msg + " ";
+    if (!check_terrain_warnings(p, move_verb, msg, prompted))
+        return false;
 
-        prompt += "Are you sure you want to " + move_verb
-                + " onto a binding sigil?";
-
-        if (!yesno(prompt.c_str(), false, 'n'))
-        {
-            canned_msg(MSG_OK);
-            return false;
-        }
-    }
-    if (!you.airborne() && !you.duration[DUR_NOXIOUS_BOG]
-        && env.grid(you.pos()) != DNGN_TOXIC_BOG
-        && env.grid(p) == DNGN_TOXIC_BOG)
-    {
-        string prompt;
-
-        if (prompted)
-            *prompted = true;
-
-        if (!msg.empty())
-            prompt = msg + " ";
-
-        prompt += "Are you sure you want to " + move_verb
-                + " into a toxic bog?";
-
-        if (!yesno(prompt.c_str(), false, 'n'))
-        {
-            canned_msg(MSG_OK);
-            return false;
-        }
-    }
-    if (!need_expiration_warning() && need_expiration_warning(p)
-        && !crawl_state.disables[DIS_CONFIRMATIONS])
-    {
-        string prompt;
-
-        if (prompted)
-            *prompted = true;
-
-        if (!msg.empty())
-            prompt = msg + " ";
-
-        prompt += "Are you sure you want to " + move_verb;
-
-        if (you.ground_level())
-            prompt += " into ";
-        else
-            prompt += " over ";
-
-        prompt += env.grid(p) == DNGN_DEEP_WATER ? "deep water" : "lava";
-
-        prompt += need_expiration_warning(DUR_FLIGHT, p)
-            ? " while you are losing your buoyancy?"
-            : " while your transformation is expiring?";
-
-        if (!yesno(prompt.c_str(), false, 'n'))
-        {
-            canned_msg(MSG_OK);
-            return false;
-        }
-    }
     return true;
 }
 
@@ -374,19 +530,40 @@ bool check_moveto_exclusion(const coord_def& p, const string &move_verb,
  * Confirm that the player really does want to go to the indicated place.
  * May give many prompts, or no prompts if the move is safe.
  *
- * @param p          The location the player wants to go to
- * @param move_verb  The method of locomotion the player is using
- * @param physically Whether the player is considered to be "walking" for the
- *                   purposes of barbs causing damage and ice spells expiring
+ * @param p              The location the player wants to go to
+ * @param move_verb      The method of locomotion the player is using
+ * @param check_harmful  Whether to check if a generic move is harmful, as well
+ *                       as the specific destination.
+ * @param physically     Whether the player is considered to be "walking" for
+ *                       the purposes of barbs causing damage.
  * @return If true, continue with the move, otherwise cancel it
  */
-bool check_moveto(const coord_def& p, const string &move_verb, bool physically)
+bool check_moveto(const coord_def& p, const string &move_verb,
+                  bool check_harmful, bool physically)
 {
-    return !(physically && cancel_harmful_move(physically, move_verb == "rampage"))
+    return !(check_harmful && cancel_harmful_move(physically))
            && check_moveto_terrain(p, move_verb, "")
            && check_moveto_cloud(p, move_verb)
            && check_moveto_trap(p, move_verb)
            && check_moveto_exclusion(p, move_verb);
+}
+
+static bool _check_move_over_terrain(coord_def p, const string& move_verb)
+{
+    // Boldly go into the unknown (for ranged move prompts)
+    if (!env.map_knowledge(p).known())
+        return true;
+
+    if (crawl_state.disables[DIS_CONFIRMATIONS])
+        return true;
+
+    return check_moveto_binding_sigil(p, move_verb, "", nullptr);
+}
+
+bool check_move_over(coord_def p, const string& move_verb)
+{
+    return _check_move_over_terrain(p, move_verb)
+        && check_moveto_trap(p, move_verb);
 }
 
 // Returns true if this is a valid swap for this monster. If true, then
@@ -395,8 +572,12 @@ bool swap_check(monster* mons, coord_def &loc, bool quiet)
 {
     loc = you.pos();
 
-    if (!you.is_motile())
+    if (you.cannot_move())
+    {
+        if (!quiet)
+            canned_msg(MSG_CANNOT_MOVE);
         return false;
+    }
 
     // Don't move onto dangerous terrain.
     if (is_feat_dangerous(env.grid(mons->pos())))
@@ -436,20 +617,30 @@ bool swap_check(monster* mons, coord_def &loc, bool quiet)
     if (mons->unswappable() || mons->asleep())
     {
         if (!quiet)
-            simple_monster_message(*mons, " cannot move out of your way!");
+        {
+            if (is_valid_tempering_target(*mons, you))
+            {
+                simple_monster_message(*mons, " cannot move out of your way! "
+                    "(Use ctrl+direction or * direction to deconstruct it instead.)");
+            }
+            else
+                simple_monster_message(*mons, " cannot move out of your way!");
+        }
         return false;
     }
 
     // prompt when swapping into known zot traps
-    if (!quiet && trap_at(loc) && trap_at(loc)->type == TRAP_ZOT
-        && !yes_or_no("Do you really want to swap %s into the Zot trap?",
-                      mons->name(DESC_YOUR).c_str()))
+    if (!quiet && env.grid(loc) == DNGN_TRAP_ZOT
+        && !confirm_prompt("yes", "Do you really want to swap %s into the Zot trap?",
+                           mons->name(DESC_YOUR).c_str()))
     {
         return false;
     }
 
     // First try: move monster onto your position.
-    bool swap = !monster_at(loc) && monster_habitable_grid(mons, env.grid(loc));
+    // (The player pushes jade crystals instead, so they don't get caught behind them.)
+    bool swap = !mons_is_jade_crystal(mons->type)
+                && !monster_at(loc) && monster_habitable_grid(mons, loc);
 
     // Choose an appropriate habitat square at random around the target.
     if (!swap)
@@ -457,7 +648,8 @@ bool swap_check(monster* mons, coord_def &loc, bool quiet)
         int num_found = 0;
 
         for (adjacent_iterator ai(mons->pos()); ai; ++ai)
-            if (!monster_at(*ai) && monster_habitable_grid(mons, env.grid(*ai))
+            if (!monster_at(*ai) && monster_habitable_grid(mons, *ai)
+                && !feat_is_trap(env.grid(*ai))
                 && one_chance_in(++num_found))
             {
                 loc = *ai;
@@ -469,9 +661,11 @@ bool swap_check(monster* mons, coord_def &loc, bool quiet)
 
     if (!swap && !quiet)
     {
-        // Might not be ideal, but it's better than insta-killing
-        // the monster... maybe try for a short blink instead? - bwr
-        simple_monster_message(*mons, " cannot make way for you.");
+        // Might not be ideal, but it's better than insta-killing the monster.
+        mprf("There is no room for %s to move out of your way! "
+             "(Try telling them to retreat with <w>%sr</w> instead.)",
+              mons->name(DESC_THE).c_str(),
+              command_to_string(CMD_SHOUT).c_str());
         // FIXME: activity_interrupt::hit_monster isn't ideal.
         interrupt_activity(activity_interrupt::hit_monster, mons);
     }
@@ -483,17 +677,6 @@ bool player::slow_in_water() const
 {
     return !you.can_swim()
         && you.body_size(PSIZE_BODY) <= SIZE_MEDIUM;
-}
-
-static void _maybe_sink(dungeon_feature_type old_feat,
-                        dungeon_feature_type new_grid)
-{
-    if (!you.can_swim()
-        && new_grid == DNGN_DEEP_WATER
-        && old_feat != DNGN_DEEP_WATER)
-    {
-        mpr("You sink to the bottom.");
-    }
 }
 
 static void _enter_water(dungeon_feature_type old_feat,
@@ -517,10 +700,7 @@ static void _enter_water(dungeon_feature_type old_feat,
 
     // Most of these messages are irrelevant when you're already in the water.
     if (feat_is_water(old_feat))
-    {
-        _maybe_sink(old_feat, new_grid);
         return;
-    }
 
     if (new_grid == DNGN_TOXIC_BOG)
         mprf("You %s the toxic bog.", stepped ? "enter" : "fall into");
@@ -531,8 +711,6 @@ static void _enter_water(dungeon_feature_type old_feat,
              new_grid == DNGN_SHALLOW_WATER ? "shallow" : "deep");
     }
 
-    _maybe_sink(old_feat, new_grid);
-
     if (you.slow_in_water())
     {
         mpr("Moving in this stuff is going to be slow.");
@@ -542,113 +720,249 @@ static void _enter_water(dungeon_feature_type old_feat,
         mpr("Don't expect to remain undetected while in the water.");
 }
 
-void moveto_location_effects(dungeon_feature_type old_feat,
-                             bool stepped, const coord_def& old_pos)
+static bool _valid_entanglement_target(const monster& mon, bool check_no_tele)
 {
-    const dungeon_feature_type new_grid = env.grid(you.pos());
+    return !mon.no_tele()
+           && !mon.wont_attack()
+           && !mon.is_peripheral()
+           && !adjacent(mon.pos(), you.pos())
+           && (!check_no_tele || !(env.pgrid(mon.pos()) & FPROP_NO_TELE_INTO));
+}
 
-    // Terrain effects.
+static void _check_spatial_entanglement(const coord_def& oldpos)
+{
+    if (!one_chance_in(3))
+        return;
+
+    monster* mon = nullptr;
+    int num_seen = 0;
+    bool not_in_sight = false;
+
+    // Short-range translocations grab a monster in sight of your old position,
+    // preferring ones not also in sight of your current position.
+    if (you.see_cell(oldpos))
+    {
+        for (monster_near_iterator mi(oldpos, LOS_NO_TRANS); mi; ++mi)
+        {
+            if (_valid_entanglement_target(**mi, false)
+                && ((!mon || !not_in_sight || !you.see_cell_no_trans(mi->pos()))
+                    && one_chance_in(++num_seen)))
+            {
+                mon = *mi;
+                not_in_sight = !you.see_cell_no_trans(mi->pos());
+            }
+        }
+    }
+    // Long-range translocations grab a monster from anywhere on the floor,
+    // though ideally one not still in sight.
+    else
+    {
+        for (monster_iterator mi; mi; ++mi)
+        {
+            if (_valid_entanglement_target(**mi, true)
+                && ((!mon || !not_in_sight || !you.see_cell_no_trans(mi->pos()))
+                    && one_chance_in(++num_seen)))
+            {
+                mon = *mi;
+                not_in_sight = !you.see_cell_no_trans(mi->pos());
+            }
+        }
+    }
+
+    if (!mon)
+        return;
+
+    coord_def spot;
+    if (!find_habitable_spot_near(you.pos(), mon->type, 3, spot, 1, &you))
+        return;
+
+    place_cloud(CLOUD_TLOC_ENERGY, mon->pos(), random_range(2, 3), &you);
+    mon->move_to(spot, MV_TRANSLOCATION, true);
+
+    mprf("%s is dragged along with you!", mon->name(DESC_THE).c_str());
+    mon->speed_increment -= you.time_taken;
+    mon->finalise_movement();
+    if (mon->alive())
+        behaviour_event(mon, ME_ALERT, &you, you.pos());
+}
+
+bool player::move_to(const coord_def& newpos, movement_type flags, bool defer_finalisation)
+{
+    ASSERT(!crawl_state.game_is_arena());
+
+    // For internal movements, do the bare minimum to reposition the player and
+    // do no validation. (This is often used as an 'inbetween' state, during
+    // multi-part movements or level transitions).
+    if ((flags & MV_INTERNAL))
+    {
+        crawl_view.set_player_at(newpos);
+        set_position(newpos);
+        return true;
+    }
+
+    // Ensure that the player is legally allowed to stand here.
+    ASSERT_IN_BOUNDS(newpos);
+    ASSERT(can_pass_through_feat(env.grid(newpos)));
+
+    ASSERT(!monster_at(newpos)
+           || (flags & MV_ALLOW_OVERLAP)
+           || fedhas_passthrough(monster_at(newpos))
+           || mons_is_wrath_avatar(*monster_at(newpos)));
+
+    // Store current position for later finalisation (but if we have been moved
+    // multiple times in sequence before finalisation, which some effects like
+    // Gavotte do, only remember the first tile we left).
+    if (!move_needs_finalisation)
+        last_move_pos = pos();
+    move_needs_finalisation = true;
+    last_move_flags = flags;
+
+    // Move the player to new location.
+    crawl_view.set_player_at(newpos);
+    set_position(newpos);
+
+    viewwindow();
+    update_screen();
+
+    // Finalise immediately if we weren't told to defer.
+    if (!defer_finalisation)
+        finalise_movement();
+
+    return true;
+}
+
+void player::finalise_movement(const actor* /*to_blame*/)
+{
+    if (!move_needs_finalisation || pending_revival)
+        return;
+
+    const coord_def start_pos = pos();
+
+    if (!(last_move_flags & MV_PRESERVE_CONSTRICTION))
+        clear_invalid_constrictions();
+
+    if (last_move_flags & MV_TRANSLOCATION)
+        stop_being_caught(true);
+
+    if (last_move_pos != you.pos())
+    {
+        stop_channelling_spells();
+        remove_ice_movement();
+
+        if ((last_move_flags & MV_DELIBERATE) && !(last_move_flags & MV_TRANSLOCATION))
+            player_did_deliberate_movement();
+
+        if (you.has_bane(BANE_STUMBLING))
+        {
+            // This duration is in player turns, not aut. This means it will
+            // last for the rest of the current turn, still be displayed on the
+            // UI at the start of the player's next turn, and then be removed at
+            // the end of it.
+            you.duration[DUR_STUMBLING] = you.turn_is_over ? 1 : 2;
+            you.redraw_evasion = true;
+        }
+    }
+
+    // Assuming that entering the same square means coming from above (flight)
+    const dungeon_feature_type new_grid = env.grid(pos());
+    const bool from_above = (last_move_pos == pos());
+    const dungeon_feature_type old_grid =
+        (from_above) ? DNGN_FLOOR : env.grid(last_move_pos);
+
     if (is_feat_dangerous(new_grid))
         fall_into_a_pool(new_grid);
 
-    // called after fall_into_a_pool, in case of emergency untransform
-    if (you.has_innate_mutation(MUT_MERTAIL))
-        merfolk_check_swimming(old_feat, stepped);
+    if (has_innate_mutation(MUT_MERTAIL))
+        merfolk_check_swimming(old_grid);
 
-    if (you.ground_level())
+    if (!airborne())
     {
         if (feat_is_water(new_grid))
-            _enter_water(old_feat, new_grid, stepped);
-        else if (you.props.exists(TEMP_WATERWALK_KEY))
-            you.props.erase(TEMP_WATERWALK_KEY);
+        {
+            const bool stepped = (last_move_pos != pos() && !(last_move_flags & MV_TRANSLOCATION));
+            _enter_water(old_grid, new_grid, stepped);
+        }
+        else if (props.exists(TEMP_WATERWALK_KEY))
+            props.erase(TEMP_WATERWALK_KEY);
+    }
+
+    if (last_move_pos != pos())
+    {
+        if (cloud_struct* cloud = cloud_at(pos()))
+        {
+            if (cloud->type == CLOUD_BLASTMOTES)
+                explode_blastmotes_at(pos()); // schedules a fineff
+            else if (cloud->type == CLOUD_GLIMMER)
+                enter_glimmer_cloud(*this, pos());
+        }
+
+        if (env.grid(pos()) == DNGN_BINDING_SIGIL)
+            trigger_binding_sigil(you);
+
+        if (feat_is_dragon_vein(env.grid(pos())))
+            trigger_dragon_vein();
+
+        if (env.grid(pos()) == DNGN_ICE_THORNS)
+            ice_thorns_trigger(you, pos());
+
+        apply_cloud_trail(last_move_pos);
+
+        // Traps go off.
+        // (But not when losing flight - i.e., moving into the same tile)
+        if (env.grid(pos()) != DNGN_PASSAGE_OF_GOLUBRIA || !(last_move_flags & MV_GOLUBRIA))
+            trigger_trap(you);
+
+        // If a trap we triggered moved us, much of the rest of this produces
+        // dubious results and should be skipped.
+        if (pos() != start_pos)
+        {
+            clear_deferred_move();      // Just in case.
+            return;
+        }
     }
 
     id_floor_items();
 
-    // Falling into a toxic bog, take the damage
-    if (old_pos == you.pos() && stepped)
-        actor_apply_toxic_bog(&you);
-
-    if (!actor_slime_wall_immune(&you))
+    if (!actor_slime_wall_immune(this))
     {
-        const bool was_slimy = slime_wall_neighbour(old_pos);
-        const bool is_slimy = slime_wall_neighbour(you.pos());
+        const bool was_slimy = slime_wall_neighbour(last_move_pos);
+        const bool is_slimy = slime_wall_neighbour(pos());
         if (was_slimy || is_slimy)
        {
-           you.redraw_armour_class = true;
-           you.wield_change = true;
+           redraw_armour_class = true;
+           wield_change = true;
            if (!was_slimy)
                mpr("Acid dripping from the walls corrodes you.");
        }
     }
 
-    if (old_pos != you.pos())
-    {
-        cloud_struct* cloud = cloud_at(you.pos());
-        if (cloud && cloud->type == CLOUD_BLASTMOTES)
-            explode_blastmotes_at(you.pos()); // schedules a fineff
+    if (last_move_flags & MV_TRANSLOCATION && you.has_mutation(MUT_SPATIAL_ENTANGLEMENT))
+        _check_spatial_entanglement(last_move_pos);
 
-        // Traps go off.
-        // (But not when losing flight - i.e., moving into the same tile)
-        trap_def* ptrap = trap_at(you.pos());
-        if (ptrap)
-            ptrap->trigger(you);
-
-        if (env.grid(you.pos()) == DNGN_BINDING_SIGIL)
-            trigger_binding_sigil(you);
-    }
-
-    if (stepped)
-        _moveto_maybe_repel_stairs();
+    _moveto_maybe_repel_stairs();
 
     // Reveal adjacent mimics.
-    for (adjacent_iterator ai(you.pos(), false); ai; ++ai)
+    for (adjacent_iterator ai(pos(), false); ai; ++ai)
         discover_mimic(*ai);
 
-    bool was_running = you.running;
+    const bool was_running = you.running;
 
     update_monsters_in_view();
-    maybe_update_stashes();
-    if (check_for_interesting_features() && you.running.is_explore())
+    if (check_for_interesting_features() && running.is_explore())
         stop_running();
+
+    // Most forms of movement that aren't the player manually taking steps should
+    // interrupt delays.
+    if ((!(last_move_flags & (MV_DELIBERATE | MV_NO_TRAVEL_STOP)) || (last_move_flags & MV_TRANSLOCATION)))
+        stop_delay(true);
 
     // If travel was interrupted, we need to add the last step
     // to the travel trail.
-    if (was_running && !you.running)
-        env.travel_trail.push_back(you.pos());
+    if (was_running && !running)
+        env.travel_trail.push_back(pos());
+
+    clear_deferred_move();
 }
-
-// Use this function whenever the player enters (or lands and thus re-enters)
-// a grid.
-//
-// stepped     - normal walking moves
-void move_player_to_grid(const coord_def& p, bool stepped)
-{
-    ASSERT(!crawl_state.game_is_arena());
-    ASSERT_IN_BOUNDS(p);
-
-    // assuming that entering the same square means coming from above (flight)
-    const coord_def old_pos = you.pos();
-    const bool from_above = (old_pos == p);
-    const dungeon_feature_type old_grid =
-        (from_above) ? DNGN_FLOOR : env.grid(old_pos);
-
-    // Really must be clear.
-    ASSERT(you.can_pass_through_feat(env.grid(p)));
-
-    ASSERT(!monster_at(p)
-           || fedhas_passthrough(monster_at(p))
-           || mons_is_player_shadow(*monster_at(p))
-           || mons_is_wrath_avatar(*monster_at(p)));
-
-    // Move the player to new location.
-    you.moveto(p, true);
-    viewwindow();
-    update_screen();
-
-    moveto_location_effects(old_grid, stepped, old_pos);
-}
-
 
 /**
  * Check if the given terrain feature is safe for the player to move into.
@@ -697,8 +1011,17 @@ bool player_in_connected_branch()
 
 bool player_likes_water(bool permanently)
 {
-    return cur_form(!permanently)->player_can_swim()
-           || !permanently && you.can_water_walk();
+    if (permanently)
+    {
+        // When checking whether the player can 'always' swim, we need to both
+        // check whether they usually can *and* currently can (since temporary
+        // forms might have fewer capabilities than their default form, eg: a
+        // dragon polymorphed into a pig.)
+        return cur_form(true)->player_can_swim()
+                && cur_form(false)->player_can_swim();
+    }
+
+    return cur_form(true)->player_can_swim() || you.can_water_walk();
 }
 
 /**
@@ -737,8 +1060,8 @@ monster_type player_mons(bool transform)
         // playing a Hill Orc from an old save...
         if (you_worship(GOD_BEOGH))
         {
-            mons = (you.piety >= piety_breakpoint(4)) ? MONS_ORC_HIGH_PRIEST
-                                                      : MONS_ORC_PRIEST;
+            mons = (you.piety() >= piety_breakpoint(4)) ? MONS_ORC_HIGH_PRIEST
+                                                        : MONS_ORC_PRIEST;
         }
     }
 
@@ -747,6 +1070,8 @@ monster_type player_mons(bool transform)
 
 void update_vision_range()
 {
+    const int old_vision = you.normal_vision;
+
     you.normal_vision = LOS_DEFAULT_RANGE;
 
     // Daystalker gives +1 base LOS. (currently capped to one level for
@@ -758,9 +1083,9 @@ void update_vision_range()
     if (you.get_mutation_level(MUT_NIGHTSTALKER))
         you.normal_vision -= you.get_mutation_level(MUT_NIGHTSTALKER);
 
-    // Halo and umbra radius scale with you.normal_vision, so to avoid
-    // penalizing players with low LOS from items, don't shrink normal_vision.
-    you.current_vision = you.normal_vision;
+    // Vision form increases your sight range by 1 (but can't for barachi).
+    if (you.form == transformation::vision)
+        you.normal_vision = min(LOS_MAX_RANGE, you.normal_vision + 1);
 
 #if TAG_MAJOR_VERSION == 34
     if (you.species == SP_METEORAN)
@@ -768,151 +1093,137 @@ void update_vision_range()
 #endif
 
     // scarf of shadows gives -1.
-    if (you.wearing_ego(EQ_CLOAK, SPARM_SHADOWS))
-        you.current_vision -= 1;
+    if (you.wearing_ego(OBJ_ARMOUR, SPARM_SHADOWS))
+        you.normal_vision -= 1;
 
     // robe of Night.
-    if (player_equip_unrand(UNRAND_NIGHT))
-        you.current_vision = you.current_vision * 3 / 4;
+    if (you.unrand_equipped(UNRAND_NIGHT))
+        you.normal_vision = you.normal_vision * 3 / 4;
 
-    ASSERT(you.current_vision > 0);
+    you.current_vision = you.normal_vision;
+
+    // Temporary effects which shouldn't affect exclusion radius:
+
+    if (you.duration[DUR_PRIMORDIAL_NIGHTFALL])
+    {
+        // Determine the percentage of Nightfall's max duration that has passed,
+        // then use a hermite curve to map this to the actual sight radius value.
+        const int max_dur = you.props[NIGHTFALL_INITIAL_DUR_KEY].get_int();
+        const int dur = (max_dur - you.duration[DUR_PRIMORDIAL_NIGHTFALL]) * 100 / max_dur;
+        const int intensity = (3 * dur * dur / 100) - (2 * dur * dur * dur / 10000);
+        int vision = intensity * you.normal_vision / 100;
+        // Cap radius 0 sight at no more than 5 turns (otherwise kobolds and/or
+        // high invo characters can hold all monsters out of sight for too long)
+        if (max_dur - you.duration[DUR_PRIMORDIAL_NIGHTFALL] > 50)
+            vision = max(1, vision);
+
+        // Immediately end the effect when it reaches our normal vision level
+        if (vision >= you.current_vision)
+            you.duration[DUR_PRIMORDIAL_NIGHTFALL] = 1;
+        else
+            you.current_vision = vision;
+    }
+
+    ASSERT(you.current_vision >= 0);
     set_los_radius(you.current_vision);
+
+    // If default vision has changed, possibly shrink or expand LoS exclusions
+    // on the current floor.
+    if (you.normal_vision != old_vision)
+        init_exclusion_los();
 }
 
-/**
- * Ignoring form & most equipment, but not the UNRAND_FINGER_AMULET, can the
- * player use (usually wear) a given equipment slot?
- *
- * @param eq   The slot in question.
- * @param temp Whether to consider forms.
- * @return   false             if the player can never use the slot;
- *           maybe_bool::maybe if the player can only use some items for the slot;
- *           true              if the player can use any (fsvo any) item for the slot.
- */
-maybe_bool you_can_wear(equipment_type eq, bool temp)
+// For slots where characters may be able to equip some, but not all, possible
+// items, actually test different items.
+static maybe_bool _test_wear_armour_in_slot(equipment_slot slot, bool include_form)
 {
-    // EQ_NONE will crash anyways, so just make it explicit. (Would it make
-    // sense to instead return false?)
-    ASSERT(eq != EQ_NONE);
-
-    // TODO: maybe use cur_form(temp)?
-    if (temp && !get_form()->slot_available(eq))
-        return false;
-
-    // handles incorrect ring slots vs species
-    if (species::bans_eq(you.species, eq))
-        return false;
-
-    // These more specific ring slots may seem redundant with EQ_RINGS, but
-    // is needed to make the % screen properly say that those slots are unavailable
-    if (you.has_mutation(MUT_NO_JEWELLERY)
-        && (eq == EQ_RINGS || eq == EQ_LEFT_RING || eq == EQ_RIGHT_RING
-            || eq == EQ_AMULET))
-    {
-        return false;
-    }
-
-    switch (eq)
-    {
-    case EQ_RING_EIGHT:
-    case EQ_LEFT_RING:
-        if (you.get_mutation_level(MUT_MISSING_HAND))
-            return false;
-        // intentional fallthrough to EQ_RIGHT_RING
-    case EQ_RIGHT_RING:
-    case EQ_RING_ONE:
-    case EQ_RING_TWO:
-    case EQ_RING_THREE:
-    case EQ_RING_FOUR:
-    case EQ_RING_FIVE:
-    case EQ_RING_SIX:
-    case EQ_RING_SEVEN:
-        return true;
-
-    case EQ_WEAPON:
-    case EQ_STAFF:
-        return you.has_mutation(MUT_NO_GRASPING)
-            ? false : you.body_size(PSIZE_TORSO, !temp) < SIZE_MEDIUM
-            ? maybe_bool::maybe
-            : true;
-
-    // You can always wear at least one ring (forms were already handled).
-    case EQ_RINGS:
-    case EQ_ALL_ARMOUR:
-    case EQ_AMULET:
-        return true;
-
-    case EQ_RING_AMULET:
-        return player_equip_unrand(UNRAND_FINGER_AMULET);
-
-    case EQ_GIZMO:
-        return you.species == SP_COGLIN;
-
-    // A dummy slot, not meant to put anything in outside of EV previews
-    case EQ_PREVIEW_RING:
-        return false;
-
-    default:
-        break;
-    }
-
     item_def dummy, alternate;
     dummy.base_type = alternate.base_type = OBJ_ARMOUR;
     dummy.sub_type = alternate.sub_type = NUM_ARMOURS;
-    // Make sure can_wear_armour doesn't think it's Lear's.
     dummy.unrand_idx = alternate.unrand_idx = 0;
 
-    switch (eq)
+    switch (slot)
     {
-    case EQ_CLOAK:
-        dummy.sub_type = ARM_CLOAK;
-        alternate.sub_type = ARM_SCARF;
-        break;
-
-    case EQ_GLOVES:
-        dummy.sub_type = ARM_GLOVES;
-        break;
-
-    case EQ_BOOTS: // And bardings
-        dummy.sub_type = ARM_BOOTS;
-        if (you.wear_barding())
-            alternate.sub_type = ARM_BARDING;
-        break;
-
-    case EQ_BODY_ARMOUR:
+    case SLOT_BODY_ARMOUR:
         // Assume that anything that can wear any armour at all can wear a robe
         // and that anything that can wear CPA can wear all armour.
         dummy.sub_type = ARM_CRYSTAL_PLATE_ARMOUR;
         alternate.sub_type = ARM_ROBE;
         break;
 
-    case EQ_OFFHAND:
-        // Assume that anything that can use an orb can wear some kind of
-        // shield
-        dummy.sub_type = ARM_ORB;
+    case SLOT_OFFHAND:
+        dummy.sub_type = ARM_TOWER_SHIELD;
+        alternate.sub_type = ARM_ORB;
         break;
 
-    case EQ_HELMET:
+    case SLOT_HELMET:
         dummy.sub_type = ARM_HELMET;
         alternate.sub_type = ARM_HAT;
         break;
 
+    // All other slots have no restrictions *within* that slot (ie: if you have
+    // a glove slot at all, you can equip anything that fits in that slot.)
     default:
-        die("unhandled equipment type %d", eq);
+        die("unhandled equipment type %d", slot);
         break;
     }
 
     ASSERT(dummy.sub_type != NUM_ARMOURS);
 
-    if (can_wear_armour(dummy, false, !temp))
+    if (can_equip_item(dummy, include_form))
         return true;
     else if (alternate.sub_type != NUM_ARMOURS
-             && can_wear_armour(alternate, false, !temp))
+             && can_equip_item(alternate, include_form))
     {
         return maybe_bool::maybe;
     }
     else
         return false;
+}
+
+/**
+ * Checks if the player can generally equip any item that requires a given slot,
+ * or whether they have restricted access (or none at all).
+ *
+ * The player is not required to have the *specific* slot in question; any
+ * compatible one will do. (eg: Coglins lack a SLOT_OFFHAND but can still put
+ * any offhand item into their SLOT_WEAPON_OR_OFFHAND, so SLOT_OFFHAND will
+ * still return true.)
+ *
+ *
+ * @param slot            The slot in question.
+ * @param include_form    Whether to veto items unwearable in our current form.
+ * @return   false             if the player can never use the slot;
+ *           maybe_bool::maybe if the player can only use some items for the slot;
+ *           true              if the player can use any (fsvo any) item for the slot.
+ */
+maybe_bool you_can_wear(equipment_slot slot, bool include_form)
+{
+    ASSERT_RANGE(slot, SLOT_FIRST_STANDARD, SLOT_LAST_STANDARD + 1);
+
+    // The player has no compatible slot, there's no point in further checks.
+    if (!you.equipment.has_compatible_slot(slot, include_form))
+        return false;
+
+    switch (slot)
+    {
+        case SLOT_WEAPON:
+            if (you.body_size(PSIZE_TORSO, !include_form) < SIZE_MEDIUM)
+                return maybe_bool::maybe;
+            else
+                return true;
+
+        case SLOT_BODY_ARMOUR:
+        case SLOT_OFFHAND:
+        case SLOT_HELMET:
+            return _test_wear_armour_in_slot(slot, include_form);
+
+        // All other slots have no restrictions *within* that slot (ie: if you
+        // have a glove slot at all, you can equip anything that fits in that
+        // slot.), so there's no need for more thorough testing.
+        default:
+            return true;
+    }
 }
 
 // Returns true if the player can wear at least some kind of armour.
@@ -922,47 +1233,63 @@ bool player_can_use_armour()
     if (you.has_mutation(MUT_NO_ARMOUR))
         return false;
 
-    for (int i = EQ_MIN_ARMOUR; i <= EQ_MAX_ARMOUR; i++)
-        if (you_can_wear(static_cast<equipment_type>(i)) != false)
+    for (int i = SLOT_MIN_ARMOUR; i <= SLOT_MAX_ARMOUR; i++)
+        if (you_can_wear(static_cast<equipment_slot>(i)) != false)
             return true;
 
     return false;
 }
 
-bool player_has_feet(bool temp, bool include_mutations)
+bool player_has_hair(bool include_temp, bool include_mutations)
 {
-    if (you.has_innate_mutation(MUT_CONSTRICTING_TAIL)
-        || you.has_innate_mutation(MUT_FLOAT)
-        || you.has_innate_mutation(MUT_PAWS) // paws are not feet?
-        || you.has_tentacles(temp)
-        || you.fishtail && temp)
+    if (include_mutations &&
+        you.get_mutation_level(MUT_SHAGGY_FUR, include_temp))
     {
-        return false;
+        return true;
     }
+
+    if (include_temp)
+        return form_has_hair(you.form);
+
+    return species::has_hair(you.species);
+}
+
+bool player_has_feet(bool include_temp, bool include_mutations)
+{
+    if (include_temp && you.fishtail)
+        return false;
 
     if (include_mutations &&
-        (you.get_mutation_level(MUT_HOOVES, temp) == 3
-         || you.get_mutation_level(MUT_TALONS, temp) == 3))
+        (you.get_mutation_level(MUT_HOOVES, include_temp) == 3
+         || you.get_mutation_level(MUT_TALONS, include_temp) == 3))
     {
         return false;
     }
 
-    return true;
+    if (include_temp)
+        return form_has_feet(you.form);
+
+    return species::has_feet(you.species);
+}
+
+bool player_has_ears(bool include_temp)
+{
+    if (include_temp)
+        return form_has_ears(you.form);
+
+    return species::has_ears(you.species);
 }
 
 // Returns false if the player is wielding a weapon inappropriate for Berserk.
 bool berserk_check_wielded_weapon()
 {
     const item_def * const wpn = you.weapon();
-    bool penance = false;
     if (wpn && wpn->defined()
         && (!is_melee_weapon(*wpn)
-            || needs_handle_warning(*wpn, OPER_ATTACK, penance)))
+            || needs_handle_warning(*wpn, OPER_ATTACK)))
     {
         string prompt = "Do you really want to go berserk while wielding "
                         + wpn->name(DESC_YOUR) + "?";
-        if (penance)
-            prompt += " This could place you under penance!";
 
         if (!yesno(prompt.c_str(), true, 'n'))
         {
@@ -974,205 +1301,45 @@ bool berserk_check_wielded_weapon()
     return true;
 }
 
-// Looks in equipment "slot" to see if there is an equipped "sub_type".
-// Returns number of matches (in the case of rings, both are checked)
-int player::wearing(equipment_type slot, int sub_type) const
+int player::wearing(object_class_type obj_type, int sub_type, bool count_plus,
+                    bool check_attuned) const
 {
-    int ret = 0;
-
-    const item_def* item;
-
-    switch (slot)
-    {
-    case EQ_WEAPON:
-        // Hands can have more than just weapons.
-        if (weapon() && weapon()->is_type(OBJ_WEAPONS, sub_type))
-            ret++;
-        // Special handling for dual wielding.
-        if (offhand_weapon() && offhand_weapon()->is_type(OBJ_WEAPONS, sub_type))
-            ret++;
-        break;
-
-    case EQ_STAFF:
-        // Like above, but must be magical staff.
-        if (weapon() && weapon()->is_type(OBJ_STAVES, sub_type))
-            ret++;
-        // Special handling for dual wielding.
-        if (offhand_weapon() && offhand_weapon()->is_type(OBJ_STAVES, sub_type))
-            ret++;
-        break;
-
-    case EQ_AMULET:
-        if ((item = slot_item(static_cast<equipment_type>(EQ_AMULET)))
-            && item->sub_type == sub_type)
-        {
-            ret++;
-        }
-        break;
-
-    case EQ_RINGS:
-    case EQ_RINGS_PLUS:
-        for (int slots = EQ_FIRST_JEWELLERY; slots <= EQ_LAST_JEWELLERY; slots++)
-        {
-            if (slots == EQ_AMULET)
-                continue;
-
-            if ((item = slot_item(static_cast<equipment_type>(slots)))
-                && item->sub_type == sub_type)
-            {
-                ret += (slot == EQ_RINGS_PLUS ? item->plus : 1);
-            }
-        }
-        // XXX: Also check EV preview slot
-        if ((item = slot_item(static_cast<equipment_type>(EQ_PREVIEW_RING)))
-            && item->sub_type == sub_type)
-        {
-            ret += (slot == EQ_RINGS_PLUS ? item->plus : 1);
-        }
-        break;
-
-    case EQ_ALL_ARMOUR:
-        // Doesn't make much sense here... be specific. -- bwr
-        die("EQ_ALL_ARMOUR is not a proper slot");
-        break;
-
-    default:
-        if (!(slot >= EQ_FIRST_EQUIP && slot < NUM_EQUIP))
-            die("invalid slot");
-        if ((item = slot_item(slot)) && item->sub_type == sub_type)
-            ret++;
-        break;
-    }
-
-    return ret;
+    return equipment.wearing(obj_type, sub_type, count_plus, check_attuned);
 }
 
-// Looks in equipment "slot" to see if equipped item has "special" ego-type
-// Returns number of matches (jewellery returns zero -- no ego type).
-int player::wearing_ego(equipment_type slot, int special) const
+int player::wearing_ego(object_class_type obj_type, int ego) const
 {
-    int ret = 0;
-
-    const item_def* item;
-    switch (slot)
-    {
-    case EQ_WEAPON:
-        // Hands can have more than just weapons.
-        if ((item = slot_item(EQ_WEAPON))
-            && item->base_type == OBJ_WEAPONS
-            && get_weapon_brand(*item) == special)
-        {
-            ret++;
-        }
-        if ((item = offhand_weapon()) && get_weapon_brand(*item) == special)
-            ++ret;
-        break;
-
-    case EQ_GIZMO:
-        if ((item = slot_item(EQ_GIZMO))
-            && item->brand == special)
-        {
-            ++ret;
-        }
-        break;
-
-    case EQ_LEFT_RING:
-    case EQ_RIGHT_RING:
-    case EQ_AMULET:
-    case EQ_STAFF:
-    case EQ_RINGS:
-    case EQ_RINGS_PLUS:
-        // no ego types for these slots
-        break;
-
-    case EQ_ALL_ARMOUR:
-        // Check all armour slots:
-        for (int i = EQ_MIN_ARMOUR; i <= EQ_MAX_ARMOUR; i++)
-        {
-            if ((item = slot_item(static_cast<equipment_type>(i)))
-                && get_armour_ego_type(*item) == special)
-            {
-                ret++;
-            }
-        }
-        break;
-
-    default:
-        if (slot < EQ_MIN_ARMOUR || slot > EQ_MAX_ARMOUR)
-            die("invalid slot: %d", slot);
-        // Check a specific armour slot for an ego type:
-        if ((item = slot_item(static_cast<equipment_type>(slot)))
-            && get_armour_ego_type(*item) == special)
-        {
-            ret++;
-        }
-        break;
-    }
-
-    return ret;
+    return equipment.wearing_ego(obj_type, ego);
 }
 
 // Returns true if the indicated unrandart is equipped
-bool player_equip_unrand(int unrand_index, bool include_melded)
+bool player::unrand_equipped(int unrand_index, bool include_melded) const
 {
-    const unrandart_entry* entry = get_unrand_entry(unrand_index);
-    equipment_type   slot  = get_item_slot(entry->base_type,
-                                           entry->sub_type);
+    if (include_melded)
+        return you.equipment.unrand_equipped.get(unrand_index - UNRAND_START);
+    else
+        return you.equipment.unrand_active.get(unrand_index - UNRAND_START);
+}
 
-    item_def* item;
+bool player::weapon_is_good_stab(const item_def *weapon) const
+{
+    const skill_type wpn_skill = weapon ? item_attack_skill(*weapon)
+                                        : SK_UNARMED_COMBAT;
 
-    switch (slot)
-    {
-    case EQ_WEAPON:
-        // Hands can have more than just weapons.
-        if ((item = you.slot_item(slot, include_melded))
-                && item->base_type == OBJ_WEAPONS
-                && is_unrandom_artefact(*item, unrand_index)
-            || (item = you.offhand_weapon())
-                && is_unrandom_artefact(*item, unrand_index))
-        {
-            return true;
-        }
-        break;
+    return wpn_skill == SK_SHORT_BLADES
+           || you.get_mutation_level(MUT_PAWS)
+           || you.form == transformation::spider
+           || you.attribute[ATTR_XOM_BLESSING] == XOM_BLESSING_SNEAKY
+           || you.unrand_equipped(UNRAND_HOOD_ASSASSIN)
+              && (!weapon || is_melee_weapon(*weapon));
+}
 
-    case EQ_RINGS:
-        for (int slots = EQ_FIRST_JEWELLERY; slots <= EQ_LAST_JEWELLERY; ++slots)
-        {
-            if (slots == EQ_AMULET)
-                continue;
+bool player::has_good_stab() const
+{
+    const item_def *weapon = you.weapon();
+    const item_def *offhand = you.offhand_weapon();
 
-            if ((item = you.slot_item(static_cast<equipment_type>(slots), include_melded))
-                && is_unrandom_artefact(*item)
-                && item->unrand_idx == unrand_index)
-            {
-                return true;
-            }
-        }
-        break;
-
-    case EQ_NONE:
-    case EQ_STAFF:
-    case EQ_LEFT_RING:
-    case EQ_RIGHT_RING:
-    case EQ_RINGS_PLUS:
-    case EQ_ALL_ARMOUR:
-        // no unrandarts for these slots.
-        break;
-
-    default:
-        if (slot <= EQ_NONE || slot >= NUM_EQUIP)
-            die("invalid slot: %d", slot);
-        // Check a specific slot.
-        if ((item = you.slot_item(slot, include_melded))
-            && is_unrandom_artefact(*item)
-            && item->unrand_idx == unrand_index)
-        {
-            return true;
-        }
-        break;
-    }
-
-    return false;
+    return you.weapon_is_good_stab(weapon) || you.weapon_is_good_stab(offhand);
 }
 
 bool player_can_hear(const coord_def& p, int hear_distance)
@@ -1196,7 +1363,7 @@ int get_teleportitis_level()
     if (you.stasis())
         return 0;
 
-    return you.get_mutation_level(MUT_TELEPORT) * 6;
+    return you.get_mutation_level(MUT_TELEPORTITIS);
 }
 
 // Computes bonuses to regeneration from most sources. Does not handle
@@ -1206,36 +1373,46 @@ static int _player_bonus_regen()
     int rr = 0;
 
     // Amulets, troll leather armour, and artefacts.
-    for (int slot = EQ_MIN_ARMOUR; slot <= EQ_MAX_WORN; ++slot)
+    vector<item_def*> eq = you.equipment.get_slot_items(SLOT_ALL_EQUIPMENT, false, true);
+    for (item_def* item : eq)
     {
-        if (you.melded[slot] || you.equip[slot] == -1 || !you.activated[slot])
-            continue;
-        const item_def &arm = you.inv[you.equip[slot]];
-        if (arm.base_type == OBJ_ARMOUR
-            && armour_type_prop(arm.sub_type, ARMF_REGENERATION))
+        if (item->base_type == OBJ_ARMOUR
+            && armour_type_prop(item->sub_type, ARMF_REGENERATION))
         {
             rr += REGEN_PIP;
+            if (you.form == transformation::fortress_crab)
+                rr += REGEN_PIP;
         }
-        if (arm.is_type(OBJ_JEWELLERY, AMU_REGENERATION))
+        if (item->is_type(OBJ_JEWELLERY, AMU_REGENERATION))
             rr += REGEN_PIP;
-        if (is_artefact(arm))
-            rr += REGEN_PIP * artefact_property(arm, ARTP_REGENERATION);
+        if (is_artefact(*item))
+        {
+            const int pips = artefact_property(*item, ARTP_REGENERATION);
+            rr += REGEN_PIP * pips;
+            if (you.form == transformation::fortress_crab
+                && item->base_type == OBJ_ARMOUR
+                && get_armour_slot(static_cast<armour_type>(item->sub_type)) == SLOT_BODY_ARMOUR)
+            {
+                rr += REGEN_PIP * pips;
+            }
+        }
     }
 
     // Fast heal mutation.
     rr += you.get_mutation_level(MUT_REGENERATION) * REGEN_PIP;
+
+    rr += get_form()->regen_bonus();
 
     // Powered By Death mutation, boosts regen by variable strength
     // if the duration of the effect is still active.
     if (you.duration[DUR_POWERED_BY_DEATH])
         rr += you.props[POWERED_BY_DEATH_KEY].get_int() * 100;
 
-    // Rampage healing grants a variable regen boost while active.
-    if (you.get_mutation_level(MUT_ROLLPAGE) > 1
-        && you.duration[DUR_RAMPAGE_HEAL])
-    {
-        rr += you.props[RAMPAGE_HEAL_KEY].get_int() * 65;
-    }
+    if (you.duration[DUR_ENGORGED])
+        rr += get_form()->get_effect_size();
+
+    if (you.duration[DUR_OOZE_REGEN])
+        rr += you.hp_max * 4;
 
     return rr;
 }
@@ -1244,7 +1421,15 @@ static bool _mons_inhibits_regen(const monster &m)
 {
     return mons_is_threatening(m)
                 && !m.wont_attack()
-                && !m.neutral();
+                && !m.neutral()
+                && you.aware_of(m);
+}
+
+bool regeneration_is_ever_inhibited()
+{
+    return you.get_mutation_level(MUT_INHIBITED_REGENERATION) == 1
+            || you.form == transformation::vampire
+            || you.form == transformation::bat_swarm;
 }
 
 /// Is the player's hp regeneration inhibited by nearby monsters?
@@ -1253,9 +1438,7 @@ static bool _mons_inhibits_regen(const monster &m)
 bool regeneration_is_inhibited(const monster *m)
 {
     // used mainly for resting: don't add anything here that can be waited off
-    if (you.get_mutation_level(MUT_INHIBITED_REGENERATION) == 1
-        || you.duration[DUR_COLLAPSE]
-        || (you.has_mutation(MUT_VAMPIRISM) && !you.vampire_alive))
+    if (regeneration_is_ever_inhibited())
     {
         if (m)
             return _mons_inhibits_regen(*m);
@@ -1282,10 +1465,6 @@ int player_regen()
     // to heal.
     rr = max(1, rr);
 
-    // Bonus regeneration for alive vampires.
-    if (you.has_mutation(MUT_VAMPIRISM) && you.vampire_alive)
-        rr += 20;
-
     if (you.duration[DUR_SICKNESS]
         || !player_regenerates_hp())
     {
@@ -1301,10 +1480,18 @@ int player_regen()
     {
         // One regen pip at 1* piety, scaling to two pips at 6*.
         // We use piety rank to avoid leaking piety info to the player.
-        rr += REGEN_PIP + (REGEN_PIP * (piety_rank(you.piety) - 1)) / 5;
+        rr += REGEN_PIP + (REGEN_PIP * (piety_rank(you.piety()) - 1)) / 5;
     }
 
     return rr;
+}
+
+int player_indomitable_regen_rate()
+{
+    if (!you.duration[DUR_INDOMITABLE])
+        return 0;
+
+    return you.hp_max / 7 + 15;
 }
 
 int player_mp_regen()
@@ -1318,32 +1505,25 @@ int player_mp_regen()
         regen_amount *= 2;
 
     // Amulets and artefacts.
-    for (int slot = EQ_MIN_ARMOUR; slot <= EQ_MAX_WORN; ++slot)
+    vector<item_def*> eq = you.equipment.get_slot_items(SLOT_ALL_EQUIPMENT, false, true);
+    for (item_def* item : eq)
     {
-        if (you.melded[slot] || you.equip[slot] == -1 || !you.activated[slot])
-            continue;
-        const item_def &arm = you.inv[you.equip[slot]];
-        if (arm.is_type(OBJ_JEWELLERY, AMU_MANA_REGENERATION))
+        if (item->is_type(OBJ_JEWELLERY, AMU_MANA_REGENERATION))
             regen_amount += 40;
-        if (is_artefact(arm))
-            regen_amount += 40 * artefact_property(arm, ARTP_MANA_REGENERATION);
+        if (is_artefact(*item))
+            regen_amount += 40 * artefact_property(*item, ARTP_MANA_REGENERATION);
     }
 
-    // Rampage healing grants a variable regen boost while active.
-    if (you.duration[DUR_RAMPAGE_HEAL])
-        regen_amount += you.props[RAMPAGE_HEAL_KEY].get_int() * 33;
-
-    if (you.wearing_ego(EQ_GIZMO, SPGIZMO_MANAREV))
-    {
-        const static int rev_bonus[] = {0, 20, 40, 80};
-        regen_amount += rev_bonus[you.rev_tier()];
-    }
+    if (you.duration[DUR_OOZE_REGEN])
+        regen_amount += you.max_magic_points * 4;
 
     if (have_passive(passive_t::jelly_regen))
     {
         // We use piety rank to avoid leaking piety info to the player.
-        regen_amount += 40 + (40 * (piety_rank(you.piety) - 1)) / 5;
+        regen_amount += 40 + (40 * (piety_rank(you.piety()) - 1)) / 5;
     }
+
+    regen_amount += get_form()->mp_regen_bonus();
 
     return regen_amount;
 }
@@ -1377,37 +1557,36 @@ int player_spell_levels(bool floored)
     return sl;
 }
 
-// If temp is set to false, temporary sources or resistance won't be counted.
-int player_res_fire(bool allow_random, bool temp, bool items)
+int player::piety() const
+{
+    if (you.attribute[ATTR_OSTRACISM] == 0 || !god_cares_about_ostracism())
+        return raw_piety;
+
+    return max(0, min((int)raw_piety, MAX_PIETY - you.attribute[ATTR_OSTRACISM]));
+}
+
+// If include_temp is set to false, temporary sources or resistance won't be counted.
+int player_res_fire(bool allow_random, bool include_temp, bool items)
 {
     int rf = 0;
 
     if (items)
     {
         // rings of fire resistance/fire
-        rf += you.wearing(EQ_RINGS, RING_PROTECTION_FROM_FIRE);
-        rf += you.wearing(EQ_RINGS, RING_FIRE);
-
-        // rings of ice
-        rf -= you.wearing(EQ_RINGS, RING_ICE);
+        rf += you.wearing_jewellery(RING_PROTECTION_FROM_FIRE);
 
         // Staves
-        rf += you.wearing(EQ_STAFF, STAFF_FIRE);
-
-        // body armour:
-        const item_def *body_armour = you.slot_item(EQ_BODY_ARMOUR);
-        if (body_armour)
-            rf += armour_type_prop(body_armour->sub_type, ARMF_RES_FIRE);
+        rf += you.wearing(OBJ_STAVES, STAFF_FIRE);
 
         // ego armours
-        rf += you.wearing_ego(EQ_ALL_ARMOUR, SPARM_FIRE_RESISTANCE);
-        rf += you.wearing_ego(EQ_ALL_ARMOUR, SPARM_RESISTANCE);
+        rf += you.wearing_ego(OBJ_ARMOUR, SPARM_FIRE_RESISTANCE);
+        rf += you.wearing_ego(OBJ_ARMOUR, SPARM_RESISTANCE);
 
-        // randart weapons:
+        // artefacts and dragon armour
         rf += you.scan_artefacts(ARTP_FIRE);
 
         // dragonskin cloak: 0.5 to draconic resistances
-        if (allow_random && player_equip_unrand(UNRAND_DRAGONSKIN)
+        if (allow_random && you.unrand_equipped(UNRAND_DRAGONSKIN)
             && coinflip())
         {
             rf++;
@@ -1415,13 +1594,13 @@ int player_res_fire(bool allow_random, bool temp, bool items)
     }
 
     // mutations:
-    rf += you.get_mutation_level(MUT_HEAT_RESISTANCE, temp);
-    rf -= you.get_mutation_level(MUT_HEAT_VULNERABILITY, temp);
-    rf -= you.get_mutation_level(MUT_TEMPERATURE_SENSITIVITY, temp);
-    rf += you.get_mutation_level(MUT_MOLTEN_SCALES, temp) == 3 ? 1 : 0;
+    rf += you.get_mutation_level(MUT_HEAT_RESISTANCE, include_temp);
+    rf -= you.get_mutation_level(MUT_HEAT_VULNERABILITY, include_temp);
+    rf -= you.get_mutation_level(MUT_TEMPERATURE_SENSITIVITY, include_temp);
+    rf += you.get_mutation_level(MUT_MOLTEN_SCALES, include_temp) == 3 ? 1 : 0;
 
     // spells:
-    if (temp)
+    if (include_temp)
     {
         if (you.duration[DUR_RESISTANCE])
             rf++;
@@ -1430,7 +1609,7 @@ int player_res_fire(bool allow_random, bool temp, bool items)
             rf++;
     }
 
-    rf += cur_form(temp)->res_fire();
+    rf += cur_form(include_temp)->res_fire();
 
     if (have_passive(passive_t::resist_fire))
         ++rf;
@@ -1439,7 +1618,7 @@ int player_res_fire(bool allow_random, bool temp, bool items)
         rf = 3;
     if (rf > 0 && you.penance[GOD_IGNIS])
         rf = 0;
-    if (temp && you.duration[DUR_FIRE_VULN])
+    if (include_temp && you.duration[DUR_FIRE_VULN])
         rf--;
     if (rf < -3)
         rf = -3;
@@ -1447,21 +1626,23 @@ int player_res_fire(bool allow_random, bool temp, bool items)
     return rf;
 }
 
-int player_res_steam(bool allow_random, bool temp, bool items)
+int player_res_steam(bool allow_random, bool include_temp, bool items)
 {
     int res = 0;
-    const int rf = player_res_fire(allow_random, temp, items);
+    const int rf = player_res_fire(allow_random, include_temp, items);
 
     res += you.get_mutation_level(MUT_STEAM_RESISTANCE) * 2;
 
     if (items)
     {
-        const item_def *body_armour = you.slot_item(EQ_BODY_ARMOUR);
+        const item_def *body_armour = you.body_armour();
         if (body_armour)
             res += armour_type_prop(body_armour->sub_type, ARMF_RES_STEAM) * 2;
     }
 
-    res += rf * 2;
+    // Don't let rF- override steam immunity.
+    if (rf > 0 || res == 0)
+        res += rf * 2;
 
     if (res > 2)
         res = 2;
@@ -1469,51 +1650,38 @@ int player_res_steam(bool allow_random, bool temp, bool items)
     return res;
 }
 
-int player_res_cold(bool allow_random, bool temp, bool items)
+int player_res_cold(bool allow_random, bool include_temp, bool items)
 {
     int rc = 0;
 
-    if (temp)
+    if (include_temp)
     {
         if (you.duration[DUR_RESISTANCE])
             rc++;
 
         if (you.duration[DUR_QAZLAL_COLD_RES])
             rc++;
-
-        // XX temp?
-        if (you.has_mutation(MUT_VAMPIRISM) && !you.vampire_alive)
-            rc += 2;
     }
 
-    rc += cur_form(temp)->res_cold();
+    rc += cur_form(include_temp)->res_cold();
 
     if (items)
     {
         // rings of cold resistance/ice
-        rc += you.wearing(EQ_RINGS, RING_PROTECTION_FROM_COLD);
-        rc += you.wearing(EQ_RINGS, RING_ICE);
-
-        // rings of fire
-        rc -= you.wearing(EQ_RINGS, RING_FIRE);
+        rc += you.wearing_jewellery(RING_PROTECTION_FROM_COLD);
 
         // Staves
-        rc += you.wearing(EQ_STAFF, STAFF_COLD);
-
-        // body armour:
-        const item_def *body_armour = you.slot_item(EQ_BODY_ARMOUR);
-        if (body_armour)
-            rc += armour_type_prop(body_armour->sub_type, ARMF_RES_COLD);
+        rc += you.wearing(OBJ_STAVES, STAFF_COLD);
 
         // ego armours
-        rc += you.wearing_ego(EQ_ALL_ARMOUR, SPARM_COLD_RESISTANCE);
-        rc += you.wearing_ego(EQ_ALL_ARMOUR, SPARM_RESISTANCE);
+        rc += you.wearing_ego(OBJ_ARMOUR, SPARM_COLD_RESISTANCE);
+        rc += you.wearing_ego(OBJ_ARMOUR, SPARM_RESISTANCE);
 
-        // randart weapons:
+        // artefacts and dragon armour
         rc += you.scan_artefacts(ARTP_COLD);
 
         // dragonskin cloak: 0.5 to draconic resistances
-        if (allow_random && player_equip_unrand(UNRAND_DRAGONSKIN)
+        if (allow_random && you.unrand_equipped(UNRAND_DRAGONSKIN)
             && coinflip())
         {
             rc++;
@@ -1521,11 +1689,11 @@ int player_res_cold(bool allow_random, bool temp, bool items)
     }
 
     // mutations:
-    rc += you.get_mutation_level(MUT_COLD_RESISTANCE, temp);
-    rc -= you.get_mutation_level(MUT_COLD_VULNERABILITY, temp);
-    rc -= you.get_mutation_level(MUT_TEMPERATURE_SENSITIVITY, temp);
-    rc += you.get_mutation_level(MUT_ICY_BLUE_SCALES, temp) == 3 ? 1 : 0;
-    rc += you.get_mutation_level(MUT_SHAGGY_FUR, temp) == 3 ? 1 : 0;
+    rc += you.get_mutation_level(MUT_COLD_RESISTANCE, include_temp);
+    rc -= you.get_mutation_level(MUT_COLD_VULNERABILITY, include_temp);
+    rc -= you.get_mutation_level(MUT_TEMPERATURE_SENSITIVITY, include_temp);
+    rc += you.get_mutation_level(MUT_ICY_BLUE_SCALES, include_temp) == 3 ? 1 : 0;
+    rc += you.get_mutation_level(MUT_SHAGGY_FUR, include_temp) == 3 ? 1 : 0;
 
     if (rc < -3)
         rc = -3;
@@ -1535,64 +1703,55 @@ int player_res_cold(bool allow_random, bool temp, bool items)
     return rc;
 }
 
-bool player::res_corr(bool allow_random, bool temp) const
+int player_res_corrosion(bool allow_random, bool include_temp, bool items)
 {
-    if (temp)
-    {
-        // dragonskin cloak: 0.5 to draconic resistances
-        if (allow_random && player_equip_unrand(UNRAND_DRAGONSKIN)
-            && coinflip())
-        {
-            return true;
-        }
+    if (include_temp && you.duration[DUR_RESISTANCE])
+        return 1;
 
-        if (you.duration[DUR_RESISTANCE])
-            return true;
-    }
-
-    if (cur_form(temp)->res_acid())
-        return true;
+    if (cur_form(include_temp)->res_corr())
+        return 1;
 
     if (have_passive(passive_t::resist_corrosion))
-        return true;
+        return 1;
 
-    if (get_mutation_level(MUT_ACID_RESISTANCE))
-        return true;
-
-    // TODO: why doesn't this use the usual form suppression mechanism?
-    if (form_keeps_mutations()
-        && get_mutation_level(MUT_YELLOW_SCALES) >= 3)
+    if (you.get_mutation_level(MUT_ACID_RESISTANCE)
+        || you.get_mutation_level(MUT_YELLOW_SCALES) >= 3)
     {
-        return true;
+        return 1;
     }
 
-    return actor::res_corr(allow_random, temp);
+    if (items)
+    {
+        if (you.scan_artefacts(ARTP_RCORR)
+            || you.wearing(OBJ_ARMOUR, ARM_ACID_DRAGON_ARMOUR)
+            || you.wearing_jewellery(RING_RESIST_CORROSION)
+            || you.wearing_ego(OBJ_ARMOUR, SPARM_CORROSION_RESISTANCE))
+        {
+            return 1;
+        }
+
+        // dragonskin cloak: 0.5 to draconic resistances
+        if (allow_random && you.unrand_equipped(UNRAND_DRAGONSKIN) && coinflip())
+            return 1;
+    }
+
+    return 0;
 }
 
-int player_res_acid(bool items)
-{
-    return you.res_corr(items) ? 1 : 0;
-}
-
-int player_res_electricity(bool allow_random, bool temp, bool items)
+int player_res_electricity(bool allow_random, bool include_temp, bool items)
 {
     int re = 0;
 
     if (items)
     {
         // staff
-        re += you.wearing(EQ_STAFF, STAFF_AIR);
+        re += you.wearing(OBJ_STAVES, STAFF_AIR);
 
-        // body armour:
-        const item_def *body_armour = you.slot_item(EQ_BODY_ARMOUR);
-        if (body_armour)
-            re += armour_type_prop(body_armour->sub_type, ARMF_RES_ELEC);
-
-        // randart weapons:
+        // artefacts and dragon armour
         re += you.scan_artefacts(ARTP_ELECTRICITY);
 
         // dragonskin cloak: 0.5 to draconic resistances
-        if (allow_random && player_equip_unrand(UNRAND_DRAGONSKIN)
+        if (allow_random && you.unrand_equipped(UNRAND_DRAGONSKIN)
             && coinflip())
         {
             re++;
@@ -1600,14 +1759,14 @@ int player_res_electricity(bool allow_random, bool temp, bool items)
     }
 
     // mutations:
-    re += you.get_mutation_level(MUT_THIN_METALLIC_SCALES, temp) == 3 ? 1 : 0;
-    re += you.get_mutation_level(MUT_SHOCK_RESISTANCE, temp);
-    re -= you.get_mutation_level(MUT_SHOCK_VULNERABILITY, temp);
+    re += you.get_mutation_level(MUT_THIN_METALLIC_SCALES, include_temp) == 3 ? 1 : 0;
+    re += you.get_mutation_level(MUT_SHOCK_RESISTANCE, include_temp);
+    re -= you.get_mutation_level(MUT_SHOCK_VULNERABILITY, include_temp);
 
-    if (cur_form(temp)->res_elec())
+    if (cur_form(include_temp)->res_elec())
         re++;
 
-    if (temp)
+    if (include_temp)
     {
         if (you.duration[DUR_RESISTANCE])
             re++;
@@ -1630,42 +1789,37 @@ bool player_kiku_res_torment()
            && !(you_worship(GOD_KIKUBAAQUDGHA) && you.gift_timeout);
 }
 
-// If temp is set to false, temporary sources or resistance won't be counted.
-int player_res_poison(bool allow_random, bool temp, bool items)
+// If include_temp is set to false, temporary sources or resistance won't be counted.
+int player_res_poison(bool allow_random, bool include_temp, bool items, bool forms)
 {
-    const int form_rp = cur_form(temp)->res_pois();
-    if (you.is_nonliving(temp)
-        || you.is_lifeless_undead(temp)
+    const int form_rp = forms ? cur_form(include_temp)->res_pois() : 0;
+    if (you.is_nonliving(include_temp, forms)
+        || you.is_lifeless_undead(include_temp)
         || form_rp == 3
-        || items && player_equip_unrand(UNRAND_OLGREB)
-        || temp && you.duration[DUR_DIVINE_STAMINA])
+        || items && you.unrand_equipped(UNRAND_OLGREB)
+        || include_temp && you.duration[DUR_DIVINE_STAMINA])
     {
         return 3;
     }
 
-    int rp = 0;
+    int rp = form_rp;
 
     if (items)
     {
         // rings of poison resistance
-        rp += you.wearing(EQ_RINGS, RING_POISON_RESISTANCE);
+        rp += you.wearing_jewellery(RING_POISON_RESISTANCE);
 
         // Staves
-        rp += you.wearing(EQ_STAFF, STAFF_ALCHEMY);
+        rp += you.wearing(OBJ_STAVES, STAFF_ALCHEMY);
 
         // ego armour:
-        rp += you.wearing_ego(EQ_ALL_ARMOUR, SPARM_POISON_RESISTANCE);
+        rp += you.wearing_ego(OBJ_ARMOUR, SPARM_POISON_RESISTANCE);
 
-        // body armour:
-        const item_def *body_armour = you.slot_item(EQ_BODY_ARMOUR);
-        if (body_armour)
-            rp += armour_type_prop(body_armour->sub_type, ARMF_RES_POISON);
-
-        // rPois+ artefacts
+        // rPois+ artefacts and dragon armour
         rp += you.scan_artefacts(ARTP_POISON);
 
         // dragonskin cloak: 0.5 to draconic resistances
-        if (allow_random && player_equip_unrand(UNRAND_DRAGONSKIN)
+        if (allow_random && you.unrand_equipped(UNRAND_DRAGONSKIN)
             && coinflip())
         {
             rp++;
@@ -1673,23 +1827,17 @@ int player_res_poison(bool allow_random, bool temp, bool items)
     }
 
     // mutations:
-    rp += you.get_mutation_level(MUT_POISON_RESISTANCE, temp);
-    rp += you.get_mutation_level(MUT_SLIMY_GREEN_SCALES, temp) == 3 ? 1 : 0;
+    rp += you.get_mutation_level(MUT_POISON_RESISTANCE, include_temp);
+    rp += you.get_mutation_level(MUT_SLIMY_GREEN_SCALES, include_temp) == 3 ? 1 : 0;
 
-    if (temp && you.duration[DUR_RESISTANCE])
+    if (include_temp && you.duration[DUR_RESISTANCE])
         rp++;
 
-    if (form_rp > 0)
-        rp += form_rp;
-
-    // Cap rPois at + before vulnerability effects are applied
-    // (so carrying multiple rPois effects is never useful)
+    // Cap rPois at + before Virulence is applied
+    // (so carrying multiple rPois effects never directly counters it)
     rp = min(1, rp);
 
-    if (form_rp < 0)
-        rp += form_rp; // actually a subtraction
-
-    if (temp && you.duration[DUR_POISON_VULN])
+    if (include_temp && you.duration[DUR_POISON_VULN])
         rp--;
 
     // don't allow rPois--, etc.
@@ -1707,9 +1855,12 @@ int player_spec_death()
 {
     int sd = 0;
 
-    sd += you.wearing(EQ_STAFF, STAFF_DEATH);
+    if (int staff = you.wearing(OBJ_STAVES, STAFF_NECROMANCY))
+        sd += staff + you.wearing_ego(OBJ_ARMOUR, SPARM_ATTUNEMENT);
 
     sd += you.get_mutation_level(MUT_NECRO_ENHANCER);
+
+    sd += you.wearing_ego(OBJ_ARMOUR, SPARM_DEATH);
 
     sd += you.scan_artefacts(ARTP_ENHANCE_NECRO);
 
@@ -1720,17 +1871,16 @@ int player_spec_fire()
 {
     int sf = 0;
 
-    sf += you.wearing(EQ_STAFF, STAFF_FIRE);
+    if (int staff = you.wearing(OBJ_STAVES, STAFF_FIRE))
+        sf += staff + you.wearing_ego(OBJ_ARMOUR, SPARM_ATTUNEMENT);
 
-    sf += you.wearing(EQ_RINGS, RING_FIRE);
+    sf += you.wearing_ego(OBJ_ARMOUR, SPARM_FIRE);
+    sf += you.wearing_ego(OBJ_ARMOUR, SPARM_PYROMANIA);
 
     sf += you.scan_artefacts(ARTP_ENHANCE_FIRE);
 
-    if (player_equip_unrand(UNRAND_SALAMANDER))
-        sf++;
-
-    if (player_equip_unrand(UNRAND_ELEMENTAL_STAFF))
-        sf++;
+    if (you.unrand_equipped(UNRAND_ELEMENTAL_STAFF))
+        sf += 1 + you.wearing_ego(OBJ_ARMOUR, SPARM_ATTUNEMENT);
 
     return sf;
 }
@@ -1739,14 +1889,15 @@ int player_spec_cold()
 {
     int sc = 0;
 
-    sc += you.wearing(EQ_STAFF, STAFF_COLD);
+    if (int staff = you.wearing(OBJ_STAVES, STAFF_COLD))
+        sc += staff + you.wearing_ego(OBJ_ARMOUR, SPARM_ATTUNEMENT);
 
-    sc += you.wearing(EQ_RINGS, RING_ICE);
+    sc += you.wearing_ego(OBJ_ARMOUR, SPARM_ICE);
 
     sc += you.scan_artefacts(ARTP_ENHANCE_ICE);
 
-    if (player_equip_unrand(UNRAND_ELEMENTAL_STAFF))
-        sc++;
+    if (you.unrand_equipped(UNRAND_ELEMENTAL_STAFF))
+        sc += 1 + you.wearing_ego(OBJ_ARMOUR, SPARM_ATTUNEMENT);
 
     return sc;
 }
@@ -1756,12 +1907,15 @@ int player_spec_earth()
     int se = 0;
 
     // Staves
-    se += you.wearing(EQ_STAFF, STAFF_EARTH);
+    if (int staff = you.wearing(OBJ_STAVES, STAFF_EARTH))
+        se += staff + you.wearing_ego(OBJ_ARMOUR, SPARM_ATTUNEMENT);
+
+    se += you.wearing_ego(OBJ_ARMOUR, SPARM_EARTH);
 
     se += you.scan_artefacts(ARTP_ENHANCE_EARTH);
 
-    if (player_equip_unrand(UNRAND_ELEMENTAL_STAFF))
-        se++;
+    if (you.unrand_equipped(UNRAND_ELEMENTAL_STAFF))
+        se += 1 + you.wearing_ego(OBJ_ARMOUR, SPARM_ATTUNEMENT);;
 
     return se;
 }
@@ -1771,15 +1925,15 @@ int player_spec_air()
     int sa = 0;
 
     // Staves
-    sa += you.wearing(EQ_STAFF, STAFF_AIR);
+    if (int staff = you.wearing(OBJ_STAVES, STAFF_AIR))
+        sa += staff + you.wearing_ego(OBJ_ARMOUR, SPARM_ATTUNEMENT);
+
+    sa += you.wearing_ego(OBJ_ARMOUR, SPARM_AIR);
 
     sa += you.scan_artefacts(ARTP_ENHANCE_AIR);
 
-    if (player_equip_unrand(UNRAND_ELEMENTAL_STAFF))
-        sa++;
-
-    if (player_equip_unrand(UNRAND_AIR))
-        sa++;
+    if (you.unrand_equipped(UNRAND_ELEMENTAL_STAFF))
+        sa += 1 + you.wearing_ego(OBJ_ARMOUR, SPARM_ATTUNEMENT);
 
     return sa;
 }
@@ -1788,7 +1942,9 @@ int player_spec_conj()
 {
     int sc = 0;
 
-    sc += you.wearing(EQ_STAFF, STAFF_CONJURATION);
+    if (int staff = you.wearing(OBJ_STAVES, STAFF_CONJURATION))
+        sc += staff + you.wearing_ego(OBJ_ARMOUR, SPARM_ATTUNEMENT);
+
     sc += you.scan_artefacts(ARTP_ENHANCE_CONJ);
 
     return sc;
@@ -1810,16 +1966,24 @@ int player_spec_summ()
     return you.scan_artefacts(ARTP_ENHANCE_SUMM);
 }
 
+int player_spec_forgecraft()
+{
+    return you.scan_artefacts(ARTP_ENHANCE_FORGECRAFT);
+}
+
 int player_spec_alchemy()
 {
     int sp = 0;
 
-    sp += you.wearing(EQ_STAFF, STAFF_ALCHEMY);
+    if (int staff = you.wearing(OBJ_STAVES, STAFF_ALCHEMY))
+        sp += staff + you.wearing_ego(OBJ_ARMOUR, SPARM_ATTUNEMENT);
+
+    sp += you.wearing_jewellery(AMU_CHEMISTRY);
 
     sp += you.scan_artefacts(ARTP_ENHANCE_ALCHEMY);
 
-    if (player_equip_unrand(UNRAND_OLGREB))
-        sp++;
+    if (you.unrand_equipped(UNRAND_OLGREB))
+        sp += 1 + you.wearing_ego(OBJ_ARMOUR, SPARM_ATTUNEMENT);
 
     return sp;
 }
@@ -1829,147 +1993,55 @@ int player_spec_tloc()
     return you.scan_artefacts(ARTP_ENHANCE_TLOC);
 }
 
-// If temp is set to false, temporary sources of resistance won't be
+// If include_temp is set to false, temporary sources of resistance won't be
 // counted.
-int player_prot_life(bool allow_random, bool temp, bool items)
+int player_prot_life(bool allow_random, bool include_temp, bool items)
 {
     int pl = 0;
 
-    // XX temp?
-    if (you.has_mutation(MUT_VAMPIRISM) && !you.vampire_alive)
-        pl = 3;
-
     // piety-based rN doesn't count as temporary (XX why)
     if (you_worship(GOD_SHINING_ONE))
-    {
-        if (you.piety >= piety_breakpoint(1))
-            pl++;
-        if (you.piety >= piety_breakpoint(3))
-            pl++;
-        if (you.piety >= piety_breakpoint(5))
-            pl++;
-    }
+        pl += piety_rank(you.piety()) / 2;
 
-    pl += cur_form(temp)->res_neg();
-
-    // completely stoned, unlike statue which has some life force
-    if (temp && you.petrified())
-        pl += 3;
+    pl += cur_form(include_temp)->res_neg();
 
     if (items)
     {
         // rings
-        pl += you.wearing(EQ_RINGS, RING_LIFE_PROTECTION);
+        pl += you.wearing_jewellery(RING_POSITIVE_ENERGY);
 
-        // armour (checks body armour only)
-        pl += you.wearing_ego(EQ_ALL_ARMOUR, SPARM_POSITIVE_ENERGY);
+        // ego armour
+        pl += you.wearing_ego(OBJ_ARMOUR, SPARM_POSITIVE_ENERGY);
 
-        // pearl dragon counts
-        const item_def *body_armour = you.slot_item(EQ_BODY_ARMOUR);
-        if (body_armour)
-            pl += armour_type_prop(body_armour->sub_type, ARMF_RES_NEG);
-
-        // randart wpns
+        // randarts and dragon armour
         pl += you.scan_artefacts(ARTP_NEGATIVE_ENERGY);
 
         // dragonskin cloak: 0.5 to draconic resistances
-        if (allow_random && player_equip_unrand(UNRAND_DRAGONSKIN)
+        if (allow_random && you.unrand_equipped(UNRAND_DRAGONSKIN)
             && coinflip())
         {
             pl++;
         }
 
-        pl += you.wearing(EQ_STAFF, STAFF_DEATH);
+        pl += you.wearing(OBJ_STAVES, STAFF_NECROMANCY);
     }
 
     // undead/demonic power
-    pl += you.get_mutation_level(MUT_NEGATIVE_ENERGY_RESISTANCE, temp);
+    pl += you.get_mutation_level(MUT_NEGATIVE_ENERGY_RESISTANCE, include_temp);
 
     pl = min(3, pl);
 
     return pl;
 }
 
-// Even a slight speed advantage is very good... and we certainly don't
-// want to go past 6 (see below). -- bwr
-int player_movement_speed(bool check_terrain, bool temp)
+
+// The baseline time in auts it takes for the player to do an action.
+int player_speed(int scale)
 {
-    int mv = you.form == transformation::none
-        ? 10
-        : form_base_movespeed(you.form);
-
-    if (check_terrain && feat_is_water(env.grid(you.pos())))
-    {
-        if (you.get_mutation_level(MUT_NIMBLE_SWIMMER) >= 2)
-            mv -= 4;
-        else if (you.in_water() && you.slow_in_water())
-            mv += 6; // Wading through water is very slow.
-    }
-
-    // moving on liquefied ground, or while maintaining the
-    // effect takes longer
-    if (check_terrain && (you.liquefied_ground()
-                          || you.duration[DUR_LIQUEFYING]))
-    {
-        mv += 3;
-    }
-
-    // armour
-    if (player_equip_unrand(UNRAND_LIGHTNING_SCALES))
-        mv -= 1;
-
-    mv += you.wearing_ego(EQ_ALL_ARMOUR, SPARM_PONDEROUSNESS);
-
-    // Cheibriados
-    if (have_passive(passive_t::slowed))
-        mv += 2 + min(div_rand_round(you.piety, 20), 8);
-    else if (player_under_penance(GOD_CHEIBRIADOS))
-        mv += 2 + min(div_rand_round(you.piety_max[GOD_CHEIBRIADOS], 20), 8);
-
-    // Mutations: -2, -3, -4, unless innate and shapechanged.
-    if (int fast = you.get_mutation_level(MUT_FAST))
-        mv -= fast + 1;
-
-    if (int slow = you.get_mutation_level(MUT_SLOW))
-    {
-        mv *= 10 + slow * 2;
-        mv /= 10;
-    }
-
-    if (temp && you.duration[DUR_FROZEN])
-        mv = div_rand_round(mv * 3, 2);
-
-    if (temp && you.duration[DUR_SWIFTNESS] > 0)
-    {
-        if (you.attribute[ATTR_SWIFTNESS] > 0)
-          mv = div_rand_round(3*mv, 4);
-        else if (mv >= 8)
-          mv = div_rand_round(3*mv, 2);
-        else if (mv == 7)
-          mv = div_rand_round(7*6, 5); // balance for the cap at 6
-    }
-
-    // We'll use the old value of six as a minimum, with haste this could
-    // end up as a speed of three, which is about as fast as we want
-    // the player to be able to go (since 3 is 3.33x as fast and 2 is 5x,
-    // which is a bit of a jump, and a bit too fast) -- bwr
-    // Currently Haste takes 6 to 4, which is 2.5x as fast as delay 10
-    // and still seems plenty fast. -- elliptic
-    if (mv < FASTEST_PLAYER_MOVE_SPEED)
-        mv = FASTEST_PLAYER_MOVE_SPEED;
-
-    return mv;
-}
-
-// This function differs from the above in that it's used to set the
-// initial time_taken value for the turn. Everything else (movement,
-// spellcasting, combat) applies a ratio to this value.
-int player_speed()
-{
-    int ps = 10;
+    int ps = BASELINE_DELAY * scale;
 
     // When paralysed, speed is irrelevant.
-    if (you.cannot_act())
+    if (you.helpless())
         return ps;
 
     if (you.duration[DUR_SLOW] || have_stat_zero())
@@ -1989,6 +2061,122 @@ int player_speed()
     return ps;
 }
 
+// The time in auts that the player takes to move, ignoring their player_speed.
+//
+// Since player_speed is also in auts, the actual time to move is
+// player_speed() * player_movement_speed() / BASELINE_DELAY
+//
+// Even a slight speed advantage is very good... and we certainly don't
+// want to go past 6 (see below). -- bwr
+int player_movement_speed(bool check_terrain, bool include_temp, int scale)
+{
+    // Do initial whole-aut calculations unscaled for simplicity.
+    int mv = get_form()->base_move_speed;
+
+    if (check_terrain && feat_is_water(env.grid(you.pos())))
+    {
+        if (you.get_mutation_level(MUT_NIMBLE_SWIMMER) >= 2)
+            mv -= 4;
+        else if (you.in_water() && you.slow_in_water())
+            mv += 6; // Wading through water is very slow.
+    }
+
+    // moving on liquefied ground, or while maintaining the
+    // effect takes longer
+    if (check_terrain && (you.liquefied_ground()
+                          || you.duration[DUR_LIQUEFYING]))
+    {
+        mv += 3;
+    }
+
+    // armour
+    if (you.unrand_equipped(UNRAND_LIGHTNING_SCALES))
+        mv -= 1;
+
+    mv += you.wearing_ego(OBJ_ARMOUR, SPARM_PONDEROUSNESS);
+
+    // Mutations: -2, -3, -4, unless innate and shapechanged.
+    if (int fast = you.get_mutation_level(MUT_FAST))
+        mv -= fast + 1;
+
+    // Move to scaled calculation.
+    mv *= scale;
+
+    // Cheibriados
+    if (have_passive(passive_t::slowed) || player_under_penance(GOD_CHEIBRIADOS))
+    {
+        int piety = have_passive(passive_t::slowed)
+                        ? you.piety()
+                        : you.piety_max[GOD_CHEIBRIADOS];
+        mv += 2 * scale + min(div_rand_round(piety * scale, 20), 8 * scale);
+    }
+
+    if (int slow = you.get_mutation_level(MUT_SLOW)
+                   + you.has_mutation(MUT_FROG_LEGS)
+                   + you.has_mutation(MUT_CONSTRICTING_TAIL) * 2)
+    {
+        mv *= 10 + slow * 2;
+        mv /= 10;
+    }
+
+    if (you.has_bane(BANE_LETHARGY))
+        mv = mv * 13 / 10;
+
+    if (you.form == transformation::fortress_crab)
+        mv = mv * 13 / 10;
+
+    if (include_temp && you.duration[DUR_FROZEN])
+        mv = div_rand_round(mv * 3, 2);
+
+    if (include_temp && you.duration[DUR_SWIFTNESS] > 0)
+        mv = div_rand_round(3*mv, 4);
+    else if (include_temp && you.duration[DUR_ANTISWIFT] > 0)
+    {
+        if (mv >= 8 * scale)
+          mv = div_rand_round(3*mv, 2);
+        else if (mv >= 7 * scale)
+          mv = div_rand_round(mv * 6, 5); // balance for the cap at 6
+    }
+
+    // We'll use the old value of six as a minimum, with haste this could
+    // end up as a speed of three, which is about as fast as we want
+    // the player to be able to go (since 3 is 3.33x as fast and 2 is 5x,
+    // which is a bit of a jump, and a bit too fast) -- bwr
+    // Currently Haste takes 6 to 4, which is 2.5x as fast as delay 10
+    // and still seems plenty fast. -- elliptic
+    if (mv < FASTEST_PLAYER_MOVE_SPEED * scale)
+        mv = FASTEST_PLAYER_MOVE_SPEED * scale;
+
+    return mv;
+}
+
+/**
+ * The time, in auts, for the player to take a single step.
+ *
+ * @param scale          The scale to apply.
+ * @param check_terrain  Whether to take into account terrain.
+ * @param include_temp   Whether to take into account temporary effects.
+ * @param sampled        Whether to sample by randomly rounding. If false, will
+ *                       round to the nearest value (after scaling).
+ * @return               The time in auts for a movement step.
+ */
+int player_overall_move_delay(int scale, bool check_terrain,
+                              bool include_temp, bool sampled)
+{
+    // We use a scale of 60 because its many factors leads to exact calculation
+    // in many cases, e.g. when the player is hasted and so we will multiply by
+    // 2/3.
+    int delay_scale = 60;
+    int val = player_speed(delay_scale)
+              * player_movement_speed(check_terrain, include_temp, delay_scale)
+              * scale;
+    int overall_scale = BASELINE_DELAY * delay_scale * delay_scale;
+    if (sampled)
+        return div_rand_round(val, overall_scale);
+    else
+        return div_round_near(val, overall_scale);
+}
+
 bool is_effectively_light_armour(const item_def *item)
 {
     return !item
@@ -1997,26 +2185,13 @@ bool is_effectively_light_armour(const item_def *item)
 
 bool player_effectively_in_light_armour()
 {
-    const item_def *armour = you.slot_item(EQ_BODY_ARMOUR, false);
+    const item_def *armour = you.body_armour();
     return is_effectively_light_armour(armour);
-}
-
-// This function returns true if the player has a radically different
-// shape... minor changes like blade hands don't count, also note
-// that lich transformation doesn't change the character's shape
-// (so we end up with Naga-liches, Spriggan-liches, Minotaur-liches)
-// it just makes the character undead (with the benefits that implies). - bwr
-bool player_is_shapechanged()
-{
-    // TODO: move into data
-    return form_changed_physiology(you.form)
-        && you.form != transformation::death
-        && you.form != transformation::shadow;
 }
 
 bool player_acrobatic()
 {
-    return you.wearing(EQ_AMULET, AMU_ACROBAT)
+    return you.wearing_jewellery(AMU_ACROBAT)
         || you.has_mutation(MUT_ACROBATIC)
         || you.scan_artefacts(ARTP_ACROBAT);
 }
@@ -2032,6 +2207,42 @@ void update_acrobat_status()
     // on player action.
     you.duration[DUR_ACROBAT] = you.time_taken+1;
     you.redraw_evasion = true;
+}
+
+int player_parrying()
+{
+    int sh = 8 * you.wearing_ego(OBJ_ARMOUR, SPARM_PARRYING);
+    if (you.get_mutation_level(MUT_MISSING_HAND))
+        sh /= 2;
+    else
+    {
+        item_def* item = you.equipment.get_first_slot_item(SLOT_OFFHAND);
+        if (item && item->base_type != OBJ_WEAPONS)
+            sh /= 2;
+    }
+
+    // Xom's blessing of cleaving(rebuke) shouldn't stack if the weapon already had it.
+    int rebuke = you.wearing_ego(OBJ_WEAPONS, SPWPN_REBUKE);
+    if (rebuke == 0 && you.attribute[ATTR_XOM_BLESSING] == XOM_BLESSING_CLEAVE
+                    && you.props[XOM_CLEAVE_BRAND_KEY].get_int() == SPWPN_REBUKE)
+    {
+        rebuke = 1;
+    }
+    sh += 10 * rebuke;
+
+    if (you.form == transformation::blade)
+        sh += get_form()->get_effect_size() + max(0, you.slaying());
+
+    return sh;
+}
+
+void update_parrying_status()
+{
+    if (player_parrying() <= 0)
+        return;
+
+    you.duration[DUR_PARRYING] = you.time_taken+1;
+    you.redraw_armour_class = true;
 }
 
 // An evasion factor based on the player's body size, smaller == higher
@@ -2061,14 +2272,12 @@ static int _player_aux_evasion_penalty(const int scale)
     int piece_armour_evasion_penalty = 0;
 
     // Some lesser armours have small penalties now (barding).
-    for (int i = EQ_MIN_ARMOUR; i < EQ_MAX_ARMOUR; i++)
+    vector<item_def*> armour = you.equipment.get_slot_items(SLOT_ALL_AUX_ARMOUR);
+    for (item_def* item : armour)
     {
-        if (i == EQ_OFFHAND || !you.slot_item(static_cast<equipment_type>(i)))
-            continue;
-
         // [ds] Evasion modifiers for armour are negatives, change
         // those to positive for penalty calc.
-        const int penalty = (-property(you.inv[you.equip[i]], PARM_EVASION))/3;
+        const int penalty = (-property(*item, PARM_EVASION))/3;
         if (penalty > 0)
             piece_armour_evasion_penalty += penalty;
     }
@@ -2076,12 +2285,13 @@ static int _player_aux_evasion_penalty(const int scale)
     return piece_armour_evasion_penalty * scale / 10;
 }
 
-// Long-term player flat EV bonuses/penalties (eg: evasion rings, EV mutations, forms)
+// Long-term player flat integer EV bonuses/penalties (eg: evasion rings, EV
+// mutations). This does not include forms as they provide fractional EV.
 static int _player_base_evasion_modifiers()
 {
     int evbonus = 0;
 
-    evbonus += you.wearing(EQ_RINGS_PLUS, RING_EVASION);
+    evbonus += you.wearing_jewellery(RING_EVASION);
 
     evbonus += you.scan_artefacts(ARTP_EVASION);
 
@@ -2091,18 +2301,15 @@ static int _player_base_evasion_modifiers()
     if (you.get_mutation_level(MUT_DISTORTION_FIELD))
         evbonus += you.get_mutation_level(MUT_DISTORTION_FIELD) + 1;
 
+    if (you.get_mutation_level(MUT_PROTEAN_GRACE))
+        evbonus += protean_grace_amount();
+
     if (you.has_mutation(MUT_TENGU_FLIGHT))
         evbonus += 4;
 
     // transformation penalties/bonuses not covered by size alone:
     if (you.get_mutation_level(MUT_SLOW_REFLEXES))
         evbonus -= you.get_mutation_level(MUT_SLOW_REFLEXES) * 5;
-
-    // Consider this a 'permanent' bonus, since players in forms will often
-    // remain in that form for a long time. This is slightly untrue for
-    // hostile polymorph, however I don't think any of them affect the player's
-    // EV in this manner (tree form simply caps it in the same way as paralysis)
-    evbonus += get_form()->ev_bonus();
 
     return evbonus;
 }
@@ -2118,10 +2325,17 @@ static int _player_temporary_evasion_modifiers()
     if (you.duration[DUR_AGILITY])
         evbonus += AGILITY_BONUS;
 
+    if (you.duration[DUR_DEVIOUS])
+        evbonus += (you.props[DEVIOUS_KEY].get_int() * 4);
+
     // If you have an active amulet of the acrobat and just moved or waited,
     // get a massive EV bonus.
     if (acrobat_boost_active())
         evbonus += 15;
+
+    // Bane of stumbling is active on any turn you move or are moved.
+    if (you.duration[DUR_STUMBLING])
+        evbonus -= 25;
 
     if (you.duration[DUR_VERTIGO])
         evbonus -= 5;
@@ -2190,23 +2404,27 @@ static int _player_armour_adjusted_dodge_bonus(int scale)
 }
 
 // Total EV for player
-static int _player_evasion(int final_scale, bool ignore_temporary)
+static int _player_evasion(int final_scale, bool include_temp)
 {
     const int size_factor = _player_evasion_size_factor();
     const int scale = 100;
     const int size_base_ev = (10 + size_factor) * scale;
 
     // Calculate 'base' evasion from all permanent modifiers
-    const int natural_evasion =
+    int natural_evasion =
         size_base_ev
         + _player_armour_adjusted_dodge_bonus(scale)
         - you.adjusted_body_armour_penalty(scale)
         - you.adjusted_shield_penalty(scale)
         - _player_aux_evasion_penalty(scale)
+        + get_form()->ev_bonus() // Comes pre-scaled by a factor of 100.
         + _player_base_evasion_modifiers() * scale;
 
+    if (you.form == transformation::statue)
+        natural_evasion = natural_evasion * 4 / 5;
+
     // Everything below this are transient modifiers
-    if (ignore_temporary)
+    if (!include_temp)
         return (natural_evasion * final_scale) / scale;
 
     // Apply temporary bonuses, penalties, and multipliers
@@ -2214,10 +2432,8 @@ static int _player_evasion(int final_scale, bool ignore_temporary)
        _player_apply_evasion_multipliers(natural_evasion, scale)
        + (_player_temporary_evasion_modifiers() * scale);
 
-    // Cap EV at a very low level if the player cannot act, has 0 dex,
-    // or is a tree.
-    if ((you.cannot_act() || you.duration[DUR_CLUMSY]
-        || you.form == transformation::tree))
+    // Cap EV at a very low level if the player cannot act or is a tree.
+    if ((you.helpless() || you.form == transformation::tree))
     {
         final_evasion = min((2 + _player_evasion_size_factor() / 2) * scale,
                             final_evasion);
@@ -2228,12 +2444,12 @@ static int _player_evasion(int final_scale, bool ignore_temporary)
 
 // Returns the spellcasting penalty (increase in spell failure) for the
 // player's worn body armour and shield.
-int player_armour_shield_spell_penalty()
+int player_armour_shield_spell_penalty(bool include_temp)
 {
     const int scale = 100;
 
     int body_armour_penalty =
-        max(19 * you.adjusted_body_armour_penalty(scale), 0);
+        max(19 * you.adjusted_body_armour_penalty(scale, false, include_temp), 0);
 
     // This is actually cutting the base ER of our armour by half (not 1/4th),
     // since that ER has already been squared by this point.
@@ -2241,9 +2457,19 @@ int player_armour_shield_spell_penalty()
         body_armour_penalty /= 4;
 
     const int total_penalty = body_armour_penalty
-                 + 19 * you.adjusted_shield_penalty(scale);
+                 + 19 * you.adjusted_shield_penalty(scale, include_temp);
 
     return max(total_penalty, 0) / scale;
+}
+
+int player_armour_stealth_penalty()
+{
+    const item_def *body_armour = you.body_armour();
+
+    if (body_armour && body_armour->sub_type == ARM_SHADOW_DRAGON_ARMOUR)
+        return 0;
+
+    return you.unadjusted_body_armour_penalty();
 }
 
 /**
@@ -2253,18 +2479,18 @@ int player_armour_shield_spell_penalty()
  */
 int player_wizardry()
 {
-    return you.wearing(EQ_RINGS, RING_WIZARDRY)
-           + (you.get_mutation_level(MUT_BIG_BRAIN) == 3 ? 1 : 0);
+    return you.wearing_jewellery(RING_WIZARDRY)
+           + (you.get_mutation_level(MUT_BIG_BRAIN) == 3 ? 1 : 0)
+           + you.scan_artefacts(ARTP_WIZARDRY);
 }
 
-int player_channeling()
+int player_channelling_chance(bool max)
 {
-    // Here and elsewhere, let's consider making this work for Dj.
     if (you.has_mutation(MUT_HP_CASTING))
         return 0;
 
-    return 2 * player_equip_unrand(UNRAND_WUCAD_MU)
-           + you.wearing_ego(EQ_ALL_ARMOUR, SPARM_ENERGY);
+    const int skill = max ? 27 : you.skill(SK_EVOCATIONS);
+    return 15 + skill * 30 / 27;
 }
 
 static int _sh_from_shield(const item_def &item)
@@ -2292,15 +2518,15 @@ static int _sh_from_shield(const item_def &item)
  * @param       Whether to include temporary effects like TSO's divine shield.
  * @return      The player's current SH value.
  */
-int player_shield_class(int scale, bool random, bool ignore_temporary)
+int player_shield_class(int scale, bool random, bool include_temp)
 {
     int shield = 0;
 
-    if (!ignore_temporary && you.incapacitated())
+    if (include_temp && you.incapacitated())
         return 0;
 
     const item_def *shield_item = you.shield();
-    if (is_shield(shield_item))
+    if (shield_item)
         shield += _sh_from_shield(*shield_item);
 
     // mutations
@@ -2309,22 +2535,34 @@ int player_shield_class(int scale, bool random, bool ignore_temporary)
                ? you.get_mutation_level(MUT_LARGE_BONE_PLATES) * 400 + 400
                : 0);
 
-    // Icemail isn't active all of the time, so consider it temporary;
-    // this behaviour is consistent with how icemail's AC is dealt with.
-    if (!ignore_temporary
+    // Icemail and Ephemeral Shield aren't active all of the time, so consider
+    // them temporary; this behaviour is consistent with how icemail's AC
+    // is dealt with.
+    if (include_temp
         && you.get_mutation_level(MUT_CONDENSATION_SHIELD) > 0
         && !you.duration[DUR_ICEMAIL_DEPLETED])
     {
         shield += ICEMAIL_MAX * 100;
     }
+    if (include_temp
+        && you.get_mutation_level(MUT_EPHEMERAL_SHIELD)
+        && you.duration[DUR_EPHEMERAL_SHIELD])
+    {
+        shield += you.get_mutation_level(MUT_EPHEMERAL_SHIELD) * 1400;
+    }
 
     shield += qazlal_sh_boost() * 100;
-    shield += you.wearing(EQ_AMULET, AMU_REFLECTION) * AMU_REFLECT_SH * 100;
+    shield += you.wearing_jewellery(AMU_REFLECTION) * AMU_REFLECT_SH * 100;
     shield += you.scan_artefacts(ARTP_SHIELDING) * 200;
 
-    // divine shield
-    if (!ignore_temporary)
-        shield += tso_sh_boost() * 100;
+    if (include_temp && you.duration[DUR_PARRYING])
+        shield += player_parrying() * 200;
+
+    if (you.unrand_equipped(UNRAND_FIVE_VIRTUES))
+        shield += five_virtues_sh_score() * 1000;
+
+    if (you.has_mutation(MUT_RECKLESS))
+        shield /= 2;
 
     return random ? div_rand_round(shield * scale, 100) : ((shield * scale) / 100);
 }
@@ -2335,13 +2573,13 @@ int player_shield_class(int scale, bool random, bool ignore_temporary)
  * Exactly half the internal value, for legacy reasons.
  * @param scale           How much to scale the value by (higher scale increases
                           precision, as SH is a number with 2 decimal places)
- * @param bool_temporary  Whether to include temporary effects like
+ * @param include_temp    Whether to include temporary effects like
                           TSO's divine shield.
  * @return                The SH value to be displayed.
  */
-int player_displayed_shield_class(int scale, bool ignore_temporary)
+int player_displayed_shield_class(int scale, bool include_temp)
 {
-    return player_shield_class(scale, false, ignore_temporary) / 2;
+    return player_shield_class(scale, false, include_temp) / 2;
 }
 
 /**
@@ -2352,7 +2590,22 @@ int player_displayed_shield_class(int scale, bool ignore_temporary)
  */
 bool player_omnireflects()
 {
-    return player_equip_unrand(UNRAND_WARLOCK_MIRROR);
+    return you.unrand_equipped(UNRAND_WARLOCK_MIRROR);
+}
+
+int player::temp_ac_mod() const
+{
+    return armour_class_scaled(100) - base_ac(100);
+}
+
+int player::temp_ev_mod() const
+{
+    return evasion_scaled(100) - evasion_scaled(100, false);
+}
+
+int player::temp_sh_mod() const
+{
+    return player_shield_class(1, false, true) - player_shield_class(1, false, false);
 }
 
 void forget_map(bool rot)
@@ -2397,7 +2650,8 @@ void forget_map(bool rot)
         env.map_knowledge(p).clear();
         if (env.map_forgotten)
             (*env.map_forgotten)(p).clear();
-        StashTrack.update_stash(p);
+        tile_env.remembered_flavour.clear_at(p);
+        StashTrack.kill_stash(p);
 #ifdef USE_TILE
         tile_forget_map(p);
 #endif
@@ -2407,37 +2661,6 @@ void forget_map(bool rot)
 #ifdef USE_TILE
     tiles.update_minimap_bounds();
 #endif
-}
-
-static void _recover_stat()
-{
-    FixedVector<int, NUM_STATS> recovered_stats(0);
-
-    while (you.attribute[ATTR_STAT_LOSS_XP] <= 0)
-    {
-        stat_type stat = random_lost_stat();
-        ASSERT(stat != NUM_STATS);
-
-        recovered_stats[stat]++;
-
-        // Very heavily drained stats recover faster.
-        if (you.stat(stat, false) < 0)
-            recovered_stats[stat] += random2(-you.stat(stat, false) / 2);
-
-        bool still_drained = false;
-        for (int i = 0; i < NUM_STATS; ++i)
-            if (you.stat_loss[i] - recovered_stats[i] > 0)
-                still_drained = true;
-
-        if (still_drained)
-            you.attribute[ATTR_STAT_LOSS_XP] += stat_loss_roll();
-        else
-            break;
-    }
-
-    for (int i = 0; i < NUM_STATS; ++i)
-        if (recovered_stats[i] > 0)
-            restore_stat((stat_type) i, recovered_stats[i], false, true);
 }
 
 int get_exp_progress()
@@ -2459,11 +2682,11 @@ static void _recharge_xp_evokers(int exp)
 
     const int xp_by_xl = exp_needed(you.experience_level+1, 0)
                        - exp_needed(you.experience_level, 0);
-    const int skill_denom = 3 + you.skill_rdiv(SK_EVOCATIONS, 2, 13);
+    const int skill_denom = 3 + you.skill_rdiv(SK_EVOCATIONS, 1, 9);
     const int xp_factor = max(xp_by_xl / 5, 100) / skill_denom;
 
-    if (you.wearing_ego(EQ_GIZMO, SPGIZMO_GADGETEER)
-        || player_equip_unrand(UNRAND_GADGETEER))
+    if (you.wearing_ego(OBJ_GIZMOS, SPGIZMO_GADGETEER)
+        || you.unrand_equipped(UNRAND_GADGETEER))
     {
         exp = exp * 130 / 100;
     }
@@ -2478,8 +2701,9 @@ static void _recharge_xp_evokers(int exp)
         if (debt == 0)
             continue;
 
+        int plus_factor = div_rand_round(5 * xp_factor, 5 + evoker_plus(evoker->sub_type));
         const int old_charges = evoker_charges(i);
-        debt = max(0, debt - div_rand_round(exp, xp_factor));
+        debt = max(0, debt - div_rand_round(exp, plus_factor));
         const int gained = evoker_charges(i) - old_charges;
         if (gained)
             print_xp_evoker_recharge(*evoker, gained, silenced(you.pos()));
@@ -2525,31 +2749,6 @@ static void _handle_xp_penance(int exp)
     }
 }
 
-/// update temporary mutations
-static void _handle_temp_mutation(int exp)
-{
-    if (!(you.attribute[ATTR_TEMP_MUTATIONS] > 0))
-        return;
-
-    you.attribute[ATTR_TEMP_MUT_XP] -= exp;
-    if (you.attribute[ATTR_TEMP_MUT_XP] <= 0)
-        temp_mutation_wanes();
-}
-
-/// update stat loss
-static void _handle_stat_loss(int exp)
-{
-    if (!(you.attribute[ATTR_STAT_LOSS_XP] > 0))
-        return;
-
-    int loss = div_rand_round(exp * 3 / 2,
-                              max(1, calc_skill_cost(you.skill_cost_level) - 3));
-    you.attribute[ATTR_STAT_LOSS_XP] -= loss;
-    dprf("Stat loss points: %d", you.attribute[ATTR_STAT_LOSS_XP]);
-    if (you.attribute[ATTR_STAT_LOSS_XP] <= 0)
-        _recover_stat();
-}
-
 /// update hp drain
 static void _handle_hp_drain(int exp)
 {
@@ -2579,7 +2778,8 @@ static void _handle_hp_drain(int exp)
 
 static void _handle_breath_recharge(int exp)
 {
-    if (!species::is_draconian(you.species) || you.experience_level < 7
+    if (!(species::is_draconian(you.species) && you.experience_level >= 7
+            || you.form == transformation::dragon)
         || you.props[DRACONIAN_BREATH_USES_KEY].get_int() >= MAX_DRACONIAN_BREATH)
     {
         return;
@@ -2589,6 +2789,8 @@ static void _handle_breath_recharge(int exp)
         you.props[DRACONIAN_BREATH_RECHARGE_KEY] = 50;
 
     int loss = div_rand_round(exp, calc_skill_cost(you.skill_cost_level));
+    if (you.form == transformation::dragon)
+        loss *= 2;
     you.props[DRACONIAN_BREATH_RECHARGE_KEY].get_int() -= loss;
 
     if (you.props[DRACONIAN_BREATH_RECHARGE_KEY].get_int() <= 0)
@@ -2597,6 +2799,105 @@ static void _handle_breath_recharge(int exp)
         gain_draconian_breath_uses(1);
         mprf(MSGCH_DURATION, "You feel power welling in your lungs.");
     }
+}
+
+static void _handle_cacophony_recharge(int exp)
+{
+    if (!you.props.exists(CACOPHONY_XP_KEY))
+        return;
+
+    int loss = div_rand_round(exp, calc_skill_cost(you.skill_cost_level));
+    you.props[CACOPHONY_XP_KEY].get_int() -= loss;
+
+    if (you.props[CACOPHONY_XP_KEY].get_int() <= 0)
+    {
+        you.props.erase(CACOPHONY_XP_KEY);
+        mprf(MSGCH_DURATION, "You feel ready to make another cacophony.");
+    }
+}
+
+static void _handle_batform_recharge(int exp)
+{
+    if (!you.props.exists(BATFORM_XP_KEY)
+        || you.default_form != transformation::vampire)
+    {
+        return;
+    }
+
+    int loss = div_rand_round(exp, calc_skill_cost(you.skill_cost_level));
+    you.props[BATFORM_XP_KEY].get_int() -= loss;
+
+    if (you.props[BATFORM_XP_KEY].get_int() <= 0)
+    {
+        you.props.erase(BATFORM_XP_KEY);
+        mprf(MSGCH_DURATION, "You feel ready to scatter into bats once more.");
+    }
+}
+
+static void _handle_watery_grave_recharge(int exp)
+{
+    if (!you.props.exists(WATERY_GRAVE_XP_KEY)
+        || you.default_form != transformation::aqua)
+    {
+        return;
+    }
+
+    int loss = div_rand_round(exp, calc_skill_cost(you.skill_cost_level));
+    you.props[WATERY_GRAVE_XP_KEY].get_int() -= loss;
+
+    if (you.props[WATERY_GRAVE_XP_KEY].get_int() <= 0)
+    {
+        you.props.erase(WATERY_GRAVE_XP_KEY);
+        mprf(MSGCH_DURATION, "You feel ready to drown your foes once more.");
+    }
+}
+
+static void _handle_banes(int exp)
+{
+    int loss = div_rand_round(exp * 10, calc_skill_cost(you.skill_cost_level));
+
+    if (you.has_mutation(MUT_ACCURSED) || you.undead_state() != US_ALIVE)
+        loss /= 2;
+
+    if (you.attribute[ATTR_DOOM] > 0)
+    {
+        you.attribute[ATTR_DOOM] -= div_rand_round(loss, 60);
+        if (you.attribute[ATTR_DOOM] <= 0)
+        {
+            mprf(MSGCH_DURATION, "You feel the doom around you dissipate.");
+            you.attribute[ATTR_DOOM] = 0;
+        }
+
+        you.redraw_doom = true;
+    }
+
+    for (int i = 0; i < NUM_BANES; ++i)
+    {
+        if (you.banes[i] > 0)
+        {
+            you.banes[i] -= loss;
+            if (you.banes[i] <= 0)
+                remove_bane(static_cast<bane_type>(i));
+        }
+    }
+}
+
+static void _handle_ostracism(int exp)
+{
+    if (you.attribute[ATTR_OSTRACISM] == 0)
+        return;
+
+    int loss = div_rand_round(exp, calc_skill_cost(you.skill_cost_level) * 4 / 3);
+    player_change_ostracism(-loss);
+}
+
+static void _handle_xom_blessing(int exp)
+{
+    if (!you_worship(GOD_XOM))
+        return;
+
+    int loss = div_rand_round(exp, calc_skill_cost(you.skill_cost_level) * 4 / 3);
+    you.attribute[ATTR_XOM_BLESSING_TIMER] -= loss;
 }
 
 static void _handle_god_wrath(int exp)
@@ -2614,6 +2915,35 @@ static void _handle_god_wrath(int exp)
             break;
         }
     }
+}
+
+// Log experience gained whatever base form the player was in when they gained it.
+static void _log_form_xp(int exp)
+{
+    // We normally consider only the default form (to not mess up the stats due
+    // to hostile polymorph or transient things like !lignification or Vessel of
+    // Slaughter), but Flux form is in a weird inbetween space that makes it
+    // closer to a talisman form, so make an exception for that and track it.
+    const transformation which_trans = you.form == transformation::flux ? you.form
+                                                                        : you.default_form;
+
+    int xp_level = you.experience_level;
+    int xp_spent = 0;
+
+    // If the player gained enough XP to gain several XLs at once, assign only
+    // as much XP to each level as it would take to fully pass through that level.
+    while (xp_level < you.get_max_xl()
+           && you.experience + exp > exp_needed(xp_level + 1))
+    {
+        const int delta = exp_needed(xp_level + 1) - you.experience - xp_spent;
+        you.xp_by_form[xp_level-1][static_cast<int>(which_trans)] += delta;
+        exp -= delta;
+        xp_spent += delta;
+        ++xp_level;
+    }
+
+    // Then assign the rest to their current level.
+    you.xp_by_form[xp_level-1][static_cast<int>(which_trans)] += exp;
 }
 
 unsigned int gain_exp(unsigned int exp_gained)
@@ -2649,17 +2979,24 @@ void apply_exp()
         you.attribute[ATTR_EVOL_XP] -= exp_gained;
 
     // modified experience due to sprint inflation
-    unsigned int skill_xp = exp_gained;
+    unsigned int scaled_xp = exp_gained;
     if (crawl_state.game_is_sprint())
-        skill_xp = sprint_modify_exp(skill_xp);
+        scaled_xp = sprint_modify_exp(scaled_xp);
 
     // xp-gated effects that use sprint inflation
-    _handle_stat_loss(skill_xp);
-    _handle_temp_mutation(skill_xp);
-    _recharge_xp_evokers(skill_xp);
-    _reduce_abyss_xp_timer(skill_xp);
-    _handle_hp_drain(skill_xp);
-    _handle_breath_recharge(skill_xp);
+    _recharge_xp_evokers(scaled_xp);
+    _reduce_abyss_xp_timer(scaled_xp);
+    _handle_hp_drain(scaled_xp);
+    _handle_banes(scaled_xp);
+    _handle_ostracism(scaled_xp);
+    _handle_breath_recharge(scaled_xp);
+    _handle_cacophony_recharge(scaled_xp);
+    _handle_batform_recharge(scaled_xp);
+    _handle_watery_grave_recharge(scaled_xp);
+
+    _handle_xom_blessing(scaled_xp);
+
+    _log_form_xp(exp_gained);
 
     if (player_under_penance(GOD_HEPLIAKLQANA))
         return; // no xp for you!
@@ -2674,11 +3011,11 @@ void apply_exp()
     else
         you.experience += exp_gained;
 
-    you.exp_available += 10 * skill_xp;
+    gain_skill_experience(10 * scaled_xp);
 
     train_skills();
     while (check_selected_skills()
-           && you.exp_available >= calc_skill_cost(you.skill_cost_level))
+           && you.skill_points_available > 0)
     {
         train_skills();
     }
@@ -2774,6 +3111,9 @@ void calc_hp(bool scale)
             interrupt_activity(activity_interrupt::full_hp);
         dprf("HP changed: %d/%d -> %d/%d", oldhp, old_max, you.hp, you.hp_max);
         you.redraw_hit_points = true;
+
+        if (you.hp == you.hp_max)
+            you.check_hp_regen_attunement = true;
     }
 }
 
@@ -2857,6 +3197,59 @@ static void _gain_innate_spells()
         mprf("The power to cast %s wells up from within.", spell_title(spell));
         add_spell_to_memory(spell);
     }
+}
+
+// When first gaining the ability to enkindle, make sure the player has at least
+// one spell to use with it. (We gift one to everyone, both for flavor reasons
+// and to avoid weird gaming by amnesia-ing or delaying memorising a spell until
+// being gifted this one.)
+static void _revenant_spell_gift()
+{
+    // Also give a memory charge, so that the player can use it immediately.
+    // (Due to XP scaling, there first few XLs give charges *really* slowly,
+    // which I'd independetly like to fix, but this will do for now.)
+    you.props[ENKINDLE_CHARGES_KEY].get_int() = 1;
+
+    const static vector<pair<spell_type, string>> enkindle_gifts =
+    {
+        {SPELL_FOXFIRE, "wisps of flame dancing upon you"},
+        {SPELL_FREEZE, "the chill of winter seizing you"},
+        {SPELL_SHOCK, "electricity coursing through you"},
+        {SPELL_MAGIC_DART, "the impact of arcane energy battering you"},
+        {SPELL_KINETIC_GRAPNEL, "the bite of steel piercing you"},
+        {SPELL_SANDBLAST, "the sting of sand against your skin"},
+        {SPELL_POISONOUS_VAPOURS, "the taste of poison filling your lungs"},
+        {SPELL_ICE_THORNS, "icy daggers piercing you"}
+    };
+
+    vector<spell_type> gift_possibilities;
+    for (const auto& spell : enkindle_gifts)
+        if (!you.has_spell(spell.first))
+            gift_possibilities.push_back(spell.first);
+
+    // In the very unlikely case an XL 3 revenant already knows all 7 of these
+    // spells. Hey, it's probably not literally impossible.
+    if (gift_possibilities.empty())
+    {
+        mpr("You remember only oblivion.");
+        return;
+    }
+
+    const spell_type spell = gift_possibilities[random2(gift_possibilities.size())];
+    string msg;
+    for (const auto& gift : enkindle_gifts)
+    {
+        if (gift.first == spell)
+        {
+            msg = gift.second;
+            break;
+        }
+    }
+
+    mprf("You remember %s.", msg.c_str());
+    mprf("(You can now cast %s.)", spell_title(spell));
+    library_add_spells({spell}, true);
+    add_spell_to_memory(spell);
 }
 
 /**
@@ -3101,13 +3494,18 @@ void level_change(bool skip_attribute_increase)
                         mpr("You feel a burst of inspiration! You are finally "
                             "ready to make a one-of-a-kind gizmo!");
                         mprf("(press <w>%c</w> on the <w>%s</w>bility menu to create your gizmo)",
-                                get_talent(ABIL_INVENT_GIZMO, false).hotkey,
+                                get_talent(ABIL_INVENT_GIZMO).hotkey,
                                 command_to_string(CMD_USE_ABILITY).c_str());
                     }
                     break;
                 }
                 break;
             }
+
+            case SP_REVENANT:
+                if (new_exp == 3)
+                    _revenant_spell_gift();
+                break;
 
             default:
                 break;
@@ -3222,13 +3620,9 @@ int player_stealth()
     if (crawl_state.disables[DIS_MON_SIGHT])
         return 1000;
 
-    // berserking, "clumsy" (0-dex), sacrifice stealth.
-    if (you.berserk()
-        || you.duration[DUR_CLUMSY]
-        || you.get_mutation_level(MUT_NO_STEALTH))
-    {
+    // berserking, sacrifice stealth.
+    if (you.berserk() || you.get_mutation_level(MUT_NO_STEALTH))
         return 0;
-    }
 
     int stealth = you.dex() * 3;
 
@@ -3237,25 +3631,19 @@ int player_stealth()
     if (you.confused())
         stealth /= 3;
 
-    const item_def *arm = you.slot_item(EQ_BODY_ARMOUR, false);
+    const item_def *arm = you.body_armour();
     if (arm)
     {
         // [ds] New stealth penalty formula from rob: SP = 6 * (EP^2)
         // Now 2 * EP^2 / 3 after EP rescaling.
-        const int evp = you.unadjusted_body_armour_penalty();
+        const int evp = player_armour_stealth_penalty();
         const int penalty = evp * evp * 2 / 3;
         stealth -= penalty;
-
-        const int pips = armour_type_prop(arm->sub_type, ARMF_STEALTH);
-        stealth += pips * STEALTH_PIP;
     }
 
     stealth += STEALTH_PIP * you.scan_artefacts(ARTP_STEALTH);
-    stealth += STEALTH_PIP * you.wearing_ego(EQ_ALL_ARMOUR, SPARM_STEALTH);
-    stealth += STEALTH_PIP * you.wearing(EQ_RINGS, RING_STEALTH);
-
-    if (you.duration[DUR_STEALTH])
-        stealth += STEALTH_PIP * 2;
+    stealth += STEALTH_PIP * you.wearing_ego(OBJ_ARMOUR, SPARM_STEALTH);
+    stealth += STEALTH_PIP * you.wearing_jewellery(RING_STEALTH);
 
     // Mutations.
     stealth += STEALTH_PIP * you.get_mutation_level(MUT_NIGHTSTALKER) / 3;
@@ -3264,18 +3652,17 @@ int player_stealth()
     if (you.has_mutation(MUT_TRANSLUCENT_SKIN))
         stealth += STEALTH_PIP;
 
-    // Radiating silence is the negative complement of shouting all the
-    // time... a sudden change from background noise to no noise is going
-    // to clue anything in to the fact that something is very wrong...
-    // a personal silence spell would naturally be different, but this
-    // silence radiates for a distance and prevents monster spellcasting,
-    // which pretty much gives away the stealth game.
-    if (you.duration[DUR_SILENCE])
-        stealth -= STEALTH_PIP;
+    if (you.form == transformation::vampire
+        || you.form == transformation::bat_swarm)
+    {
+        stealth += (STEALTH_PIP * 2);
+    }
 
-    // Bloodless vampires are stealthier.
-    if (you.has_mutation(MUT_VAMPIRISM) && !you.vampire_alive)
-        stealth += STEALTH_PIP * 2;
+    if (you.form == transformation::hypnogecko)
+        stealth += STEALTH_PIP;
+
+    if (you.attribute[ATTR_XOM_BLESSING] == XOM_BLESSING_SNEAKY)
+        stealth += STEALTH_PIP;
 
     if (feat_is_water(env.grid(you.pos())))
     {
@@ -3292,46 +3679,26 @@ int player_stealth()
 
     // On the other hand, shrouding has the reverse effect, if you know
     // how to make use of it:
-    if (you.umbra())
-    {
-        int umbra_mul = 1, umbra_div = 1;
-        if (you.umbra_radius() >= 0)
-        {
-            if (have_passive(passive_t::umbra))
-            {
-                umbra_mul = you.piety + MAX_PIETY;
-                umbra_div = MAX_PIETY;
-            }
-            if ((you.has_mutation(MUT_FOUL_SHADOW)
-                 || player_equip_unrand(UNRAND_BRILLIANCE)
-                 || player_equip_unrand(UNRAND_SHADOWS))
-                && 2 * umbra_mul < 3 * umbra_div)
-            {
-                umbra_mul = 3;
-                umbra_div = 2;
-            }
-        }
-
-        stealth *= umbra_mul;
-        stealth /= umbra_div;
-    }
-
-    if (you.form == transformation::shadow)
-        stealth *= 2;
+    if (you.umbra() && you.umbra_radius() >= 0)
+        stealth = stealth * 3 / 2;
 
     // If you're surrounded by a storm, you're inherently pretty conspicuous.
     if (have_passive(passive_t::storm_shield))
     {
         stealth = stealth
-                  * (MAX_PIETY - min((int)you.piety, piety_breakpoint(5)))
+                  * (MAX_PIETY - min((int)you.piety(), piety_breakpoint(5)))
                   / (MAX_PIETY - piety_breakpoint(0));
     }
     // The shifting glow from the Orb, while too unstable to negate invis
     // or affect to-hit, affects stealth even more than regular glow.
-    if (player_has_orb() || player_equip_unrand(UNRAND_CHARLATANS_ORB))
+    if (player_has_orb() || you.unrand_equipped(UNRAND_CHARLATANS_ORB))
         stealth /= 3;
 
-    stealth = max(0, stealth);
+    if (you.duration[DUR_STAMPEDE] && you.has_mutation(MUT_SOUTH_WIND))
+        stealth = stealth * 3 / 2;
+
+    // Cap minimum stealth during Nightfall at 100. (0, otherwise.)
+    stealth = max(you.duration[DUR_PRIMORDIAL_NIGHTFALL] ? 100 : 0, stealth);
 
     return stealth;
 }
@@ -3344,8 +3711,13 @@ bool dur_expiring(duration_type dur)
         return false;
 
     // XXX: reconsider using DUR_TRANSFORM here
-    if (dur == DUR_TRANSFORMATION && you.form == you.default_form)
-        return false;
+    if (dur == DUR_TRANSFORMATION)
+    {
+        if (you.form == you.default_form)
+            return false;
+        else if (you.form == transformation::flux)
+            return you.props[FLUX_ENERGY_KEY].get_int() < FLUX_ENERGY_WARNING;
+    }
 
     return value <= duration_expire_point(dur);
 }
@@ -3365,41 +3737,16 @@ static void _display_char_status(int value, const char *fmt, ...)
     va_end(argp);
 }
 
-static void _display_vampire_status()
-{
-    string msg = "At your current blood state you ";
-    vector<const char *> attrib;
-
-    if (!you.vampire_alive)
-    {
-        attrib.push_back("are immune to poison");
-        attrib.push_back("significantly resist cold");
-        attrib.push_back("are immune to negative energy");
-        attrib.push_back("resist torment");
-        attrib.push_back("do not heal with monsters in sight.");
-    }
-    else
-        attrib.push_back("heal quickly.");
-
-    if (!attrib.empty())
-    {
-        msg += comma_separated_line(attrib.begin(), attrib.end());
-        mpr(msg);
-    }
-}
-
 static void _display_movement_speed()
 {
-    const int move_cost = (player_speed() * player_movement_speed()) / 10;
+    const int move_cost = player_overall_move_delay(1, true, true, false);
 
     const bool water  = you.in_liquid();
     const bool swim   = you.swimming();
 
     const bool fly    = you.airborne();
-    const bool swift  = (you.duration[DUR_SWIFTNESS] > 0
-                         && you.attribute[ATTR_SWIFTNESS] >= 0);
-    const bool antiswift = (you.duration[DUR_SWIFTNESS] > 0
-                            && you.attribute[ATTR_SWIFTNESS] < 0);
+    const bool swift  = you.duration[DUR_SWIFTNESS] > 0;
+    const bool antiswift = you.duration[DUR_ANTISWIFT] > 0;
 
     _display_char_status(move_cost, "Your %s speed is %s%s%s",
           // order is important for these:
@@ -3435,15 +3782,6 @@ static void _display_tohit()
 #endif
 }
 
-static int _delay(const item_def *weapon)
-{
-    if (!weapon || !is_range_weapon(*weapon))
-        return you.attack_delay().expected();
-    item_def fake_proj;
-    populate_fake_projectile(*weapon, fake_proj);
-    return you.attack_delay(&fake_proj).expected();
-}
-
 static bool _at_min_delay(const item_def *weapon)
 {
     return weapon
@@ -3458,7 +3796,7 @@ static bool _at_min_delay(const item_def *weapon)
 static void _display_attack_delay(const item_def *offhand)
 {
     const item_def* weapon = you.weapon();
-    const int delay = _delay(weapon);
+    const float delay = round(you.attack_delay().expected());
     const bool at_min_delay = _at_min_delay(weapon)
                               && (!offhand || _at_min_delay(offhand));
 
@@ -3467,7 +3805,7 @@ static void _display_attack_delay(const item_def *offhand)
     // the primary.
     const bool shield_penalty = you.adjusted_shield_penalty(2) > 0;
     const bool armour_penalty = is_slowed_by_armour(weapon)
-                                && you.adjusted_body_armour_penalty(2) > 0;
+                                && you.adjusted_body_armour_penalty(2, true) > 0;
     string penalty_msg = "";
     if (shield_penalty || armour_penalty)
     {
@@ -3480,7 +3818,7 @@ static void _display_attack_delay(const item_def *offhand)
     }
 
     mprf("Your attack delay is about %.1f%s%s.",
-         (float)delay / 10,
+         delay / 10,
          at_min_delay ?
             " (and cannot be improved with additional weapon skill)" : "",
          penalty_msg.c_str());
@@ -3499,7 +3837,7 @@ static void _display_damage_rating(const item_def *weapon)
         weapon_name = "unarmed combat";
 
     if (weapon && is_unrandom_artefact(*weapon, UNRAND_WOE))
-        mprf("%s", uppercase_first(damage_rating(weapon)).c_str());
+        mpr(uppercase_first(damage_rating(weapon)));
     else
     {
         mprf("Your damage rating with %s is about %s",
@@ -3526,9 +3864,6 @@ void display_char_status()
     }
     else if (you.haloed())
         mpr("An external divine halo illuminates you.");
-
-    if (you.has_mutation(MUT_VAMPIRISM))
-        _display_vampire_status();
 
     status_info inf;
     for (unsigned i = 0; i <= STATUS_LAST_STATUS; ++i)
@@ -3594,6 +3929,25 @@ bool player::cloud_immune(bool items) const
            || actor::cloud_immune(items);
 }
 
+bool player::sunder_is_ready() const
+{
+    int sunder_threshold = SUNDERING_THRESHOLD;
+
+    if (unrand_equipped(UNRAND_TROG) && you.berserk())
+        sunder_threshold -= 2;
+
+    if (you.attribute[ATTR_SUNDERING_CHARGE] >= 0
+        && you.attribute[ATTR_SUNDERING_CHARGE] < sunder_threshold)
+    {
+        return false;
+    }
+
+    return wearing_ego(OBJ_WEAPONS, SPWPN_SUNDERING)
+            || unrand_equipped(UNRAND_TROG)
+            || you.attribute[ATTR_XOM_BLESSING] == XOM_BLESSING_CLEAVE
+               && you.props[XOM_CLEAVE_BRAND_KEY].get_int() == SPWPN_SUNDERING;
+}
+
 /**
  * How much XP does it take to reach the given XL from 0?
  *
@@ -3653,7 +4007,7 @@ unsigned int exp_needed(int lev, int exp_apt)
     switch (lev)
     {
     case 1:
-        level = 1;
+        level = 0;
         break;
     case 2:
         level = 10;
@@ -3682,30 +4036,48 @@ unsigned int exp_needed(int lev, int exp_apt)
     if (exp_apt == -99)
         exp_apt = species::get_exp_modifier(you.species);
 
-    return (unsigned int) ((level - 1) * apt_to_factor(exp_apt - 1));
+    return (unsigned int) (level * apt_to_factor(exp_apt - 1));
 }
 
 // returns bonuses from rings of slaying, etc.
-int slaying_bonus(bool throwing, bool random)
+int player::slaying(bool throwing, bool random) const
 {
     int ret = 0;
 
-    ret += you.wearing(EQ_RINGS_PLUS, RING_SLAYING);
+    ret += you.wearing_jewellery(RING_SLAYING);
     ret += you.scan_artefacts(ARTP_SLAYING);
-    if (you.wearing_ego(EQ_GLOVES, SPARM_HURLING) && throwing)
-        ret += 4;
+    if (throwing)
+        ret += 4 * you.wearing_ego(OBJ_ARMOUR, SPARM_HURLING);
 
     ret += 3 * augmentation_amount();
     ret += you.get_mutation_level(MUT_SHARP_SCALES);
 
+    if (you.has_mutation(MUT_MEEK))
+        ret -= 1 + you.get_mutation_level(MUT_MEEK) * 2;
+
+    if (you.get_mutation_level(MUT_PROTEAN_GRACE))
+        ret += protean_grace_amount();
+
     if (you.duration[DUR_FUGUE])
         ret += you.props[FUGUE_KEY].get_int();
+
+    if (you.duration[DUR_WEREFURY])
+        ret += you.props[WEREFURY_KEY].get_int();
+
+    if (you.duration[DUR_DEVIOUS])
+        ret += you.props[DEVIOUS_KEY].get_int() * 3;
+
+    if (you.attribute[ATTR_XOM_BLESSING] == XOM_BLESSING_CLEAVE)
+        ret += 5;
 
     if (you.duration[DUR_HORROR])
         ret -= you.props[HORROR_PENALTY_KEY].get_int();
 
     if (you.props.exists(WU_JIAN_HEAVENLY_STORM_KEY))
         ret += you.props[WU_JIAN_HEAVENLY_STORM_KEY].get_int();
+
+    if (you.has_bane(BANE_CLAUSTROPHOBIA))
+        ret -= you.props[CLAUSTROPHOBIA_KEY].get_int();
 
     ret += get_form()->slay_bonus(random);
 
@@ -3719,57 +4091,28 @@ int slaying_bonus(bool throwing, bool random)
 int player::scan_artefacts(artefact_prop_type which_property,
                            vector<const item_def *> *matches) const
 {
-    int retval = 0;
+    // First, fetch the property total from our cache.
+    int retval = you.equipment.get_artprop(which_property);
 
-    for (int i = EQ_FIRST_EQUIP; i < NUM_EQUIP; ++i)
+    // Don't bother iterating through each artefact individually unless we're
+    // actually trying to retrieve a list of them.
+    if (!matches)
+        return retval;
+
+    for (auto& entry : you.equipment.items)
     {
-        if (melded[i] || equip[i] == -1)
-            continue;
-
-        const int eq = equip[i];
-
-        const item_def &item = inv[eq];
-
-        // Only weapons give their effects when in our hands.
-        if (i == EQ_WEAPON && !is_weapon(item))
-            continue;
-
-        int val = 0;
-
-        if (is_artefact(item))
-            val = artefact_property(item, which_property);
-
-        retval += val;
-
-        if (matches && val)
+        const item_def& item = entry.get_item();
+        if (is_artefact(item) && artefact_property(item, which_property))
             matches->push_back(&item);
     }
 
-    if (you.active_talisman.defined() && is_artefact(you.active_talisman))
+    if (active_talisman() && is_artefact(*active_talisman())
+        && artefact_property(*active_talisman(), which_property))
     {
-        const int val = artefact_property(you.active_talisman, which_property);
-        retval += val;
-        if (matches && val)
-            matches->push_back(&you.active_talisman);
+        matches->push_back(active_talisman());
     }
 
     return retval;
-}
-
-bool player::using_talisman(const item_def &talisman) const
-{
-    if (!active_talisman.defined())
-        return false;
-    if (talisman.sub_type != active_talisman.sub_type)
-        return false;
-    const bool using_artefact = is_artefact(active_talisman);
-    const bool other_artefact = is_artefact(talisman);
-    if (using_artefact != other_artefact)
-        return false;
-    if (!using_artefact)
-        return true;
-    // hack alert!
-    return get_artefact_name(talisman) == get_artefact_name(active_talisman);
 }
 
 /**
@@ -3780,10 +4123,10 @@ bool player::using_talisman(const item_def &talisman) const
 int player::infusion_amount() const
 {
     int cost = 0;
-    if (player_equip_unrand(UNRAND_POWER_GLOVES))
+    if (you.unrand_equipped(UNRAND_POWER_GLOVES))
         cost = you.has_mutation(MUT_HP_CASTING) ? 0 : 999;
-    else if (wearing_ego(EQ_GLOVES, SPARM_INFUSION))
-        cost = 1;
+    else
+        cost = wearing_ego(OBJ_ARMOUR, SPARM_INFUSION);
 
     if (you.has_mutation(MUT_HP_CASTING))
         return min(you.hp - 1, cost);
@@ -3817,7 +4160,8 @@ void dec_hp(int hp_loss, bool fatal, const char *aux)
 
 void calc_mp(bool scale)
 {
-    int old_max = you.max_magic_points;
+    const int old_mp = you.magic_points;
+    const int old_max = you.max_magic_points;
     you.max_magic_points = get_real_mp(true);
     if (scale)
     {
@@ -3829,7 +4173,14 @@ void calc_mp(bool scale)
     }
     else
         you.magic_points = min(you.magic_points, you.max_magic_points);
-    you.redraw_magic_points = true;
+
+    if (old_mp != you.magic_points || old_max != you.max_magic_points)
+    {
+        you.redraw_magic_points = true;
+
+        if (you.magic_points == you.max_magic_points)
+            you.check_mp_regen_attunement = true;
+    }
 }
 
 void flush_mp()
@@ -3871,15 +4222,18 @@ static void _dec_mp(int mp_loss, bool silent)
         flush_mp();
 }
 
-void drain_mp(int mp_loss)
+void drain_mp(int mp_loss, bool ignore_resistance)
 {
+    if (!ignore_resistance && you.has_mutation(MUT_INVIOLATE_MAGIC))
+        mp_loss = mp_loss / 3;
+
     _dec_mp(mp_loss, false);
 }
 
 void pay_hp(int cost)
 {
     you.hp -= cost;
-    ASSERT(you.hp);
+    ASSERT(you.hp > 0);
 }
 
 void pay_mp(int cost)
@@ -3992,10 +4346,16 @@ void inc_mp(int mp_gain, bool silent)
 
     if (!silent)
     {
-        if (_should_stop_resting(you.magic_points, you.max_magic_points))
+        if (_should_stop_resting(you.magic_points, you.max_magic_points)
+            && !Options.rest_wait_ignore_mp)
+        {
             interrupt_activity(activity_interrupt::full_mp);
+        }
         you.redraw_magic_points = true;
     }
+
+    if (you.magic_points == you.max_magic_points)
+        you.check_mp_regen_attunement = true;
 }
 
 // Note that "max_too" refers to the base potential, the actual
@@ -4020,6 +4380,9 @@ void inc_hp(int hp_gain, bool silent)
 
         you.redraw_hit_points = true;
     }
+
+    if (you.hp == you.hp_max)
+        you.check_hp_regen_attunement = true;
 }
 
 int undrain_hp(int hp_recovered)
@@ -4125,8 +4488,7 @@ int get_real_hp(bool trans, bool drained)
                 + (you.get_mutation_level(MUT_RUGGED_BROWN_SCALES) ?
                    you.get_mutation_level(MUT_RUGGED_BROWN_SCALES) * 2 + 1 : 0)
                 - (you.get_mutation_level(MUT_FRAIL) * 10)
-                - (hep_frail ? 10 : 0)
-                - (!you.vampire_alive ? 20 : 0);
+                - (hep_frail ? 10 : 0);
 
     hitp /= 100;
 
@@ -4139,7 +4501,7 @@ int get_real_hp(bool trans, bool drained)
     // Being berserk makes you resistant to damage. I don't know why.
     if (trans && you.berserk())
     {
-        if (player_equip_unrand(UNRAND_BEAR_SPIRIT))
+        if (you.unrand_equipped(UNRAND_BEAR_SPIRIT))
             hitp *= 2;
         else
             hitp = hitp * 3 / 2;
@@ -4186,14 +4548,16 @@ int get_real_mp(bool include_items)
     // Now applied after scaling so that power items are more useful -- bwr
     if (include_items)
     {
-        enp += 9 * you.wearing(EQ_RINGS, RING_MAGICAL_POWER);
+        enp += 9 * you.wearing_jewellery(RING_MAGICAL_POWER);
         enp +=     you.scan_artefacts(ARTP_MAGICAL_POWER);
     }
+
+    enp += get_form()->max_mp_bonus();
 
     enp *= 100 + you.attribute[ATTR_DIVINE_VIGOUR] * 5;
     enp /= 100;
 
-    if (include_items && you.wearing_ego(EQ_WEAPON, SPWPN_ANTIMAGIC))
+    if (include_items && you.wearing_ego(OBJ_WEAPONS, SPWPN_ANTIMAGIC))
         enp /= 3;
 
     enp = max(enp, 0);
@@ -4225,60 +4589,64 @@ bool player_regenerates_mp()
     return true;
 }
 
-int get_contamination_level()
+bool player_harmful_contamination()
 {
-    const int glow = you.magic_contamination;
-
-    if (glow > 60000)
-        return glow / 20000 + 4;
-    if (glow > 40000)
-        return 6;
-    if (glow > 25000)
-        return 5;
-    if (glow > 15000)
-        return 4;
-    if (glow > 5000)
-        return 3;
-    if (glow > 3000) // An indicator that using another contamination-causing
-        return 2;    // ability might risk causing yellow glow.
-    if (glow > 0)
-        return 1;
-
-    return 0;
+    return you.magic_contamination >= 1000;
 }
 
-bool player_severe_contamination()
+// Returns the maximum damage the player could take if their current magic
+// contamination exploded.
+int contam_max_damage()
 {
-    return get_contamination_level() >= SEVERE_CONTAM_LEVEL;
+    if (you.magic_contamination < 1000)
+        return 0;
+
+    const bool severe = you.magic_contamination >= 2000;
+    const int pow = severe ? you.experience_level * 3 / 2
+                           : you.experience_level;
+    dice_def dmg = zap_damage(ZAP_CONTAM_EXPLOSION, pow, false, false);
+
+    return dmg.size * dmg.num;
 }
 
 /**
- * Provide a description of the given contamination 'level'.
+ * Provide a description of the player's magic contamination.
  *
- * @param cont  A contamination 'tier', corresponding to a nonlinear
- *              contamination value; generated by get_contamination_level().
- *
+ * @param verbose   Whether to give a long description.
  * @return      A string describing the player when in the given contamination
  *              level.
  */
-string describe_contamination(int cont)
+string describe_contamination(bool verbose, bool show_damage)
 {
-    /// Mappings from contamination levels to descriptions.
-    static const string contam_descriptions[] =
+    if (you.magic_contamination <= 0)
+        return "";
+
+    const static string verbose_desc[] =
     {
-        "",
-        "You are very lightly contaminated with residual magic.",
         "You are lightly contaminated with residual magic.",
-        "You are contaminated with residual magic.",
-        "You are heavily infused with residual magic.",
-        "You are practically glowing with residual magic!",
-        "Your entire body has taken on an eerie glow!",
-        "You are engulfed in a nimbus of crackling magics!",
+        "You are dangerously contaminated with residual magic.",
+        "You are extremely contaminated with residual magic.",
+        "You are completely saturated with residual magic!"
     };
 
-    ASSERT(cont >= 0);
-    return contam_descriptions[min((size_t) cont,
-                                   ARRAYSZ(contam_descriptions) - 1)];
+    const static string terse_desc[] =
+    {
+        "lightly contaminated",
+        "dangerously contaminated",
+        "extremely contaminated",
+        "completely saturated"
+    };
+
+    const unsigned int lvl = you.magic_contamination / 1000;
+    ASSERT(lvl < ARRAYSZ(verbose_desc));
+
+    string msg = verbose ? verbose_desc[lvl] : terse_desc[lvl];
+
+    const int dmg = contam_max_damage();
+    if (show_damage && dmg > 0)
+        msg = make_stringf("%s (up to %d damage)", msg.c_str(), dmg);
+
+    return msg;
 }
 
 // Controlled is true if the player actively did something to cause
@@ -4288,19 +4656,28 @@ void contaminate_player(int change, bool controlled, bool msg)
     ASSERT(!crawl_state.game_is_arena());
 
     int old_amount = you.magic_contamination;
-    int old_level  = get_contamination_level();
-    bool was_glowing = player_severe_contamination();
+    int old_level  = you.magic_contamination / 1000;
+    bool was_glowing = player_harmful_contamination();
     int new_level  = 0;
 
+    if (change > 0)
+    {
+        const int mul = you.has_mutation(MUT_CONTAMINATION_SUSCEPTIBLE)
 #if TAG_MAJOR_VERSION == 34
-    if (change > 0 && player_equip_unrand(UNRAND_ETHERIC_CAGE))
-        change *= 2;
+                            || you.unrand_equipped(UNRAND_ETHERIC_CAGE)
 #endif
+                            ? 2 : 1;
 
-    you.magic_contamination = max(0, min(250000,
+        change *= mul;
+    }
+
+    if (change < 0)
+        change *= 1 + you.wearing_jewellery(AMU_DISSIPATION);
+
+    you.magic_contamination = max(0, min(3000,
                                          you.magic_contamination + change));
 
-    new_level = get_contamination_level();
+    new_level = you.magic_contamination / 1000;
 
     if (you.magic_contamination != old_amount)
         dprf("change: %d  radiation: %d", change, you.magic_contamination);
@@ -4309,28 +4686,29 @@ void contaminate_player(int change, bool controlled, bool msg)
     {
         if (msg)
         {
-            mprf(player_severe_contamination() ? MSGCH_WARN : MSGCH_PLAIN,
-                 "%s", describe_contamination(new_level).c_str());
+            mprf(player_harmful_contamination() ? MSGCH_WARN : MSGCH_PLAIN,
+                 "%s", describe_contamination(true, false).c_str());
         }
-        if (player_severe_contamination())
+        if (player_harmful_contamination())
             xom_is_stimulated(new_level * 25);
     }
     else if (msg && new_level < old_level)
     {
-        if (old_level == 1 && new_level == 0)
-            mpr("Your magical contamination has completely faded away.");
-        else if (player_severe_contamination() || was_glowing)
+        if (!player_harmful_contamination() && was_glowing)
         {
             mprf(MSGCH_RECOVERY,
-                 "You feel less contaminated with magical energies.");
+                 "Your magical contamination has faded to a safe level.");
         }
 
-        if (!player_severe_contamination() && was_glowing && you.invisible())
+        if (!player_harmful_contamination() && was_glowing && you.invisible())
         {
             mpr("You fade completely from view now that you are no longer "
                 "glowing from magical contamination.");
         }
     }
+
+    if (msg && old_amount > 0 && you.magic_contamination == 0)
+        mpr("Your magical contamination has completely faded away.");
 
     if (you.magic_contamination > 0)
         learned_something_new(HINT_GLOWING);
@@ -4339,13 +4717,18 @@ void contaminate_player(int change, bool controlled, bool msg)
     if (you_worship(GOD_ZIN))
     {
         // Whenever the glow status is first reached, give a warning message.
-        if (!was_glowing && player_severe_contamination())
+        if (!was_glowing && player_harmful_contamination())
             did_god_conduct(DID_CAUSE_GLOWING, 0, false);
         // If the player actively did something to increase glowing,
         // Zin is displeased.
         else if (controlled && change > 0 && was_glowing)
             did_god_conduct(DID_CAUSE_GLOWING, 1 + new_level, true);
     }
+
+    if (change > 0)
+        you.attribute[ATTR_LAST_CONTAM] = you.elapsed_time;
+
+    you.redraw_contam = true;
 }
 
 /**
@@ -4383,7 +4766,7 @@ bool confuse_player(int amount, bool quiet, bool force)
 
     if (you.duration[DUR_CONF] > old_value)
     {
-        you.check_awaken(500);
+        you.wake_up();
 
         if (!quiet)
         {
@@ -4398,13 +4781,6 @@ bool confuse_player(int amount, bool quiet, bool force)
     }
 
     return true;
-}
-
-void paralyse_player(string source)
-{
-    const int cur_para = you.duration[DUR_PARALYSIS] / BASELINE_DELAY;
-    const int dur = random_range(2, 5 + cur_para);
-    you.paralyse(nullptr, dur, source);
 }
 
 bool poison_player(int amount, string source, string source_aux, bool force)
@@ -4432,7 +4808,7 @@ bool poison_player(int amount, string source, string source_aux, bool force)
     const bool was_fatal = poison_is_lethal();
 
     if (player_res_poison() < 0)
-        amount *= 2;
+        amount = amount * 3 / 2;
 
     // TODO: support being poisoned by monsters wearing "harm (ha)
     if (you.extra_harm())
@@ -4540,12 +4916,7 @@ void handle_player_poison(int delay)
 
     const int decrease = you.duration[DUR_POISONING] - (int) new_dur;
 
-    // Transforming into a form with no metabolism merely suspends the poison
-    // but doesn't let your body get rid of it.
-    if (you.is_nonliving() || you.is_lifeless_undead())
-        return;
-
-    // Other sources of immunity (Zin, staff of Olgreb) let poison dissipate.
+    // Poison immunity means poison does no damage but dissipates.
     bool do_dmg = (player_res_poison() >= 3 ? false : true);
 
     int dmg = (you.duration[DUR_POISONING] / 1000)
@@ -4705,7 +5076,7 @@ bool miasma_player(actor *who, string source_aux)
 {
     ASSERT(!crawl_state.game_is_arena());
 
-    if (you.res_miasma() || you.duration[DUR_DEATHS_DOOR])
+    if (you.res_miasma())
         return false;
 
     if (you.duration[DUR_DIVINE_STAMINA] > 0)
@@ -4731,7 +5102,7 @@ bool sticky_flame_player(int intensity, int duration, string source, string sour
 {
     ASSERT(!crawl_state.game_is_arena());
 
-    if (player_res_sticky_flame() || duration <= 0 || you.duration[DUR_WATER_HOLD]
+    if (player_res_sticky_flame() || duration <= 0
         || feat_is_water(env.grid(you.pos())))
     {
         return false;
@@ -4760,7 +5131,7 @@ bool sticky_flame_player(int intensity, int duration, string source, string sour
     }
     else
     {
-        mprf(MSGCH_WARN, "You are covered in %sliquid fire!",
+        mprf(MSGCH_WARN, "You are covered in %sliquid fire! Move or burn!",
                          intensity_str.c_str());
     }
 
@@ -4781,10 +5152,13 @@ void dec_sticky_flame_player(int delay)
         return;
     }
 
-    mprf(MSGCH_WARN, "The liquid fire burns you!");
+    int base_damage = roll_dice(2, you.props[STICKY_FLAME_POWER_KEY].get_int());
+    int damage = resist_adjust_damage(&you, BEAM_FIRE, base_damage);
 
-    int damage = roll_dice(2, you.props[STICKY_FLAME_POWER_KEY].get_int());
-    damage = resist_adjust_damage(&you, BEAM_FIRE, damage);
+    mprf(MSGCH_WARN, "The liquid fire burns you%s%s",
+         damage > base_damage ? " terribly" : "",
+         damage < base_damage ? ". You resist." : "!");
+
     damage = div_rand_round(damage * delay, BASELINE_DELAY);
 
     you.expose_to_element(BEAM_STICKY_FLAME, 2);
@@ -4792,7 +5166,8 @@ void dec_sticky_flame_player(int delay)
     ouch(damage, KILLED_BY_BURNING);
 
     you.duration[DUR_STICKY_FLAME] =
-        max(0, you.duration[DUR_STICKY_FLAME] - delay);
+        max(0, you.duration[DUR_STICKY_FLAME]
+                    - (delay * (1 + you.wearing_jewellery(AMU_DISSIPATION))));
 
     if (you.duration[DUR_STICKY_FLAME == 0])
     {
@@ -4834,6 +5209,23 @@ void end_sticky_flame_player()
     you.props.erase(STICKY_FLAME_POWER_KEY);
 }
 
+void silence_player(int turns)
+{
+    ASSERT(!crawl_state.game_is_arena());
+
+    if (you.duration[DUR_SILENCE])
+        mpr("You feel your silence will last longer.");
+    else
+        mpr("An unnatural silence engulfs you.");
+
+    you.increase_duration(DUR_SILENCE, turns, 30);
+
+    invalidate_agrid();
+
+    if (you.beheld())
+        you.update_beholders();
+}
+
 bool slow_player(int turns)
 {
     ASSERT(!crawl_state.game_is_arena());
@@ -4857,9 +5249,9 @@ bool slow_player(int turns)
     else
     {
         if (you.duration[DUR_SLOW] == 0)
-            mpr("You feel yourself slow down.");
+            mprf(MSGCH_WARN, "You feel yourself slow down.");
         else
-            mpr("You feel as though you will be slow longer.");
+            mprf(MSGCH_WARN, "You feel as though you will be slow longer.");
 
         you.increase_duration(DUR_SLOW, turns, threshold);
         learned_something_new(HINT_YOU_ENCHANTED);
@@ -4872,6 +5264,8 @@ void dec_slow_player(int delay)
 {
     if (!you.duration[DUR_SLOW])
         return;
+
+    delay = delay * (1 + you.wearing_jewellery(AMU_DISSIPATION));
 
     if (you.duration[DUR_SLOW] > BASELINE_DELAY)
     {
@@ -4898,7 +5292,7 @@ void barb_player(int turns, int pow)
 {
     ASSERT(!crawl_state.game_is_arena());
 
-    if (turns <= 0 || pow <= 0)
+    if (turns <= 0 || pow <= 0 || you.is_insubstantial())
         return;
 
     const int max_turns = 12;
@@ -4917,6 +5311,46 @@ void barb_player(int turns, int pow)
         you.attribute[ATTR_BARBS_POW] =
             min(max_pow, you.attribute[ATTR_BARBS_POW]++);
     }
+}
+
+/**
+ * Increase the player's blindness duration.
+ *
+ * @param amount   The number of turns to increase blindness duration by.
+ */
+void blind_player(int amount, colour_t flavour_colour, bool quiet)
+{
+    ASSERT(!crawl_state.game_is_arena());
+
+    if (amount <= 0)
+        return;
+
+    const int current = you.duration[DUR_BLIND];
+    you.increase_duration(DUR_BLIND, amount, 50);
+
+    if (you.duration[DUR_BLIND] > current)
+    {
+        you.props[BLIND_COLOUR_KEY] = flavour_colour;
+        if (!quiet)
+        {
+            if (current > 0)
+                mpr("You are blinded for an even longer time.");
+            else
+                mpr("You are blinded!");
+        }
+        learned_something_new(HINT_YOU_ENCHANTED);
+        xom_is_stimulated((you.duration[DUR_BLIND] - current) / BASELINE_DELAY);
+    }
+}
+
+// Returns the percentage chance any attack or dodgeable beam will miss at a
+// given distance. (ie: 30%, 45%, 60%, 75%, 90%)
+int player_blind_miss_chance(int distance)
+{
+    if (you.duration[DUR_BLIND])
+        return min(90, 15 + (distance * 15));
+    else
+        return 0;
 }
 
 void dec_berserk_recovery_player(int delay)
@@ -4949,11 +5383,16 @@ bool haste_player(int turns, bool rageext)
         mpr("Your stasis prevents you from being hasted.");
         return false;
     }
+    else if (have_passive(passive_t::no_haste))
+    {
+        simple_god_message(" protects you from inadvertent hurry.");
+        return false;
+    }
 
-    // Cutting the nominal turns in half since hasted actions take half the
-    // usual delay.
-    turns = haste_div(turns);
-    const int threshold = 40;
+    // This used to be applying haste_div to turns versus a cap of 40, which
+    // was unncessarily opaque for actually hasting the player and capped
+    // lower than the intended quantity for haste sources.
+    const int threshold = 80;
 
     if (!you.duration[DUR_HASTE])
         mpr("You feel yourself speed up.");
@@ -5071,25 +5510,7 @@ void dec_frozen_ramparts(int delay)
     }
 }
 
-void reset_rampage_heal_duration()
-{
-    const int heal_dur = random_range(3, 6);
-    you.set_duration(DUR_RAMPAGE_HEAL, heal_dur);
-}
-
-void apply_rampage_heal()
-{
-    if (!you.has_mutation(MUT_ROLLPAGE))
-        return;
-
-    reset_rampage_heal_duration();
-
-    const int heal = you.props[RAMPAGE_HEAL_KEY].get_int();
-    if (heal < RAMPAGE_HEAL_MAX)
-        you.props[RAMPAGE_HEAL_KEY] = heal + 1;
-}
-
-bool invis_allowed(bool quiet, string *fail_reason, bool temp)
+bool invis_allowed(bool quiet, string *fail_reason, bool include_temp)
 {
     string msg;
     bool success = true;
@@ -5103,13 +5524,16 @@ bool invis_allowed(bool quiet, string *fail_reason, bool temp)
     {
         vector<string> sources;
 
-        if (temp && player_equip_unrand(UNRAND_EOS))
+        if (include_temp && you.unrand_equipped(UNRAND_EOS))
             sources.push_back("weapon");
 
-        if (temp && you.wearing_ego(EQ_ALL_ARMOUR, SPARM_LIGHT))
-            sources.push_back("orb");
+        if (include_temp && you.unrand_equipped(UNRAND_VAINGLORY))
+            sources.push_back("crown");
 
-        if (temp && you.props.exists(WU_JIAN_HEAVENLY_STORM_KEY)
+        if (include_temp && you.wearing_ego(OBJ_ARMOUR, SPARM_LIGHT))
+            sources.push_back("armour");
+
+        if (include_temp && you.props.exists(WU_JIAN_HEAVENLY_STORM_KEY)
             || you.religion == GOD_SHINING_ONE) // non-temp
         {
             sources.push_back("divine halo");
@@ -5125,7 +5549,7 @@ bool invis_allowed(bool quiet, string *fail_reason, bool temp)
             success = false;
         }
     }
-    else if (you.backlit(true, temp))
+    else if (you.backlit(true, include_temp))
     {
         msg = "You are backlit; invisibility will do you no good right now";
         if (quiet)
@@ -5226,6 +5650,11 @@ bool land_player(bool quiet)
     if (you.airborne())
         return false;
 
+    // XXX: If a flight item is removed while the player is in level transition,
+    //      (ie: before they've been properly placed on the map), don't crash.
+    if (!in_bounds(you.pos()))
+        return true;
+
     // Handle landing on (formerly) instakill terrain
     if (is_feat_dangerous(env.grid(you.pos())))
     {
@@ -5237,112 +5666,9 @@ bool land_player(bool quiet)
         mpr("You float gracefully downwards.");
 
     // Re-enter the terrain.
-    move_player_to_grid(you.pos(), false);
+    // Interrupt travel, but not other delays.
+    you.trigger_movement_effects(you.running ? MV_DEFAULT : MV_NO_TRAVEL_STOP);
     return true;
-}
-
-static void _end_water_hold()
-{
-    you.duration[DUR_WATER_HOLD] = 0;
-    you.props.erase(WATER_HOLDER_KEY);
-    you.props.erase(WATER_HOLD_SUBSTANCE_KEY);
-}
-
-static string _water_hold_substance()
-{
-    return you.props[WATER_HOLD_SUBSTANCE_KEY].get_string();
-}
-
-bool player::clear_far_engulf(bool force, bool moved)
-{
-    if (!you.duration[DUR_WATER_HOLD])
-        return false;
-
-    monster* const mons = monster_by_mid(you.props[WATER_HOLDER_KEY].get_int());
-    if (force || !mons || !mons->alive() || !adjacent(mons->pos(), you.pos()))
-    {
-        if (moved)
-        {
-            mprf("You slip free of the %s engulfing you.",
-                 _water_hold_substance().c_str());
-        }
-        else
-        {
-            mprf("The %s engulfing you falls away.",
-                 _water_hold_substance().c_str());
-        }
-
-        if (!you.res_water_drowning())
-            mpr("You gasp with relief as air once again reaches your lungs.");
-
-        _end_water_hold();
-        return true;
-    }
-    return false;
-}
-
-void handle_player_drowning(int delay)
-{
-    if (you.clear_far_engulf())
-        return;
-    if (you.res_water_drowning())
-    {
-        // Reset so damage doesn't ramp up while able to breathe
-        you.duration[DUR_WATER_HOLD] = 10;
-    }
-    else
-    {
-        you.duration[DUR_WATER_HOLD] += delay;
-        int dam =
-            div_rand_round((28 + stepdown((float)you.duration[DUR_WATER_HOLD], 28.0))
-                            * delay,
-                            BASELINE_DELAY * 10);
-        ouch(dam, KILLED_BY_WATER, you.props[WATER_HOLDER_KEY].get_int());
-        mprf(MSGCH_WARN, "Your lungs strain for air!");
-    }
-}
-
-int count_worn_ego(int which_ego)
-{
-    int result = 0;
-    for (int slot = EQ_MIN_ARMOUR; slot <= EQ_MAX_ARMOUR; ++slot)
-    {
-        if (you.equip[slot] != -1 && !you.melded[slot]
-            && get_armour_ego_type(you.inv[you.equip[slot]]) == which_ego)
-        {
-            result++;
-        }
-    }
-
-    return result;
-}
-
-static int _apply_descent_debt(int gold)
-{
-    if (gold < 0)
-    {
-        // This is necessary because shop purchases are made individually in an
-        // unintuitive (for players) order. Stacking debt is prevented elsewhere.
-        if (!you.props.exists(DESCENT_DEBT_KEY))
-            you.props[DESCENT_DEBT_KEY] = 0;
-        you.props[DESCENT_DEBT_KEY].get_int() -= gold;
-        return 0;
-    }
-
-    if (you.props.exists(DESCENT_DEBT_KEY))
-    {
-        int &debt = you.props[DESCENT_DEBT_KEY].get_int();
-        if (gold >= debt)
-        {
-            gold = gold - debt;
-            you.props.erase(DESCENT_DEBT_KEY);
-            return gold;
-        }
-        debt -= gold;
-        return 0;
-    }
-
-    return gold;
 }
 
 player::player()
@@ -5391,35 +5717,33 @@ player::player()
     max_magic_points = 0;
     mp_max_adj       = 0;
 
-    stat_loss.init(0);
+    check_hp_regen_attunement = false;
+    check_mp_regen_attunement = false;
+
     base_stats.init(0);
 
     max_level       = 1;
     hit_points_regeneration   = 0;
     magic_points_regeneration = 0;
     experience       = 0;
-    total_experience = 0;
     experience_level = 1;
     experience_pool  = 0;
     gold             = 0;
     zigs_completed   = 0;
     zig_max          = 0;
 
-    equip.init(-1);
-    melded.reset();
-    unrand_reacts.reset();
-    activated.reset();
     last_unequip = -1;
+    last_fired   = -1;
 
     symbol          = MONS_PLAYER;
     form            = transformation::none;
     default_form    = transformation::none;
-    active_talisman.clear();
+    cur_talisman    = -1;
 
     for (auto &item : inv)
         item.clear();
     runes.reset();
-    obtainable_runes = 15;
+    obtainable_runes = MAX_RUNES;
 
     gems_found.reset();
     gems_shattered.reset();
@@ -5435,7 +5759,6 @@ player::player()
     royal_jelly_dead = false;
     transform_uncancellable = false;
     fishtail = false;
-    vampire_alive = true;
 
     pet_target      = MHITNOT;
 
@@ -5459,7 +5782,9 @@ player::player()
     skill_menu_view = SKM_NONE;
 
     skill_cost_level = 1;
-    exp_available = 0;
+    skill_exp_available = 0;
+    skill_exp_spent = 0;
+    skill_points_available = 0;
 
     item_description.init(255);
     unique_items.init(UNIQ_NOT_EXISTS);
@@ -5473,8 +5798,7 @@ player::player()
 
     religion         = GOD_NO_GOD;
     jiyva_second_name.clear();
-    piety            = 0;
-    piety_hysteresis = 0;
+    raw_piety        = 0;
     gift_timeout     = 0;
     saved_good_god_piety = 0;
     previous_good_god = GOD_NO_GOD;
@@ -5493,6 +5817,7 @@ player::player()
     demonic_traits.clear();
     sacrifices.init(0);
     sacrifice_piety.init(0);
+    banes.init(0);
 
     magic_contamination = 0;
 
@@ -5501,7 +5826,6 @@ player::player()
     seen_misc.reset();
     seen_talisman.reset();
 
-    generated_misc.clear();
     octopus_king_rings = 0x00;
 
     normal_vision    = LOS_DEFAULT_RANGE;
@@ -5516,6 +5840,8 @@ player::player()
 
     trapped            = false;
     triggered_spectral = false;
+    newly_revealed_cells = 0;
+    took_instant_action = false;
 
     last_view_update = 0;
 
@@ -5543,15 +5869,15 @@ player::player()
     type_ids.init(false);
 
     banished_by.clear();
-    banished_power = 0;
 
     last_mid = 0;
+    last_item_uid = 0;
     last_cast_spell = SPELL_NO_SPELL;
 
     // Non-saved UI state:
-    prev_targ        = MHITNOT;
-    prev_grd_targ.reset();
+    prev_targ        = MID_NOBODY;
     divine_exegesis  = false;
+    chaos_eisegesis  = false;
 
     travel_x         = 0;
     travel_y         = 0;
@@ -5575,6 +5901,8 @@ player::player()
     // Volatile (same-turn) state:
     turn_is_over     = false;
     banished         = false;
+    doing_monster_catchup = false;
+    shouted_pos.reset();
 
     wield_change         = false;
     gear_change          = false;
@@ -5584,16 +5912,25 @@ player::player()
     redraw_hit_points    = false;
     redraw_magic_points  = false;
     redraw_stats.init(false);
+    redraw_doom          = false;
+    redraw_contam        = false;
     redraw_experience    = false;
     redraw_armour_class  = false;
     redraw_evasion       = false;
     redraw_title         = false;
 
     flash_colour        = BLACK;
+    flash_alpha         = 0;
     flash_where         = nullptr;
 
     time_taken          = 0;
     shield_blocks       = 0;
+    reprisals.clear();
+    whirlwind_targets.clear();
+    triggers_done.init(0);
+    attempted_attack    = false;
+    did_east_wind       = 0;
+    explore_estimate    = 0;
 
     abyss_speed         = 0;
     game_seed           = 0;
@@ -5607,6 +5944,13 @@ player::player()
     transit_stair       = DNGN_UNSEEN;
     entering_level      = false;
 
+    zot_orb_monster_known = false;
+
+    wind_category_weight.init(0);
+    wind_category_inc.init(false);
+    prevailing_wind = -1;
+    gave_wind_change_warning = false;
+
     reset_escaped_death();
     on_current_level    = true;
     seen_portals        = 0;
@@ -5616,7 +5960,12 @@ player::player()
     prev_save_version.clear();
 
     clear_constricted();
-    constricting = 0;
+    constricting = nullptr;
+
+    clear_deferred_move();
+
+    for (int i = 0; i < 27; ++i)
+        xp_by_form[i].init(0);
 
     // Protected fields:
     clear_place_info();
@@ -5629,11 +5978,11 @@ void player::init_skills()
     train.init(TRAINING_DISABLED);
     train_alt.init(TRAINING_DISABLED);
     training.init(0);
-    can_currently_train.reset();
     skill_points.init(0);
     skill_order.init(MAX_SKILL_ORDER);
     skill_manual_points.init(0);
     training_targets.init(0);
+    base_training_targets.init(0);
     exercises.clear();
     exercises_all.clear();
 }
@@ -5747,11 +6096,49 @@ bool player::airborne() const
         || get_form()->enables_flight();
 }
 
-bool player::rampaging() const
+int player::rampaging() const
 {
-    return player_equip_unrand(UNRAND_SEVEN_LEAGUE_BOOTS)
-            || you.has_mutation(MUT_ROLLPAGE)
-            || actor::rampaging();
+    int rampage = 0;
+    rampage += actor::rampaging();
+
+    if (you.has_mutation(MUT_STAMPEDE))
+        rampage++;
+
+    if (you.form == transformation::spider)
+        rampage++;
+
+    if (you.duration[DUR_EXECUTION])
+        rampage++;
+
+    if (you.attribute[ATTR_XOM_BLESSING] == XOM_BLESSING_SPELLSTRIDE)
+        rampage++;
+
+    rampage = min(3, rampage);
+
+    if (you.unrand_equipped(UNRAND_SEVEN_LEAGUE_BOOTS)
+        || you.duration[DUR_RAMPAGE_MAX])
+    {
+        rampage = get_los_radius();
+    }
+
+    return rampage;
+}
+
+int player::shield_block_limit() const
+{
+    int bonus_blocks = 0;
+
+    if (you.unrand_equipped(UNRAND_FIVE_VIRTUES)
+        && five_virtues_sh_score() >= 3)
+    {
+        bonus_blocks++;
+    }
+
+    const item_def *sh = you.shield();
+
+    if (!sh)
+        return 1 + bonus_blocks;
+    return ::shield_block_limit(*sh) + bonus_blocks;
 }
 
 bool player::is_banished() const
@@ -5770,12 +6157,12 @@ bool player::is_sufficiently_rested(bool starting) const
                                 static_cast<int>(activity_interrupt::full_hp)];
     const bool mp_interrupts = Options.activity_interrupts["rest"][
                                 static_cast<int>(activity_interrupt::full_mp)];
-    const bool can_freely_move = you.is_motile() && !you.duration[DUR_BARBS];
+    const bool can_freely_move = !you.cannot_move() && !you.duration[DUR_BARBS];
 
     return (!player_regenerates_hp()
                 || _should_stop_resting(hp, hp_max, !starting)
                 || !hp_interrupts)
-        && (!player_regenerates_mp()
+        && (!player_regenerates_mp() || Options.rest_wait_ignore_mp
                 || _should_stop_resting(magic_points, max_magic_points, !starting)
                 || !mp_interrupts)
         && (can_freely_move || !hp_interrupts);
@@ -5783,7 +6170,7 @@ bool player::is_sufficiently_rested(bool starting) const
 
 bool player::in_water() const
 {
-    return ground_level() && !you.can_water_walk() && feat_is_water(env.grid(pos()));
+    return !airborne() && !you.can_water_walk() && feat_is_water(env.grid(pos()));
 }
 
 bool player::in_liquid() const
@@ -5816,18 +6203,30 @@ bool player::has_spell(spell_type spell) const
     return find(begin(spells), end(spells), spell) != end(spells);
 }
 
+bool player::has_any_spells() const
+{
+    for (int i = 0; i < MAX_KNOWN_SPELLS; ++i)
+        if (spells[i] != SPELL_NO_SPELL)
+            return true;
+
+    return false;
+}
+
 bool player::cannot_speak() const
 {
-    if (silenced(pos()))
+    if (you.is_silenced())
         return true;
 
     if (paralysed() || petrified()) // we allow talking during sleep ;)
         return true;
 
     // No transform that prevents the player from speaking yet.
-    // ... yet setting this would prevent saccing junk and similar activities
-    // for no good reason.
     return false;
+}
+
+FixedBitVector<NUM_SPELLS> *player::current_hidden_spells()
+{
+    return divine_exegesis ? &hidden_exegesis_spells : &hidden_spells;
 }
 
 /**
@@ -5854,7 +6253,7 @@ int player::shout_volume() const
 {
     const int base_noise = 12 + get_form()->shout_volume_modifier;
 
-    return base_noise + 2 * (get_mutation_level(MUT_SCREAM));
+    return base_noise + 4 * (get_mutation_level(MUT_SCREAM));
 }
 
 void player::god_conduct(conduct_type thing_done, int level)
@@ -5862,8 +6261,7 @@ void player::god_conduct(conduct_type thing_done, int level)
     ::did_god_conduct(thing_done, level);
 }
 
-void player::banish(const actor* /*agent*/, const string &who, const int power,
-                    bool force)
+void player::banish(const actor* /*agent*/, const string &who, bool force)
 {
     ASSERT(!crawl_state.game_is_arena());
     if (brdepth[BRANCH_ABYSS] == -1)
@@ -5872,14 +6270,14 @@ void player::banish(const actor* /*agent*/, const string &who, const int power,
     if (player_in_branch(BRANCH_ARENA))
     {
         simple_god_message(" prevents your banishment from the Arena!",
-                           GOD_OKAWARU);
+                           false, GOD_OKAWARU);
         return;
     }
 
     if (you.duration[DUR_BEOGH_DIVINE_CHALLENGE])
     {
         simple_god_message(" refuses to let the Abyss claim you during a challenge!",
-                           GOD_BEOGH);
+                           false, GOD_BEOGH);
 
         return;
     }
@@ -5899,7 +6297,6 @@ void player::banish(const actor* /*agent*/, const string &who, const int power,
 
     banished    = true;
     banished_by = who;
-    banished_power = power;
 }
 
 /*
@@ -5945,6 +6342,11 @@ int player::get_noise_perception(bool adjusted) const
     return BAR_MAX;
 }
 
+bool player::can_be_paralysed() const
+{
+    return !stasis() && !duration[DUR_STUN_IMMUNITY];
+}
+
 bool player::paralysed() const
 {
     return duration[DUR_PARALYSIS];
@@ -5952,12 +6354,35 @@ bool player::paralysed() const
 
 bool player::cannot_act() const
 {
+    return asleep() || paralysed() || petrified()
+            || you.duration[DUR_VEXED]
+            || you.duration[DUR_DAZED];
+}
+
+bool player::helpless() const
+{
     return asleep() || paralysed() || petrified();
 }
 
 bool player::confused() const
 {
     return duration[DUR_CONF];
+}
+
+bool player::is_silenced() const
+{
+    return silenced(you.pos())
+            || you.duration[DUR_FLOODED];
+}
+
+const char* player_silenced_reason()
+{
+    if (silenced(you.pos()))
+        return "silenced";
+    else if (you.duration[DUR_FLOODED])
+        return "unable to breathe";
+    else
+        return "";
 }
 
 bool player::caught() const
@@ -5979,24 +6404,7 @@ bool player::liquefied_ground() const
 {
     return liquefied(pos())
            && you.species != SP_GREY_DRACONIAN
-           && ground_level() && !is_insubstantial();
-}
-
-/**
- * Returns whether the player currently has any kind of shield.
- *
- * XXX: why does this function exist?
- */
-bool player::shielded() const
-{
-    return shield()
-           || duration[DUR_DIVINE_SHIELD]
-           || get_mutation_level(MUT_LARGE_BONE_PLATES) > 0
-           || qazlal_sh_boost() > 0
-           || you.wearing(EQ_AMULET, AMU_REFLECTION)
-           || you.scan_artefacts(ARTP_SHIELDING)
-           || (get_mutation_level(MUT_CONDENSATION_SHIELD)
-                && !you.duration[DUR_ICEMAIL_DEPLETED]);
+           && !airborne() && !is_insubstantial();
 }
 
 int player::shield_bonus() const
@@ -6013,24 +6421,45 @@ int player::shield_bypass_ability(int tohit) const
     return 15 + tohit / 2;
 }
 
+bool player::divinely_shielded() const
+{
+    return duration[DUR_DIVINE_SHIELD];
+}
+
 void player::shield_block_succeeded(actor *attacker)
 {
     actor::shield_block_succeeded(attacker);
 
-    shield_blocks++;
+    if (divinely_shielded())
+    {
+        if (--duration[DUR_DIVINE_SHIELD] <= 0)
+        {
+            mprf(MSGCH_DURATION, "Your divine shield fades away.");
+            duration[DUR_DIVINE_SHIELD] = 0;
+        }
+    }
+    else
+        shield_blocks++;
+
     practise_shield_block();
-    if (is_shield(shield()))
-        count_action(CACT_BLOCK, shield()->sub_type);
+    item_def* sh = shield();
+    if (sh)
+        count_action(CACT_BLOCK, sh->sub_type);
     else
         count_action(CACT_BLOCK, -1, BLOCK_OTHER); // non-shield block
 }
 
-bool player::missile_repulsion() const
+int player::missile_repulsion() const
 {
-    return get_mutation_level(MUT_DISTORTION_FIELD) == 3
-        || you.wearing_ego(EQ_ALL_ARMOUR, SPARM_REPULSION)
+    if (get_mutation_level(MUT_DISTORTION_FIELD) == 3
+        || you.wearing_ego(OBJ_ARMOUR, SPARM_REPULSION)
         || scan_artefacts(ARTP_RMSL)
-        || have_passive(passive_t::upgraded_storm_shield);
+        || have_passive(passive_t::upgraded_storm_shield))
+    {
+        return REPEL_MISSILES_EV_BONUS;
+    }
+
+    return 0;
 }
 
 /**
@@ -6043,14 +6472,18 @@ bool player::missile_repulsion() const
  * @return  The player's body armour's PARM_EVASION, if any, taking into account
  *          the sturdy frame mutation that reduces encumbrance.
  */
-int player::unadjusted_body_armour_penalty() const
+int player::unadjusted_body_armour_penalty(bool archery) const
 {
-    const item_def *body_armour = slot_item(EQ_BODY_ARMOUR, false);
+    const item_def *body_armour = you.body_armour();
     if (!body_armour)
         return 0;
 
+    // Crab form can "double" the ego.
+    int rfactor = archery ? pow(3, you.wearing_ego(OBJ_ARMOUR, SPARM_ARCHERY))
+                : 1;
+
     // PARM_EVASION is always less than or equal to 0
-    return max(0, -property(*body_armour, PARM_EVASION) / 10
+    return max(0, -property(*body_armour, PARM_EVASION) / 10 / rfactor
                   - get_mutation_level(MUT_STURDY_FRAME) * 2);
 }
 
@@ -6061,12 +6494,14 @@ int player::unadjusted_body_armour_penalty() const
  * @return          A penalty to EV based quadratically on body armour
  *                  encumbrance.
  */
-int player::adjusted_body_armour_penalty(int scale) const
+int player::adjusted_body_armour_penalty(int scale, bool archery,
+                                         bool include_temp) const
 {
-    const int base_ev_penalty = unadjusted_body_armour_penalty();
+    const int base_ev_penalty = unadjusted_body_armour_penalty(archery);
 
     // New formula for effect of str on aevp: (2/5) * evp^2 / (str+3)
-    return 2 * base_ev_penalty * base_ev_penalty * (450 - skill(SK_ARMOUR, 10))
+    return 2 * base_ev_penalty * base_ev_penalty
+           * (450 - skill(SK_ARMOUR, 10, false, include_temp))
            * scale / (5 * (strength() + 3)) / 450;
 }
 
@@ -6076,7 +6511,7 @@ int player::adjusted_body_armour_penalty(int scale) const
  * @param scale     A scale to multiply the result by, to avoid precision loss.
  * @return          A penalty to EV based on shield weight.
  */
-int player::adjusted_shield_penalty(int scale) const
+int player::adjusted_shield_penalty(int scale, bool include_temp) const
 {
     const item_def *shield_l = shield();
     if (!shield_l)
@@ -6084,7 +6519,7 @@ int player::adjusted_shield_penalty(int scale) const
 
     const int base_shield_penalty = -property(*shield_l, PARM_EVASION) / 10;
     return 2 * base_shield_penalty * base_shield_penalty
-           * (270 - skill(SK_SHIELDS, 10)) * scale
+           * (270 - skill(SK_SHIELDS, 10, false, include_temp)) * scale
            / (25 + 5 * strength()) / 270;
 }
 
@@ -6093,15 +6528,15 @@ int player::adjusted_shield_penalty(int scale) const
  *
  * @param scale a scale factor to multiply by.
  * @param real whether to return the real value, or modified value.
- * @param temp whether to include modification by other temporary factors (e.g. heroism)
+ * @param include_temp whether to include modification by other temporary factors (e.g. heroism)
  */
-int player::skill(skill_type sk, int scale, bool real, bool temp) const
+int player::skill(skill_type sk, int scale, bool real, bool include_temp) const
 {
     // If you add another enhancement/reduction, be sure to change
     // SkillMenuSwitch::get_help() to reflect that
 
     // wizard racechange, or upgraded old save
-    if (is_useless_skill(sk))
+    if (is_useless_skill(sk, false))
         return 0;
 
     // skills[sk] might not be updated yet if this is in the middle of
@@ -6118,7 +6553,7 @@ int player::skill(skill_type sk, int scale, bool real, bool temp) const
     if (real)
         return level;
 
-    if (player_equip_unrand(UNRAND_HERMITS_PENDANT))
+    if (you.unrand_equipped(UNRAND_HERMITS_PENDANT))
     {
         if (sk == SK_INVOCATIONS)
             return 14 * scale;
@@ -6128,17 +6563,63 @@ int player::skill(skill_type sk, int scale, bool real, bool temp) const
 
     if (penance[GOD_ASHENZARI])
     {
-        if (temp)
+        if (include_temp)
             level = max(level - 4 * scale, level / 2);
     }
     else if (ash_has_skill_boost(sk))
             level = ash_skill_boost(sk, scale);
 
-    if (player_equip_unrand(UNRAND_CHARLATANS_ORB) && sk == SK_EVOCATIONS)
-        level = div_rand_round(level * 3, 2);
+    if (you.unrand_equipped(UNRAND_CHARLATANS_ORB) && sk != SK_EVOCATIONS)
+        level += skill(SK_EVOCATIONS, 10, true, false) * scale / 50;
 
-    if (temp && duration[DUR_HEROISM] && sk <= SK_LAST_MUNDANE)
-        level = min(level + 5 * scale, MAX_SKILL_LEVEL * scale);
+    if (include_temp && duration[DUR_HEROISM] && sk <= SK_LAST_MUNDANE)
+        level += 5 * scale;
+
+    if (you.form == transformation::walking_scroll
+        && sk >= SK_FIRST_MAGIC_SCHOOL && sk <= SK_LAST_MAGIC)
+    {
+        level += walking_scroll_skill_bonus(scale);
+    }
+
+    if (you.form == transformation::jademantle)
+    {
+        switch (sk)
+        {
+            case SK_ALCHEMY:
+            case SK_NECROMANCY:
+            case SK_SUMMONINGS:
+            case SK_CONJURATIONS:
+            case SK_FORGECRAFT:
+            case SK_TRANSLOCATIONS:
+            case SK_HEXES:
+                level = level * 2 / 3;
+                break;
+
+            case SK_FIRE_MAGIC:
+            case SK_ICE_MAGIC:
+            case SK_EARTH_MAGIC:
+            case SK_AIR_MAGIC:
+               level = level + (get_form()->get_skill_bonus() * scale / 10);
+               break;
+
+            default:
+                break;
+        }
+    }
+
+    if (include_temp && skill_has_dilettante_penalty(sk))
+    {
+        if (sk <= SK_LAST_WEAPON || sk ==  SK_UNARMED_COMBAT)
+            level = level / 2;
+        else
+            level = level * 3 / 4;
+    }
+
+    if (sk == SK_SHAPESHIFTING)
+        level += you.wearing_jewellery(AMU_WILDSHAPE) * 5 * scale;
+
+    if (level > MAX_SKILL_LEVEL * scale)
+        level = MAX_SKILL_LEVEL * scale;
 
     return level;
 }
@@ -6176,6 +6657,13 @@ int sanguine_armour_bonus()
     return 300 + mut_lev * 300;
 }
 
+int stone_body_armour_bonus()
+{
+    // max 20
+    return 200 + 100 * you.experience_level * 2 / 5
+               + 100 * max(0, you.experience_level - 7) * 2 / 5;
+}
+
 /**
  * How much AC does the player get from an unenchanted version of the given
  * armour?
@@ -6183,25 +6671,28 @@ int sanguine_armour_bonus()
  * @param armour    The armour in question.
  * @param scale     A value to multiply the result by. (Used to avoid integer
  *                  rounding.)
+ * @param include_form    Whether to include modifiers to base AC from the
+ *                        player's current form.
  * @return          The AC from that armour, including armour skill, mutations
  *                  & divine blessings, but not enchantments or egos.
  */
-int player::base_ac_from(const item_def &armour, int scale) const
+int player::base_ac_from(const item_def &armour, int scale, bool include_form) const
 {
     const int base = property(armour, PARM_AC) * scale;
 
     // [ds] effectively: ac_value * (22 + Arm) / 22, where Arm = Armour Skill.
     const int AC = base * (440 + skill(SK_ARMOUR, 20)) / 440;
 
-    // The deformed don't fit into body armour very well.
-    // (This includes nagas and armataurs.)
-    if (get_armour_slot(armour) != EQ_BODY_ARMOUR)
+    // Only body armour can have additional penalties from mutations or forms.
+    if (get_armour_slot(armour) != SLOT_BODY_ARMOUR)
         return AC;
 
-    int penalty = get_form()->get_base_ac_penalty(base);
+    int mult = include_form ? get_form()->get_body_ac_mult() : 0;
     if (get_mutation_level(MUT_DEFORMED) || get_mutation_level(MUT_PSEUDOPODS))
-        penalty += base / 2; // Should we double this if you have both?
-    return max(0, AC - penalty);
+        mult = ((mult + 100) * 6 / 10) - 100; // Should we double this if you have both?
+    const int mod = AC * mult / 100;
+
+    return max(0, AC + mod);
 }
 
 /**
@@ -6209,32 +6700,19 @@ int player::base_ac_from(const item_def &armour, int scale) const
  *
  * Does not account for any real mutations, such as scales or thick skin, that
  * you may have as a result of your species.
- * @param temp Whether to account for transformations.
+ * @param include_temp Whether to account for transformations.
  * @returns how much AC you are getting from your species "fake mutations" * 100
  */
-int player::racial_ac(bool temp) const
+int player::racial_ac(bool include_temp) const
 {
-    // drac scales suppressed in all serious forms, except dragon
-    if (species::is_draconian(species)
-        && (!player_is_shapechanged() || form == transformation::dragon
-            || !temp))
-    {
-        int AC = 400 + 100 * experience_level / 3;  // max 13
-        if (species == SP_GREY_DRACONIAN) // no breath
-            AC += 500;
-        return AC;
-    }
+    const bool suppress = include_temp && (form_changes_anatomy() || form_changes_substance());
 
-    if (!(player_is_shapechanged() && temp))
-    {
-        if (species == SP_NAGA)
-            return 100 * experience_level / 3;              // max 9
-        else if (species == SP_GARGOYLE)
-        {
-            return 200 + 100 * experience_level * 2 / 5     // max 20
-                       + 100 * max(0, experience_level - 7) * 2 / 5;
-        }
-    }
+    // drac scales suppressed in all serious forms, except dragon
+    if (species::is_draconian(species) && (!suppress || form == transformation::dragon))
+        return 400 + 100 * experience_level / 3;  // max 13
+
+    if (species == SP_NAGA && !suppress)
+        return 100 * experience_level / 3; // max 9
 
     return 0;
 }
@@ -6253,8 +6731,7 @@ class mutation_ac_changes{
          */
         int get_ac_change_for_mutation(){
             int ac_change = 0;
-
-            int mutation_level = you.get_mutation_level(mut, mutation_activation_threshold);
+            const int mutation_level = you.get_mutation_level(mut);
 
             switch (mutation_level){
                 case 0:
@@ -6271,18 +6748,13 @@ class mutation_ac_changes{
             return ac_change * 100;
         }
 
-        mutation_ac_changes(mutation_type mut_aug,
-                            mutation_activity_type mutation_activation_threshold_aug,
-                            vector<int> ac_changes_aug)
-        : mut (mut_aug),
-          mutation_activation_threshold (mutation_activation_threshold_aug),
-          ac_changes (ac_changes_aug)
+        mutation_ac_changes(mutation_type mut_aug, vector<int> ac_changes_aug)
+        : mut (mut_aug), ac_changes (ac_changes_aug)
         {
         }
 
     private:
         mutation_type mut;
-        mutation_activity_type mutation_activation_threshold;
         vector<int> ac_changes;
 };
 
@@ -6292,20 +6764,19 @@ const vector<int> ONE_TWO_THREE  = {1,2,3};
 const vector<int> TWO_THREE_FOUR = {2,3,4};
 
 vector<mutation_ac_changes> all_mutation_ac_changes = {
-     mutation_ac_changes(MUT_GELATINOUS_BODY,        mutation_activity_type::PARTIAL, ONE_TWO_THREE)
-    ,mutation_ac_changes(MUT_TOUGH_SKIN,             mutation_activity_type::PARTIAL, ONE_TWO_THREE)
-    ,mutation_ac_changes(MUT_SHAGGY_FUR,             mutation_activity_type::PARTIAL, ONE_TWO_THREE)
-    ,mutation_ac_changes(MUT_PHYSICAL_VULNERABILITY, mutation_activity_type::PARTIAL, {-5,-10,-15})
-    // Scale mutations are more easily disabled (forms etc.). This appears to be for flavour reasons.
-    // Preserved behaviour from before mutation ac was turned to data.
-    ,mutation_ac_changes(MUT_IRIDESCENT_SCALES,      mutation_activity_type::FULL,    {2, 4, 6})
-    ,mutation_ac_changes(MUT_RUGGED_BROWN_SCALES,    mutation_activity_type::FULL,    ONE_TWO_THREE)
-    ,mutation_ac_changes(MUT_ICY_BLUE_SCALES,        mutation_activity_type::FULL,    TWO_THREE_FOUR)
-    ,mutation_ac_changes(MUT_MOLTEN_SCALES,          mutation_activity_type::FULL,    TWO_THREE_FOUR)
-    ,mutation_ac_changes(MUT_SLIMY_GREEN_SCALES,     mutation_activity_type::FULL,    TWO_THREE_FOUR)
-    ,mutation_ac_changes(MUT_THIN_METALLIC_SCALES,   mutation_activity_type::FULL,    TWO_THREE_FOUR)
-    ,mutation_ac_changes(MUT_YELLOW_SCALES,          mutation_activity_type::FULL,    TWO_THREE_FOUR)
-    ,mutation_ac_changes(MUT_SHARP_SCALES,           mutation_activity_type::FULL,    ONE_TWO_THREE)
+     mutation_ac_changes(MUT_GELATINOUS_BODY,           ONE_TWO_THREE)
+    ,mutation_ac_changes(MUT_TOUGH_SKIN,                ONE_TWO_THREE)
+    ,mutation_ac_changes(MUT_SHAGGY_FUR,                ONE_TWO_THREE)
+    ,mutation_ac_changes(MUT_PHYSICAL_VULNERABILITY,    {-5,-10,-15})
+    ,mutation_ac_changes(MUT_IRIDESCENT_SCALES,         {2, 4, 6})
+    ,mutation_ac_changes(MUT_RUGGED_BROWN_SCALES,       ONE_TWO_THREE)
+    ,mutation_ac_changes(MUT_ICY_BLUE_SCALES,           TWO_THREE_FOUR)
+    ,mutation_ac_changes(MUT_MOLTEN_SCALES,             TWO_THREE_FOUR)
+    ,mutation_ac_changes(MUT_SLIMY_GREEN_SCALES,        TWO_THREE_FOUR)
+    ,mutation_ac_changes(MUT_THIN_METALLIC_SCALES,      TWO_THREE_FOUR)
+    ,mutation_ac_changes(MUT_YELLOW_SCALES,             TWO_THREE_FOUR)
+    ,mutation_ac_changes(MUT_SHARP_SCALES,              ONE_TWO_THREE)
+    ,mutation_ac_changes(MUT_IRON_FUSED_SCALES,         {5, 5, 5})
 };
 
 /**
@@ -6329,115 +6800,12 @@ int player::ac_changes_from_mutations() const
         AC += it->get_ac_change_for_mutation();
     }
 
+    if (you.has_mutation(MUT_STONE_BODY))
+        AC += stone_body_armour_bonus();
+
     return AC;
 }
 
-/**
- * Get a vector with the items of armour the player is wearing.
- *
- * @return  A vector of non-null pointers to all armour the player has equipped.
- */
-vector<const item_def *> player::get_armour_items() const
-{
-    vector<const item_def *> armour_items;
-
-    for (int eq = EQ_MIN_ARMOUR; eq <= EQ_MAX_ARMOUR; ++eq)
-    {
-        item_def *it = slot_item(static_cast<equipment_type>(eq));
-        if (it && it->base_type == OBJ_ARMOUR)
-            armour_items.push_back(it);
-    }
-
-    return armour_items;
-}
-
-/**
- * Get a vector with the items of armour the player would be wearing
- * if they put on a specific piece of armour
- *
- * @param   The item which the player would be wearing in this theoretical
- *          situation.
- * @return  A vector of non-null pointers to all armour the player would have
- *          equipped.
- */
-vector<const item_def *> player::get_armour_items_one_sub(const item_def& sub) const
-{
-    vector<const item_def *> armour_items = get_armour_items_one_removal(sub);
-
-    armour_items.push_back(&sub);
-
-    return armour_items;
-}
-
-/**
- * Get a vector with the items of armour the player would be wearing
- * if they removed a specific piece of armour
- *
- * @param   The item which the player would be remove in this theoretical
- *          situation.
- * @return  A vector of non-null pointers to all armour the player would have
- *          equipped after removing the item passed in.
- */
-vector<const item_def *> player::get_armour_items_one_removal(const item_def& remove) const
-{
-    vector<const item_def *> armour_items;
-
-    for (int eq = EQ_MIN_ARMOUR; eq <= EQ_MAX_ARMOUR; ++eq)
-    {
-        if (get_armour_slot(remove) == eq)
-            continue;
-
-        if (!slot_item(static_cast<equipment_type>(eq)))
-            continue;
-
-        armour_items.push_back(&inv[equip[eq]]);
-
-    }
-
-    return armour_items;
-}
-
-/**
- * Get the players "base" ac, assuming they are wearing a particular set of
- * armour items (which isn't necessarily the set of armour items they are
- * currently wearing.)
- *
- * @param   A scale by which the player's base AC is multiplied.
- * @param   A list of items to assume the player is wearing.
- * @return  The player's AC, multiplied by the given scale.
- */
-int player::base_ac_with_specific_items(int scale,
-                            vector<const item_def *> armour_items) const
-{
-    int AC = 0;
-
-    for (auto item : armour_items)
-    {
-        // Shields give SH instead of AC
-        if (get_armour_slot(*item) != EQ_OFFHAND)
-        {
-            AC += base_ac_from(*item, 100);
-            AC += item->plus * 100;
-        }
-
-        if (get_armour_ego_type(*item) == SPARM_PROTECTION)
-            AC += 300;
-    }
-
-    AC += wearing(EQ_RINGS_PLUS, RING_PROTECTION) * 100;
-
-    //XXX: This doesn't take into account armour_items, so an unrand shield
-    //     with +AC would have a buggy display.
-    AC += scan_artefacts(ARTP_AC) * 100;
-
-    AC += get_form()->get_ac_bonus();
-
-    AC += racial_ac(true);
-
-    AC += ac_changes_from_mutations();
-
-    return AC * scale / 100;
-}
 /**
  * The player's "base" armour class, before transitory buffs are applied.
  *
@@ -6449,19 +6817,39 @@ int player::base_ac_with_specific_items(int scale,
  */
 int player::base_ac(int scale) const
 {
-    vector<const item_def *> armour_items = get_armour_items();
+    int AC = 0;
 
-    return base_ac_with_specific_items(scale, armour_items);
-}
+    for (const player_equip_entry& entry : equipment.items)
+    {
+        if (entry.melded || entry.is_overflow)
+            continue;
 
-int player::armour_class() const
-{
-    return div_rand_round(armour_class_scaled(100), 100);
-}
+        const item_def& item = entry.get_item();
+        if (item.base_type != OBJ_ARMOUR)
+            continue;
 
-int player::armour_class_scaled(int scale) const
-{
-    return armour_class_with_specific_items(scale, get_armour_items());
+        // Shield plusses are for SH, not AC.
+        if (get_armour_slot(item) != SLOT_OFFHAND)
+        {
+            AC += base_ac_from(item, 100);
+            AC += item.plus * 100;
+        }
+
+        if (item.brand == SPARM_PROTECTION)
+            AC += 300;
+    }
+
+    AC += wearing_jewellery(RING_PROTECTION) * 100;
+
+    AC += scan_artefacts(ARTP_AC) * 100;
+
+    AC += get_form()->get_ac_bonus();
+
+    AC += racial_ac(true);
+
+    AC += ac_changes_from_mutations();
+
+    return AC * scale / 100;
 }
 
 int player::corrosion_amount() const
@@ -6489,19 +6877,23 @@ static int _meek_bonus()
     return min(max(0, (scale_top - you.hp) / hp_per_ac), max_ac);
 }
 
-int player::armour_class_with_specific_items(int scale,
-                                 vector<const item_def *> items) const
+int player::armour_class() const
 {
-    int AC = base_ac_with_specific_items(100, items);
+    return div_rand_round(armour_class_scaled(100), 100);
+}
+
+int player::armour_class_scaled(int scale) const
+{
+    int AC = base_ac(100);
 
     if (duration[DUR_ICY_ARMOUR])
-    {
-        AC += max(0, 500 + you.props[ICY_ARMOUR_KEY].get_int() * 8
-                     - unadjusted_body_armour_penalty() * 50);
-    }
+        AC += ice_armour_ac(you.props[ICY_ARMOUR_KEY].get_int());
 
     if (has_mutation(MUT_ICEMAIL))
         AC += 100 * player_icemail_armour_class();
+
+    if (has_mutation(MUT_TRICKSTER))
+        AC += trickster_bonus();
 
     if (duration[DUR_FIERY_ARMOUR])
         AC += 700;
@@ -6512,18 +6904,21 @@ int player::armour_class_with_specific_items(int scale,
     if (duration[DUR_SPWPN_PROTECTION])
     {
         AC += 700;
-        if (player_equip_unrand(UNRAND_MEEK))
+        if (you.unrand_equipped(UNRAND_MEEK))
             AC += _meek_bonus() * 100;
     }
 
-    if (you.wearing_ego(EQ_GIZMO, SPGIZMO_PARRYREV))
+    if (you.wearing_ego(OBJ_GIZMOS, SPGIZMO_REVGUARD))
     {
         const static int rev_bonus[] = {0, 200, 400, 500};
         AC += rev_bonus[you.rev_tier()];
     }
 
     if (you.props.exists(PASSWALL_ARMOUR_KEY))
-        AC += you.props[PASSWALL_ARMOUR_KEY].get_int() * 100;
+        AC += you.props[PASSWALL_ARMOUR_KEY].get_int();
+
+    if (you.duration[DUR_PHALANX_BARRIER])
+        AC += you.props[PHALANX_BARRIER_POWER_KEY].get_int();
 
     AC -= 100 * corrosion_amount();
 
@@ -6535,10 +6930,23 @@ int player::armour_class_with_specific_items(int scale,
 void player::refresh_rampage_hints()
 {
     rampage_hints.clear();
-    if (you.rampaging())
-        for (coord_def delta : Compass)
-            if ((delta.x || delta.y) && get_rampage_target(delta))
-                you.rampage_hints.insert(you.pos() + delta);
+    const int rampage = you.rampaging();
+    if (!rampage)
+        return;
+
+    for (coord_def delta : Compass)
+    {
+        if (!(delta.x || delta.y))
+            continue;
+
+        const monster* target = get_rampage_target(delta);
+        if (!target)
+            continue;
+
+        const int dist = min(rampage, (target->pos() - you.pos()).rdist() - 1);
+        for (int i = 1; i <= dist; ++i)
+            you.rampage_hints.insert(you.pos() + delta * i);
+    }
 }
 
  /**
@@ -6553,119 +6961,222 @@ void player::refresh_rampage_hints()
   *
   * \return GDR as a percentage.
   **/
-int player::gdr_perc() const
+int player::gdr_perc(bool random) const
 {
-    return (int)(16 * sqrt(sqrt(max(0, you.armour_class()))));
+    int ac = random ? armour_class() : armour_class_scaled(1);
+    return (int)(16 * sqrt(sqrt(max(0, ac))));
 }
 
 /**
  * What is the player's actual, current EV, possibly relative to an attacker,
  * including various temporary penalties?
  *
- * @param ignore_temporary Whether to ignore temporary modifiers.
+ * @param include_temp     Whether to include temporary modifiers.
  * @param act              The creature that the player is attempting to evade,
                            if any. May be null.
  * @return                 The player's relevant EV.
  */
-int player::evasion(bool ignore_temporary, const actor* act) const
+int player::evasion(bool include_temp, const actor* act) const
 {
-    int base_evasion = div_rand_round(_player_evasion(100, ignore_temporary), 100);
+    int base_evasion = div_rand_round(_player_evasion(100, include_temp), 100);
 
     const bool attacker_invis = act && !act->visible_to(this);
     const int invis_penalty
-        = attacker_invis && !ignore_temporary ? 10 : 0;
+        = attacker_invis && include_temp ? 10 : 0;
 
     return base_evasion - invis_penalty;
 }
 
-int player::evasion_scaled(int scale, bool ignore_temporary, const actor* act) const
+int player::evasion_scaled(int scale, bool include_temp, const actor* act) const
 {
-    int base_evasion = _player_evasion(scale, ignore_temporary);
+    int base_evasion = _player_evasion(scale, include_temp);
 
     const bool attacker_invis = act && !act->visible_to(this);
     const int invis_penalty
-        = attacker_invis && !ignore_temporary ? 10 : 0;
+        = attacker_invis && include_temp ? 10 : 0;
 
     return base_evasion - invis_penalty * scale;
 }
 
 /**
- * What would our natural AC/EV/SH be if we wore a given piece of equipment
- * instead of whatever might be in that slot currently (if anything)?
+ * The player's current permanent AC/EV/SH, attack delay, and spell failure
+ * rates (without temporary boosts).
+ *
+ * @param scale  A scale to multiply AC/EV/SH/delay by, to avoid precision loss.
+ */
+player_stats player::calc_stats(int scale) const
+{
+    player_stats stats;
+    stats.ac = base_ac(scale);
+    stats.ev = evasion_scaled(scale, false);
+    stats.sh = player_displayed_shield_class(scale, false);
+    stats.delay = static_cast<int>(attack_delay(nullptr, false).expected() * scale);
+    for (int i = 0; i < MAX_KNOWN_SPELLS; ++i)
+        stats.fail[i] = raw_spell_fail(spells[i]);
+    return stats;
+}
+
+/**
+ * What would our natural AC/EV/SH, attack delay, and fail rate for all known
+ * spells be if we wore a given piece of equipment instead of whatever might be
+ * in that slot currently (if anything)?
+ *
  * Note: non-artefact rings of evasion/protection and amulets of reflection
  * are excepted from using this function.
  *
  * @param new_item  The equipment item in question.
- * @param ac        The player's AC if this item were equipped.
- * @param ev        The player's EV if this item were equipped.
- * @param sh        The player's SH if this item were equipped.
+ * @return          The player's stats if this item were equipped.
  */
-void player::ac_ev_sh_with_specific_item(int scale, const item_def& new_item,
-                                         int *ac, int *ev, int *sh)
+player_stats player::preview_stats_with_specific_item(int scale, const item_def& new_item)
 {
     // Since there are a lot of things which can affect the calculation of
-    // EV/SH, including artifact properties on either the item we're equipped or
-    // the one we're swapping out for it, we check by very briefly 'putting on'
-    // the new item and calling the normal evasion calculation function.
-    //
-    // As we edit the item links directly, this should be invisible to the
-    // player, bypass normal equip/unequip routines, and have no side-effects.
+    // EV/SH/fail, including artifact properties on either the item we're
+    // equipped or the one we're swapping out for it, we check by very briefly
+    // 'putting on' the new item and calling the normal calculation functions.
 
-    // Figure out where this item should be equipped and save a reference to
-    // whatever the player currently has equipped in this slot (if anything).
-    equipment_type slot = get_item_slot(new_item);
+    // Save the current state of player equipment, so that we can rewind once
+    // we're done.
+    unwind_var<player_equip_set> rewind_eq(you.equipment);
 
-    // Since it's not reasonable to automatically determine *which* ring a
-    // previewed ring should replace, we opt to have it replace none instead,
-    // and simply give the total EV that would be gained from this item in a
-    // vacuum.
-    if (slot == EQ_RINGS)
-        slot = EQ_PREVIEW_RING;
-
-    short old_item = you.equip[slot];
-
-    // If the item we're comparing is already in the player's inventory, this is
-    // simple.
-    if (in_inventory(new_item))
-        you.equip[slot] = new_item.link;
-    // If the item is not, things are more complicated. Since player equipment
-    // is stored as an index into the player's internal inventory, any item we
-    // want to try on *must* be in our inventory. So what we do is make a *copy*
-    // of the item in a 'secret' slot past the normal end of the inventory
-    // array (which is invisible for most purposes, as ENDOFPACK is used to
-    // terminate iteration)
-    else
+    // Players can only equip items that are currently in their inventory, so if
+    // we're trying to preview an item *not* in our inventory, we must copy it
+    // into the hidden 'preview' slot before calling any subsequent functions.
+    if (!in_inventory(new_item))
     {
         you.inv[ENDOFPACK] = new_item;
-        you.equip[slot] = ENDOFPACK;
+        you.inv[ENDOFPACK].pos = ITEM_IN_INVENTORY;
+        you.inv[ENDOFPACK].link = ENDOFPACK;
+    }
+    item_def& item = in_inventory(new_item) ? you.inv[new_item.link] : you.inv[ENDOFPACK];
+
+    // Figure out where this item should be equipped. If there is an empty slot,
+    // use that. If there are no actually *choices* in what to remove to make
+    // room for it (ie: a single item occupying the only slot), swap those out
+    // automatically. Otherwise, if the player would have to make a choice over
+    // what to remove (eg: which ring to switch out), we cannot do that
+    // automatically, so pretend we have a free slot and just tell the player
+    // the change that would happen if they used this item *on top* of their
+    // current equipment.
+
+    vector<item_def*> to_remove;                   // List of items chosen to swap out
+    bool requires_replace = false;
+    equipment_slot slot = you.equipment.find_slot_to_equip_item(item, requires_replace, true);
+
+    // Check if the required removals involve any decisions. If they do not,
+    // gather list of items to swap out.
+    if (requires_replace)
+    {
+        vector<equipment_slot> slots = get_all_item_slots(item);
+        vector<item_def*> slot_candidates;
+        for (equipment_slot wanted_slot : slots)
+        {
+            equipment_slot free_slot = equipment.find_free_compatible_slot(wanted_slot);
+            if (free_slot != SLOT_UNUSED)
+                continue;
+            equipment.find_removable_items_for_slot(wanted_slot, slot_candidates, true);
+            if (slot_candidates.size() > 1)
+            {
+                to_remove.clear();
+                break;
+            }
+            to_remove.push_back(slot_candidates[0]);
+            slot_candidates.clear();
+        }
     }
 
-    // Now, simply calculate AC/EV/SH without temporary boosts.
-    *ac = base_ac(scale);
-    *ev = evasion_scaled(scale, true);
-    *sh = player_displayed_shield_class(scale, true);
+    // Place this in its 'default' slot (should be good enough for preview purposes)
+    if (slot == SLOT_UNUSED)
+        slot = get_all_item_slots(item)[0];
 
-    // Restore old item and clear out any item copies, just in case.
-    you.equip[slot] = old_item;
+    // Swap out old gear.
+    for (item_def* _item : to_remove)
+        you.equipment.remove(*_item);
+
+    // Now actually equip the item.
+    you.equipment.add(item, slot);
+    you.equipment.meld_equipment(get_form()->blocked_slots, true);
+    you.equipment.update();
+
+    // Now, simply calculate the resulting stats without temporary boosts.
+    const player_stats stats = calc_stats(scale);
+
+    // Clear out our preview item. (Other equipment state will be unwound
+    // automatically.)
     you.inv[ENDOFPACK].clear();
+
+    return stats;
 }
 
-void player::ac_ev_sh_without_specific_item(int scale,
-                                            const item_def& item_to_remove,
-                                            int *ac, int *ev, int *sh)
+player_stats player::preview_stats_without_specific_item(int scale,
+                                                         const item_def& item_to_remove)
 {
-    int slot = get_equip_slot(&item_to_remove);
-
     // Verify that the item is currently equipped
     // (or this function will give bogus info)
-    ASSERT(slot != -1);
+    ASSERT(item_is_equipped(item_to_remove));
 
-    // Briefly remove item, calculate EV/SH, then put it back on
-    you.equip[slot] = -1;
-    *ac = base_ac(scale);
-    *ev = evasion_scaled(scale, true);
-    *sh = player_displayed_shield_class(scale, true);
-    you.equip[slot] = item_to_remove.link;
+    // Save the current state of player equipment, so that we can rewind once
+    // we're done.
+    unwind_var<player_equip_set> rewind_eq(you.equipment);
+
+    // Remove item and calculate resulting stats.
+    you.equipment.remove(item_to_remove);
+    you.equipment.update();
+
+    return calc_stats(scale);
+}
+
+/**
+ * What would our natural AC/EV/SH, attack delay, and fail rate for all known
+ * spells be if we were in a specific form right now?
+ *
+ * @param talisman  The talisman used to enter the form.
+ * @return          The player's stats if this form were entered.
+ */
+player_stats player::preview_stats_in_specific_form(int scale, const item_def& talisman)
+{
+    ASSERT(talisman.base_type == OBJ_TALISMANS);
+
+    // Save the current state of the player, so that we can rewind once
+    // we're done.
+    unwind_var<player_equip_set> unwind_eq(you.equipment);
+    unwind_var<int8_t> unwind_talisman(you.cur_talisman);
+    unwind_var<transformation> unwind_default_form(you.default_form);
+    unwind_var<transformation> unwind_form(you.form);
+
+    // Players can only equip items that are currently in their inventory, so if
+    // we're trying to preview a talisman *not* in our inventory, we must copy it
+    // into the hidden 'preview' slot before calling any subsequent functions.
+    if (!in_inventory(talisman))
+    {
+        you.inv[ENDOFPACK] = talisman;
+        you.inv[ENDOFPACK].pos = ITEM_IN_INVENTORY;
+        you.inv[ENDOFPACK].link = ENDOFPACK;
+    }
+    item_def& _talisman = in_inventory(talisman) ? you.inv[talisman.link] : you.inv[ENDOFPACK];
+
+    // Quickly simulate being in the new form
+    transformation which_trans = form_for_talisman(talisman);
+    you.default_form = which_trans;
+    you.form = which_trans;
+    you.cur_talisman = _talisman.link;
+    you.equipment.unmeld_all_equipment(true);
+    you.equipment.meld_equipment(get_form(which_trans)->blocked_slots, true);
+
+    // Pretend incompatible items fell away.
+    vector<item_def*> forced_remove = you.equipment.get_forced_removal_list();
+    for (item_def* item : forced_remove)
+        you.equipment.remove(*item);
+
+    you.equipment.update();
+
+    // Now, calculate the resulting stats without temporary boosts.
+    const player_stats stats = calc_stats(scale);
+
+    // Clear out our preview item. (Other equipment state will be unwound
+    // automatically.)
+    you.inv[ENDOFPACK].clear();
+
+    return stats;
 }
 
 bool player::heal(int amount)
@@ -6680,56 +7191,52 @@ bool player::heal(int amount)
  * Stays up to date with god for evil/unholy
  * Nonliving (statues, etc), undead, or alive.
  *
- * @param temp      Whether to consider temporary effects.
+ * @param include_temp      Whether to consider temporary effects.
  * @param incl_forms Whether to take the player's current form into account.
  * @return          The player's holiness category.
  */
-mon_holy_type player::holiness(bool temp, bool incl_form) const
+mon_holy_type player::holiness(bool include_temp, bool incl_form) const
 {
     mon_holy_type holi;
 
-    // Lich form takes precedence over a species' base holiness
-    // Alive Vampires are MH_NATURAL
-    if (is_lifeless_undead(temp))
+    if (species::undead_type(species) == US_UNDEAD)
         holi = MH_UNDEAD;
     else if (species::is_nonliving(you.species))
         holi = MH_NONLIVING;
+    else if (species::is_plant(you.species))
+        holi = MH_PLANT;
     else
         holi = MH_NATURAL;
 
+    // Forms take precedence over a species' base holiness
     if (incl_form)
     {
-        // TODO: move this into data
-        const transformation f = temp ? form : default_form;
-        if (f == transformation::statue
-             || f == transformation::wisp
-             || f == transformation::storm)
+        const transformation f = include_temp ? form : default_form;
+        // Special-cased to add undead holiness onto the player's base type,
+        // rather than replace it
+        if (f == transformation::vampire
+                 || f == transformation::bat_swarm)
         {
-            holi = MH_NONLIVING;
+            holi |= MH_UNDEAD;
         }
+        else if (get_form(f)->holiness != MH_NONE)
+            holi = get_form(f)->holiness;
     }
 
-    // Petrification takes precedence over base holiness and lich form
-    if (temp && petrified())
-        holi = MH_NONLIVING;
-
-    // possible XXX: Monsters get evil/unholy bits set on spell selection
-    //  should players?
     return holi;
 }
 
-// With temp (default true), report temporary effects such as lichform.
-bool player::undead_or_demonic(bool temp) const
+// With include_temp (default true), report temporary effects such as lichform.
+bool player::undead_or_demonic(bool include_temp) const
 {
     // This is only for TSO-related stuff, so demonspawn are included.
-    return undead_state(temp) || species == SP_DEMONSPAWN;
+    return undead_state(include_temp) || species == SP_DEMONSPAWN;
 }
 
 bool player::evil() const
 {
     return is_evil_god(religion)
         || species == SP_DEMONSPAWN
-        || you.has_mutation(MUT_VAMPIRISM)
         || actor::evil();
 }
 
@@ -6738,9 +7245,14 @@ bool player::is_holy() const
     return bool(holiness() & MH_HOLY) || is_good_god(religion);
 }
 
-bool player::is_nonliving(bool temp, bool incl_form) const
+bool player::is_nonliving(bool include_temp, bool incl_form) const
 {
-    return bool(holiness(temp, incl_form) & MH_NONLIVING);
+    return bool(holiness(include_temp, incl_form) & MH_NONLIVING);
+}
+
+bool player::has_soul() const
+{
+    return undead_state() != US_UNDEAD;
 }
 
 // This is a stub. Check is used only for silver damage. Worship of chaotic
@@ -6761,18 +7273,25 @@ int player::how_chaotic(bool /*check_spells_god*/) const
 bool player::is_unbreathing() const
 {
     return is_nonliving() || is_lifeless_undead()
-           || form == transformation::tree;
+           || bool(holiness() & MH_PLANT || form == transformation::jelly);
 }
 
 bool player::is_insubstantial() const
 {
     return form == transformation::wisp
-        || form == transformation::storm;
+        || form == transformation::storm
+        || duration[DUR_INSUBSTANTIAL]
+        || has_mutation(MUT_FORMLESS);
 }
 
-int player::res_acid() const
+bool player::is_amorphous() const
 {
-    return player_res_acid();
+    return form == transformation::aqua || form == transformation::jelly;
+}
+
+int player::res_corr() const
+{
+    return player_res_corrosion();
 }
 
 int player::res_fire() const
@@ -6798,27 +7317,26 @@ int player::res_elec() const
 bool player::res_water_drowning() const
 {
     return is_unbreathing()
-           || species::can_swim(species) && !form_changed_physiology()
-           || you.species == SP_GREY_DRACONIAN && draconian_dragon_exception();
+           || cur_form(true)->player_can_swim()
+           || you.species == SP_GREY_DRACONIAN
+              && (!form_changes_anatomy() || you.form == transformation::dragon);
 }
 
-int player::res_poison(bool temp) const
+int player::res_poison(bool include_temp) const
 {
-    return player_res_poison(true, temp);
+    return player_res_poison(true, include_temp);
 }
 
-bool player::res_miasma(bool temp) const
+bool player::res_miasma(bool include_temp) const
 {
     if (has_mutation(MUT_FOUL_STENCH)
-        || is_nonliving(temp)
-        || cur_form(temp)->res_miasma()
-        || temp && you.props.exists(MIASMA_IMMUNE_KEY))
+        || is_nonliving(include_temp)
+        || cur_form(include_temp)->res_miasma())
     {
         return true;
     }
 
-    const item_def *armour = slot_item(EQ_BODY_ARMOUR);
-    if (armour && is_unrandom_artefact(*armour, UNRAND_EMBRACE))
+    if (unrand_equipped(UNRAND_EMBRACE))
         return true;
 
     return is_lifeless_undead();
@@ -6863,15 +7381,8 @@ bool player::res_torment() const
         return true;
 
     return get_form()->res_neg() == 3
-           || you.has_mutation(MUT_VAMPIRISM) && !you.vampire_alive
-           || you.petrified()
-    // This should probably be (you.holiness & MH_PLANT), but treeform
-    // doesn't currently make you a plant, and I suspect changing that
-    // would cause other bugs. (For example, being able to wield holy
-    // weapons as a demonspawn & keep them while untransformed?)
-           || you.form == transformation::tree
 #if TAG_MAJOR_VERSION == 34
-           || player_equip_unrand(UNRAND_ETERNAL_TORMENT)
+           || you.unrand_equipped(UNRAND_ETERNAL_TORMENT)
 #endif
            ;
 }
@@ -6882,68 +7393,76 @@ bool player::res_polar_vortex() const
     return duration[DUR_VORTEX] ? 1 : 0;
 }
 
-bool player::res_petrify(bool temp) const
+bool player::res_petrify(bool include_temp) const
 {
-    return get_mutation_level(MUT_PETRIFICATION_RESISTANCE)
-           || cur_form(temp)->res_petrify();
+    return get_mutation_level(MUT_STONE_BODY)
+           || cur_form(include_temp)->res_petrify()
+           || is_insubstantial();
 }
 
 bool player::res_constrict() const
 {
     return is_insubstantial()
+           || is_amorphous()
+           || you.form == transformation::quill
            || get_mutation_level(MUT_SPINY)
-           || player_equip_unrand(UNRAND_SLICK_SLIPPERS)
+           || you.unrand_equipped(UNRAND_SLICK_SLIPPERS)
            || you.duration[DUR_CONSTRICTION_IMMUNITY];
 }
 
-int player::willpower() const
+int player::res_blind() const
 {
-    return player_willpower();
+    if (bool(holiness() & MH_PLANT) || you.form == transformation::mistmane)
+        return 2;
+    else if (undead_state() != US_ALIVE || you.form == transformation::jelly)
+        return 1;
+    else
+        return 0;
 }
 
-int player_willpower(bool temp)
+int player::willpower(bool items) const
 {
-    if (temp && you.form == transformation::shadow)
+    return player_willpower(true, items);
+}
+
+int player_willpower(bool include_temp, bool items)
+{
+    if (include_temp && you.form == transformation::slaughter)
         return WILL_INVULN;
 
-    if (player_equip_unrand(UNRAND_FOLLY))
+    if (items && you.unrand_equipped(UNRAND_FOLLY))
         return 0;
 
     int rm = you.experience_level * species::get_wl_modifier(you.species);
 
-    // randarts
-    rm += WL_PIP * you.scan_artefacts(ARTP_WILLPOWER);
+    if (items)
+    {
+        // randarts and dragon armour
+        rm += WL_PIP * you.scan_artefacts(ARTP_WILLPOWER);
 
-    // body armour
-    const item_def *body_armour = you.slot_item(EQ_BODY_ARMOUR);
-    if (body_armour)
-        rm += armour_type_prop(body_armour->sub_type, ARMF_WILLPOWER) * WL_PIP;
+        // ego armours
+        rm += WL_PIP * you.wearing_ego(OBJ_ARMOUR, SPARM_WILLPOWER);
 
-    // ego armours
-    rm += WL_PIP * you.wearing_ego(EQ_ALL_ARMOUR, SPARM_WILLPOWER);
+        rm -= 2 * WL_PIP * you.wearing_ego(OBJ_ARMOUR, SPARM_GUILE);
 
-    rm -= 2 * WL_PIP * you.wearing_ego(EQ_ALL_ARMOUR, SPARM_GUILE);
-
-    // rings of willpower
-    rm += WL_PIP * you.wearing(EQ_RINGS, RING_WILLPOWER);
+        // rings of willpower
+        rm += WL_PIP * you.wearing_jewellery(RING_WILLPOWER);
+    }
 
     // Mutations
     rm += WL_PIP * you.get_mutation_level(MUT_STRONG_WILLED);
     rm += WL_PIP * you.get_mutation_level(MUT_DEMONIC_WILL);
     rm -= WL_PIP * you.get_mutation_level(MUT_WEAK_WILLED);
 
-    if (you.form == transformation::death &&
-        (temp || you.default_form == transformation::death))
-    {
-        rm += WL_PIP;
-    }
+    if (you.form == you.default_form || include_temp)
+        rm += get_form()->will_bonus();
 
     // In this moment, you are euphoric.
     if (you.duration[DUR_ENLIGHTENED])
         rm += WL_PIP;
 
     // Trog's Hand
-    if (you.duration[DUR_TROGS_HAND] && temp)
+    if (you.duration[DUR_TROGS_HAND] && include_temp)
         rm += WL_PIP * 2;
 
     const int max_will = MAX_WILL_PIPS * WL_PIP;
@@ -6952,7 +7471,7 @@ int player_willpower(bool temp)
 
     // Enchantment/environment effect
     if ((you.duration[DUR_LOWERED_WL]
-         || player_in_branch(BRANCH_TARTARUS)) && temp)
+         || player_in_branch(BRANCH_TARTARUS)) && include_temp)
     {
         rm /= 2;
     }
@@ -6967,11 +7486,11 @@ int player_willpower(bool temp)
  * Is the player prevented from teleporting? If so, why?
  *
  * @param blinking      Are you blinking or teleporting?
- * @param temp          Are you being prevented by a temporary effect?
+ * @param include_temp          Are you being prevented by a temporary effect?
  * @return              Why the player is prevented from teleporting, if they
  *                      are; else, the empty string.
  */
-string player::no_tele_reason(bool blinking, bool temp) const
+string player::no_tele_reason(bool blinking, bool include_temp) const
 {
     if (stasis())
         return "Your stasis prevents you from teleporting.";
@@ -6989,10 +7508,10 @@ string player::no_tele_reason(bool blinking, bool temp) const
 
     vector<string> problems;
 
-    if (temp && duration[DUR_DIMENSION_ANCHOR])
+    if (include_temp && duration[DUR_DIMENSION_ANCHOR])
         problems.emplace_back("locked down by a dimension anchor");
 
-    if (temp && form == transformation::tree)
+    if (include_temp && form == transformation::tree)
         problems.emplace_back("held in place by your roots");
 
     vector<const item_def *> notele_items;
@@ -7012,7 +7531,7 @@ string player::no_tele_reason(bool blinking, bool temp) const
                 worn_notele.push_back(item->name(DESC_A));
         }
 
-        if (worn_notele.size() > (problems.empty() ? 3 : 1))
+        if (worn_notele.size() > static_cast<size_t>(problems.empty() ? 3 : 1))
         {
             problems.push_back(
                 make_stringf("wearing %s %s preventing teleportation",
@@ -7041,12 +7560,12 @@ string player::no_tele_reason(bool blinking, bool temp) const
  * Is the player prevented from teleporting/blinking right now?
  *
  * @param blinking      Are you blinking or teleporting?
- * @param temp          Are you being prevented by a temporary effect?
+ * @param include_temp          Are you being prevented by a temporary effect?
  * @return              Whether the player is prevented from teleportation.
  */
-bool player::no_tele(bool blinking, bool temp) const
+bool player::no_tele(bool blinking, bool include_temp) const
 {
-    return !no_tele_reason(blinking, temp).empty();
+    return !no_tele_reason(blinking, include_temp).empty();
 }
 
 bool player::racial_permanent_flight() const
@@ -7079,38 +7598,56 @@ bool player::permanent_flight(bool include_equip) const
  */
 bool player::spellcasting_unholy() const
 {
-    return player_equip_unrand(UNRAND_MAJIN);
+    return you.unrand_equipped(UNRAND_MAJIN);
 }
 
 /**
  * What is the player's (current) place on the Undead Spectrum?
- * (alive, semi-undead (vampire), or very dead (ghoul, mummy, lich)
+ * (alive, semi-undead (vampire), or very dead (revenant, poltergeist, mummy,
+ * lich)
  *
- * @param temp  Whether to consider temporary effects (lichform)
+ * @param include_temp  Whether to consider temporary effects (lichform)
  * @return      The player's undead state.
  */
-undead_state_type player::undead_state(bool temp) const
+undead_state_type player::undead_state(bool include_temp) const
 {
-    if (temp && form == transformation::death)
-        return US_UNDEAD;
+    undead_state_type form_state = get_form()->undead_state;
+    if (include_temp && form_state != US_ALIVE)
+        return form_state;
     return species::undead_type(species);
 }
 
 bool player::nightvision() const
 {
     return have_passive(passive_t::nightvision)
+           || (holiness() & MH_UNDEAD)
            || has_mutation(MUT_FOUL_SHADOW)
-           || player_equip_unrand(UNRAND_BRILLIANCE)
-           || player_equip_unrand(UNRAND_SHADOWS);
+           || you.unrand_equipped(UNRAND_BRILLIANCE)
+           || you.unrand_equipped(UNRAND_SHADOWS);
 }
 
-reach_type player::reach_range() const
+int player::reach_range(bool include_weapon) const
 {
+    const int bonus = reach_range_bonus();
+
+    if (!include_weapon)
+        return 1 + bonus;
+
     const item_def *wpn = weapon();
     const item_def *off = offhand_weapon();
-    const reach_type wpn_reach = wpn ? weapon_reach(*wpn) : REACH_NONE;
-    const reach_type off_reach = off ? weapon_reach(*off) : REACH_NONE;
-    return max(wpn_reach, off_reach);
+    const int wpn_reach = wpn ? weapon_reach(*wpn) : 1;
+    const int off_reach = off ? weapon_reach(*off) : 1;
+
+    return max(wpn_reach, off_reach) + bonus;
+}
+
+int player::reach_range_bonus() const
+{
+    int bonus = you.form == transformation::aqua ? 2 : 0;
+    if (you.duration[DUR_REACH])
+        bonus += 3;
+
+    return bonus;
 }
 
 monster_type player::mons_species(bool /*zombie_base*/) const
@@ -7125,29 +7662,29 @@ bool player::poison(actor *agent, int amount, bool force)
 }
 
 void player::expose_to_element(beam_type element, int _strength,
-                               bool slow_cold_blood)
+                               const actor* /*source*/, bool slow_cold_blood)
 {
     ::expose_player_to_element(element, _strength, slow_cold_blood);
 }
 
-void player::blink()
+void player::blink(bool ignore_stasis)
 {
-    uncontrolled_blink();
+    uncontrolled_blink(ignore_stasis);
 }
 
 void player::teleport(bool now, bool wizard_tele)
 {
     ASSERT(!crawl_state.game_is_arena());
-
     if (now)
-        you_teleport_now(wizard_tele);
+        you_teleport_now("", false, wizard_tele);
     else
         you_teleport();
 }
 
 int player::hurt(const actor *agent, int amount, beam_type flavour,
                  kill_method_type kill_type, string source, string aux,
-                 bool /*cleanup_dead*/, bool /*attacker_effects*/)
+                 bool /*cleanup_dead*/, bool /*attacker_effects*/,
+                 bool /*is_attack_damage*/)
 {
     // We ignore cleanup_dead here.
     if (!agent)
@@ -7156,26 +7693,22 @@ int player::hurt(const actor *agent, int amount, beam_type flavour,
         // to a player from a dead monster. We should probably not do that,
         // but it could be tricky to fix, so for now let's at least avoid
         // a crash even if it does mean funny death messages.
-        ouch(amount, kill_type, MID_NOBODY, aux.c_str(), false, source.c_str());
+        ouch(amount, kill_type, MID_NOBODY, aux.c_str(), source.c_str(),
+             false, flavour == BEAM_BAT_CLOUD);
     }
     else
     {
-        ouch(amount, kill_type, agent->mid, aux.c_str(),
-             agent->visible_to(this), source.c_str());
+        ouch(amount, kill_type, agent->mid, aux.c_str(), source.c_str(), false,
+             flavour == BEAM_BAT_CLOUD);
     }
 
     if ((flavour == BEAM_DESTRUCTION || flavour == BEAM_MINDBURST)
-        && can_bleed())
+        && has_blood())
     {
         blood_spray(pos(), type, amount / 5);
     }
 
     return amount;
-}
-
-void player::drain_stat(stat_type s, int amount)
-{
-    lose_stat(s, amount);
 }
 
 /**
@@ -7188,39 +7721,44 @@ void player::drain_stat(stat_type s, int amount)
  */
 bool player::resists_dislodge(string event) const
 {
-    if (!player_equip_unrand(UNRAND_MOUNTAIN_BOOTS))
+    if (!you.unrand_equipped(UNRAND_MOUNTAIN_BOOTS)
+        && !you.duration[DUR_FORTRESS_BLAST_TIMER])
+    {
         return false;
+    }
     if (!event.empty())
-        mprf("Your boots keep you from %s.", event.c_str());
+    {
+        if (you.unrand_equipped(UNRAND_MOUNTAIN_BOOTS))
+            mprf("Your boots keep you from %s.", event.c_str());
+        else
+            mprf("Your magic anchors you in place.");
+    }
     return true;
 }
 
-bool player::corrode_equipment(const char* corrosion_source, int degree)
+bool player::corrode(const actor* /*source*/, const char* corrosion_msg, int amount)
 {
     // always increase duration, but...
     increase_duration(DUR_CORROSION, 10 + roll_dice(2, 4), 50,
                       make_stringf("%s corrodes you!",
-                                   corrosion_source).c_str());
+                                   corrosion_msg).c_str());
 
-    // the more corrosion you already have, the lower the odds of more
-    // Static environmental corrosion doesn't factor in
-    // Reduce corrosion amount by 50% if you have resistance
-    int prev_corr = props[CORROSION_KEY].get_int();
-    bool did_corrode = false;
-    for (int i = 0; i < degree; i++)
-        if (!x_chance_in_y(prev_corr, prev_corr + 28))
-        {
-            props[CORROSION_KEY].get_int() += res_corr() ? 2 : 4;
-            prev_corr++;
-            did_corrode = true;
-        }
+    // Reduce corrosion amount by 50% if you have resistance.
+    if (res_corr())
+        amount /= 2;
 
-    if (did_corrode)
+    // The more corrosion you already have, the lower the odds of stacking more
+    // (though Dis's passive corrosion is not included).
+    int& corr = props[CORROSION_KEY].get_int();
+    if (!x_chance_in_y(corr, corr + 28))
     {
+        corr += amount;
         redraw_armour_class = true;
         wield_change = true;
+        return true;
     }
-    return true;
+
+    return false;
 }
 
 /**
@@ -7230,8 +7768,6 @@ bool player::corrode_equipment(const char* corrosion_source, int degree)
  */
 void player::splash_with_acid(actor* evildoer)
 {
-    acid_corrode(3);
-
     const int dam = roll_dice(4, 3);
     const int post_res_dam = resist_adjust_damage(&you, BEAM_ACID, dam);
 
@@ -7246,12 +7782,9 @@ void player::splash_with_acid(actor* evildoer)
         ouch(post_res_dam, KILLED_BY_ACID,
              evildoer ? evildoer->mid : MID_NOBODY);
     }
-}
 
-void player::acid_corrode(int acid_strength)
-{
-    if (binomial(3, acid_strength + 1, 30))
-        corrode_equipment();
+    if (x_chance_in_y(35, 100))
+        corrode(evildoer);
 }
 
 bool player::drain(const actor */*who*/, bool quiet, int pow)
@@ -7267,10 +7800,9 @@ void player::confuse(actor */*who*/, int str)
 /**
  * Paralyse the player for str turns.
  *
- *  Duration is capped at 13.
  *
  * @param who Pointer to the actor who paralysed the player.
- * @param str The number of turns the paralysis will last.
+ * @param str The number of turns the paralysis will last (plus 5 aut).
  * @param source Description of the source of the paralysis.
  */
 void player::paralyse(const actor *who, int str, string source)
@@ -7283,48 +7815,47 @@ void player::paralyse(const actor *who, int str, string source)
         return;
     }
 
-    // The who check has an effect in a few cases, most notably making
-    // Death's Door + Borg's paralysis unblockable.
-    if (who && (duration[DUR_PARALYSIS] || duration[DUR_PARALYSIS_IMMUNITY]))
+    // The player cannot use stun immunity to avoid self-para from Borg+DDoor.
+    if (who && who != &you
+        && (duration[DUR_PARALYSIS] || duration[DUR_STUN_IMMUNITY]))
     {
-        mpr("You shrug off the repeated paralysis!");
+        mpr("You shrug off the repeated attempt to disable you.");
         return;
     }
 
-    int &paralysis(duration[DUR_PARALYSIS]);
+    you.wake_up();
+
+    mpr("You suddenly lose the ability to move!");
+    _pruneify();
+
+    you.duration[DUR_PARALYSIS] = str * BASELINE_DELAY + 5;
+
+    stop_delay(true, true);
+    stop_directly_constricting_all();
+    stop_channelling_spells();
+    redraw_armour_class = true;
+    redraw_evasion = true;
 
     const bool use_actor_name = source.empty() && who != nullptr;
     if (use_actor_name)
         source = who->name(DESC_A);
 
-    if (!paralysis && !source.empty())
+    if (!source.empty())
     {
-        take_note(Note(NOTE_PARALYSIS, str, 0, source));
+        take_note(Note(NOTE_PARALYSIS, you.duration[DUR_PARALYSIS], 0, source));
         // use the real name here even for invisible monsters
-        props[PARALYSED_BY_KEY] = use_actor_name ? who->name(DESC_A, true)
+        props[DISABLED_BY_KEY] = use_actor_name ? who->name(DESC_A, true)
                                                : source;
     }
-
-    if (asleep())
-        you.awaken();
-
-    mpr("You suddenly lose the ability to move!");
-    _pruneify();
-
-    paralysis = min(str, 13) * BASELINE_DELAY;
-
-    stop_delay(true, true);
-    stop_directly_constricting_all(false);
-    end_wait_spells();
-    redraw_armour_class = true;
-    redraw_evasion = true;
+    else
+        props.erase(DISABLED_BY_KEY);
 }
 
 void player::petrify(const actor *who, bool force)
 {
     ASSERT(!crawl_state.game_is_arena());
 
-    if (res_petrify() && !force)
+    if (res_petrify() && !force || petrifying() || petrified())
     {
         canned_msg(MSG_YOU_UNAFFECTED);
         return;
@@ -7337,23 +7868,16 @@ void player::petrify(const actor *who, bool force)
     }
 
     // Petrification always wakes you up
-    if (asleep())
-        you.awaken();
+    you.wake_up();
 
-    if (petrifying())
-    {
-        mpr("Your limbs have turned to stone.");
-        duration[DUR_PETRIFYING] = 1;
-        return;
-    }
-
-    if (petrified())
-        return;
-
-    duration[DUR_PETRIFYING] = 3 * BASELINE_DELAY;
+    // Give the player a standard 30 aut to react after starting to petrify,
+    // instead of sometimes getting much less due to what they were doing last turn.
+    duration[DUR_PETRIFYING] = 30 + you.time_taken;
 
     if (who)
-        props[PETRIFIED_BY_KEY] = who->name(DESC_A, true);
+        props[DISABLED_BY_KEY] = who->name(DESC_A, true);
+    else
+        props.erase(DISABLED_BY_KEY);
 
     redraw_evasion = true;
     mprf(MSGCH_WARN, "You are slowing down.");
@@ -7369,9 +7893,61 @@ bool player::fully_petrify(bool /*quiet*/)
     _pruneify();
 
     stop_delay(true, true);
-    end_wait_spells();
+    stop_channelling_spells();
 
     return true;
+}
+
+bool player::vex(const actor* who, int dur, string source, string special_msg)
+{
+    if (you.clarity())
+    {
+        mprf("Your clarity of mind shields you.");
+        return false;
+    }
+    else if (duration[DUR_STUN_IMMUNITY])
+    {
+        mpr("You shrug off the repeated attempt to disable you.");
+        return false;
+    }
+    else if (you.duration[DUR_VEXED])
+        return false;
+
+    if (!special_msg.empty())
+        mprf(MSGCH_WARN, "You %s", special_msg.c_str());
+    else
+        mprf(MSGCH_WARN, "You feel overwhelmed by frustration!");
+    you.duration[DUR_VEXED] = dur * BASELINE_DELAY;
+
+    const bool use_actor_name = source.empty() && who != nullptr;
+    if (use_actor_name)
+        source = who->name(DESC_A);
+    if (!source.empty())
+    {
+        take_note(Note(NOTE_VEXED, dur, 0, source));
+        props[DISABLED_BY_KEY] = use_actor_name ? who->name(DESC_A, true)
+                                               : source;
+    }
+    else
+        props.erase(DISABLED_BY_KEY);
+
+    stop_delay(true, true);
+    stop_directly_constricting_all();
+    stop_channelling_spells();
+
+    return true;
+}
+
+void player::give_stun_immunity(int dur)
+{
+    const int immunity = dur * BASELINE_DELAY;
+    duration[DUR_STUN_IMMUNITY] = immunity;
+    if (you.petrified())
+    {
+        // no chain paralysis + petrification combos!
+        duration[DUR_STUN_IMMUNITY] += duration[DUR_PETRIFIED];
+        return;
+    }
 }
 
 void player::slow_down(actor */*foe*/, int str)
@@ -7387,6 +7963,8 @@ int player::has_claws(bool allow_tran) const
         // these transformations bring claws with them
         if (form == transformation::dragon)
             return DRAGON_CLAWS;
+        else if (form == transformation::werewolf)
+            return 3;
     }
 
     return get_mutation_level(MUT_CLAWS, allow_tran);
@@ -7394,7 +7972,8 @@ int player::has_claws(bool allow_tran) const
 
 bool player::has_usable_claws(bool allow_tran) const
 {
-    return !slot_item(EQ_GLOVES) && has_claws(allow_tran);
+    return has_claws(allow_tran)
+           && !you.equipment.innate_slot_is_covered(SLOT_GLOVES);
 }
 
 int player::has_talons(bool allow_tran) const
@@ -7409,7 +7988,7 @@ int player::has_talons(bool allow_tran) const
 bool player::has_usable_talons(bool allow_tran) const
 {
     return has_talons(allow_tran)
-           && (!slot_item(EQ_BOOTS) || wearing(EQ_BOOTS, ARM_BARDING));
+           && !you.equipment.innate_slot_is_covered(SLOT_BOOTS);
 }
 
 int player::has_hooves(bool allow_tran) const
@@ -7424,7 +8003,7 @@ int player::has_hooves(bool allow_tran) const
 bool player::has_usable_hooves(bool allow_tran) const
 {
     return has_hooves(allow_tran)
-           && (!slot_item(EQ_BOOTS) || wearing(EQ_BOOTS, ARM_BARDING));
+           && !you.equipment.innate_slot_is_covered(SLOT_BOOTS);
 }
 
 int player::has_fangs(bool allow_tran) const
@@ -7445,39 +8024,39 @@ bool player::has_tail(bool allow_tran) const
     if (allow_tran)
     {
         // these transformations bring a tail with them
-        if (form == transformation::dragon)
-            return 1;
+        if (form == transformation::serpent
+            || form == transformation::dragon)
+        {
+            return true;
+        }
 
         // Most transformations suppress a tail.
-        if (!form_keeps_mutations())
-            return 0;
+        if (form_changes_anatomy())
+            return false;
     }
 
     // XXX: Do merfolk in water belong under allow_tran?
     if (species::is_draconian(species)
+        || species == SP_FELID
         || has_mutation(MUT_CONSTRICTING_TAIL, allow_tran)
         || fishtail // XX respect allow_tran
         || get_mutation_level(MUT_ARMOURED_TAIL, allow_tran)
         || get_mutation_level(MUT_STINGER, allow_tran)
         || get_mutation_level(MUT_WEAKNESS_STINGER, allow_tran))
     {
-        return 1;
+        return true;
     }
 
-    return 0;
+    return false;
 }
 
 // Whether the player has a usable offhand for the
 // purpose of punching.
 bool player::has_usable_offhand() const
 {
-    if (get_mutation_level(MUT_MISSING_HAND))
-        return false;
-    if (shield() || offhand_weapon())
-        return false;
-
-    const item_def* wp = slot_item(EQ_WEAPON);
-    return !wp || hands_reqd(*wp) != HANDS_TWO;
+    return !you.has_mutation(MUT_MISSING_HAND)
+            && !you.equipment.innate_slot_is_covered(SLOT_OFFHAND)
+            && !you.equipment.innate_slot_is_covered(SLOT_WEAPON_OR_OFFHAND);
 }
 
 bool player::has_usable_tentacle() const
@@ -7492,19 +8071,19 @@ int player::usable_tentacles() const
     if (numtentacle == 0)
         return false;
 
-    int free_tentacles = numtentacle - num_constricting();
+    int free_tentacles = numtentacle - num_constricting(CONSTRICT_MELEE);
 
     if (shield())
         free_tentacles -= 2;
 
-    const item_def* wp = slot_item(EQ_WEAPON);
+    const item_def* wp = you.equipment.get_first_slot_item(SLOT_WEAPON);
     if (wp)
     {
         hands_reqd_type hands_req = hands_reqd(*wp);
         free_tentacles -= 2 * hands_req + 2;
     }
 
-    return free_tentacles;
+    return max(0, free_tentacles);
 }
 
 int player::has_pseudopods(bool allow_tran) const
@@ -7564,9 +8143,8 @@ bool player::can_see_invisible() const
     if (crawl_state.game_is_arena())
         return true;
 
-    if (wearing(EQ_RINGS, RING_SEE_INVISIBLE)
-        // armour: (checks head armour only)
-        || wearing_ego(EQ_HELMET, SPARM_SEE_INVISIBLE)
+    if (wearing_jewellery(RING_SEE_INVISIBLE)
+        || wearing_ego(OBJ_ARMOUR, SPARM_SEE_INVISIBLE)
         // randart gear
         || scan_artefacts(ARTP_SEE_INVISIBLE) > 0
         || you.duration[DUR_REVELATION])
@@ -7590,7 +8168,15 @@ bool player::innate_sinv() const
     if (get_mutation_level(MUT_EYEBALLS) == 3)
         return true;
 
-    if (have_passive(passive_t::sinv))
+    if (form == transformation::jelly
+        || form == transformation::sphinx
+        || form == transformation::vampire
+        || form == transformation::vision)
+    {
+        return true;
+    }
+
+    if (have_passive(passive_t::see_unseen))
         return true;
 
     return false;
@@ -7598,8 +8184,7 @@ bool player::innate_sinv() const
 
 bool player::invisible() const
 {
-    return (duration[DUR_INVIS] || form == transformation::shadow)
-           && !backlit();
+    return duration[DUR_INVIS] && !backlit();
 }
 
 bool player::visible_to(const actor *looker) const
@@ -7621,15 +8206,12 @@ bool player::visible_to(const actor *looker) const
  * Is the player backlit?
  *
  * @param self_halo If false, ignore the player's self-halo.
- * @param temp If true, include temporary sources of being backlit.
+ * @param include_temp If true, include temporary sources of being backlit.
  * @returns True if the player is backlit.
 */
-bool player::backlit(bool self_halo, bool temp) const
+bool player::backlit(bool self_halo, bool include_temp) const
 {
-    if (temp && form == transformation::shadow)
-        return false;
-
-    return temp && (player_severe_contamination()
+    return include_temp && (player_harmful_contamination()
                     || duration[DUR_CORONA]
                     || duration[DUR_STICKY_FLAME]
                     || duration[DUR_QUAD_DAMAGE]
@@ -7649,12 +8231,6 @@ bool player::umbra() const
 // This is the imperative version.
 void player::backlight()
 {
-    if (form == transformation::shadow)
-    {
-        mpr("Shadows surge around you.");
-        return;
-    }
-
     if (!duration[DUR_INVIS])
     {
         if (duration[DUR_CORONA])
@@ -7674,28 +8250,25 @@ bool player::can_mutate() const
 }
 
 /**
- * Can the player be mutated without stat drain instead?
+ * Can the player be mutated without max HP drain instead?
  *
- * @param temp      Whether to consider temporary modifiers (lichform)
+ * @param include_temp      Whether to consider temporary modifiers (lichform)
  * @return Whether the player will mutate when mutated, instead of draining
- *         stats.
+ *         max HP.
  */
-bool player::can_safely_mutate(bool temp) const
+bool player::can_safely_mutate(bool include_temp) const
 {
     if (!can_mutate())
         return false;
 
-    return undead_state(temp) == US_ALIVE
-           || undead_state(temp) == US_SEMI_UNDEAD;
+    return undead_state(include_temp) == US_ALIVE
+           || undead_state(include_temp) == US_SEMI_UNDEAD;
 }
 
 // Is the player too undead to bleed, rage, or polymorph?
-bool player::is_lifeless_undead(bool temp) const
+bool player::is_lifeless_undead(bool include_temp) const
 {
-    if (temp && undead_state() == US_SEMI_UNDEAD)
-        return !you.vampire_alive;
-    else
-        return undead_state(temp) == US_UNDEAD;
+    return undead_state(include_temp) == US_UNDEAD;
 }
 
 bool player::can_polymorph() const
@@ -7703,17 +8276,33 @@ bool player::can_polymorph() const
     return !(transform_uncancellable || is_lifeless_undead());
 }
 
-bool player::can_bleed(bool temp) const
+bool player::has_blood(bool include_temp) const
 {
-    if (temp && !form_can_bleed(form))
+    if (is_lifeless_undead(include_temp))
         return false;
 
-    return !is_lifeless_undead(temp) && !is_nonliving(temp);
+    if (include_temp)
+    {
+        if (petrified())
+            return false;
+
+        return form_has_blood(form);
+    }
+
+    return species::has_blood(you.species);
 }
 
-bool player::can_drink(bool temp) const
+bool player::has_bones(bool include_temp) const
 {
-    if (temp && (you.form == transformation::death
+    if (include_temp)
+        return form_has_bones(you.form);
+
+    return species::has_bones(you.species);
+}
+
+bool player::can_drink(bool include_temp) const
+{
+    if (include_temp && (you.form == transformation::death
                     || you.duration[DUR_NO_POTIONS]))
     {
         return false;
@@ -7727,12 +8316,13 @@ bool player::is_stationary() const
     return form == transformation::tree;
 }
 
-bool player::is_motile() const
+bool player::cannot_move() const
 {
-    return !is_stationary() && !you.duration[DUR_NO_MOMENTUM];
+    return is_stationary() || you.duration[DUR_NO_MOMENTUM]
+                           || you.duration[DUR_FORTRESS_BLAST_TIMER];
 }
 
-bool player::malmutate(const string &reason)
+bool player::malmutate(const actor* /*source*/, const string &reason)
 {
     ASSERT(!crawl_state.game_is_arena());
 
@@ -7749,7 +8339,7 @@ bool player::malmutate(const string &reason)
     return false;
 }
 
-bool player::polymorph(int pow, bool allow_immobile)
+bool player::polymorph(int dur)
 {
     ASSERT(!crawl_state.game_is_arena());
 
@@ -7761,13 +8351,15 @@ bool player::polymorph(int pow, bool allow_immobile)
     vector<transformation> forms = {
         transformation::bat,
         transformation::wisp,
-        transformation::pig,
     };
-    if (allow_immobile)
-    {
+
+    // Don't polymorph the player into something that would require emergency flight.
+    if (!feat_dangerous_for_form(transformation::pig, env.grid(you.pos())))
+        forms.emplace_back(transformation::pig);
+    if (!feat_dangerous_for_form(transformation::tree, env.grid(you.pos())))
         forms.emplace_back(transformation::tree);
+    if (!feat_dangerous_for_form(transformation::fungus, env.grid(you.pos())))
         forms.emplace_back(transformation::fungus);
-    }
 
     for (int tries = 0; tries < 3; tries++)
     {
@@ -7780,9 +8372,35 @@ bool player::polymorph(int pow, bool allow_immobile)
         f = transformation::none;
     }
 
-    if (f != transformation::none && transform(pow, f, true))
+    if (f != transformation::none && transform(dur, f, true))
     {
+        stop_delay(true, true);
+
         transform_uncancellable = true;
+        return true;
+    }
+    return false;
+}
+
+// Inflict some amount of Doom on the player. Returns true if this was enough
+// to cause a Bane to be inflicted.
+bool player::doom(int amount)
+{
+    // Downscale amount of doom inflicted based on how many banes we currently have.
+    int bane_count = 0;
+    for (int i = 0; i < NUM_BANES; ++i)
+        if (you.banes[i])
+            ++bane_count;
+
+    amount = amount * 4 / (bane_count + 4);
+
+    you.redraw_doom = true;
+    you.attribute[ATTR_DOOM] += amount;
+    if (you.attribute[ATTR_DOOM] >= 100)
+    {
+        you.attribute[ATTR_DOOM] = 0;
+        mprf(MSGCH_WARN, "Doom befalls you....");
+        add_bane();
         return true;
     }
     return false;
@@ -7817,10 +8435,8 @@ bool player::asleep() const
 
 bool player::can_feel_fear(bool include_unknown) const
 {
-    // XXX: monsters are immune to fear when berserking.
-    // should players also be?
-    return you.holiness() & (MH_NATURAL | MH_DEMONIC | MH_HOLY)
-           && (!include_unknown || !you.clarity());
+    return undead_state() != US_UNDEAD
+           && (!include_unknown || (!clarity() && !berserk()));
 }
 
 bool player::can_throw_large_rocks() const
@@ -7835,18 +8451,20 @@ bool player::can_smell() const
 
 bool player::can_sleep(bool holi_only) const
 {
-    return !you.duration[DUR_SLEEP_IMMUNITY] && actor::can_sleep(holi_only);
+    return !you.duration[DUR_STUN_IMMUNITY]
+           && actor::can_sleep(holi_only);
 }
 
 /**
  * Attempts to put the player to sleep.
  *
- * @param power     The power of the effect putting the player to sleep.
+ * @param source    The actor that put the player to sleep (if any).
+ * @param dur       The duration of the effect putting the player to sleep.
  * @param hibernate Whether the player is being put to sleep by 'ensorcelled
  *                  hibernation' (doesn't affect characters with rC, ignores
  *                  power), or by a normal sleep effect.
  */
-void player::put_to_sleep(actor*, int power, bool hibernate)
+void player::put_to_sleep(actor* source, int dur, bool hibernate)
 {
     ASSERT(!crawl_state.game_is_arena());
 
@@ -7857,9 +8475,9 @@ void player::put_to_sleep(actor*, int power, bool hibernate)
         return;
     }
 
-    if (duration[DUR_SLEEP_IMMUNITY])
+    if (duration[DUR_STUN_IMMUNITY])
     {
-        mpr("You can't fall asleep again this soon!");
+        mpr("You shrug off repeated attempt to disable you.");
         return;
     }
 
@@ -7871,45 +8489,48 @@ void player::put_to_sleep(actor*, int power, bool hibernate)
         return;
     }
 
+    if (source)
+        props[DISABLED_BY_KEY] = source->name(DESC_A, true).c_str();
+    else
+        props.erase(DISABLED_BY_KEY);
+
     mpr("You fall asleep.");
     _pruneify();
 
-    stop_directly_constricting_all(false);
-    end_wait_spells();
+    stop_directly_constricting_all();
+    stop_channelling_spells();
     stop_delay(true, true);
     flash_view(UA_MONSTER, DARKGREY);
 
     // As above, do this after redraw.
-    const int dur = hibernate ? 3 + random2avg(5, 2) :
-                                5 + random2avg(power/10, 5);
-    set_duration(DUR_SLEEP, dur);
+    you.duration[DUR_SLEEP] = dur;
     redraw_armour_class = true;
     redraw_evasion = true;
 }
 
-void player::awaken()
+void player::wake_up(bool break_sleep, bool break_daze)
 {
-    ASSERT(!crawl_state.game_is_arena());
-
-    duration[DUR_SLEEP] = 0;
-    set_duration(DUR_SLEEP_IMMUNITY, random_range(3, 5));
-    mpr("You wake up.");
-    flash_view(UA_MONSTER, BLACK);
-    redraw_armour_class = true;
-    redraw_evasion = true;
-}
-
-void player::check_awaken(int disturbance)
-{
-    if (asleep() && x_chance_in_y(disturbance + 1, 50))
+    if (break_sleep && asleep())
     {
-        awaken();
-        dprf("Disturbance of intensity %d awoke player", disturbance);
+        duration[DUR_SLEEP] = 0;
+        give_stun_immunity(random_range(3, 5));
+        mprf(MSGCH_RECOVERY, "You wake up.");
+        flash_view(UA_MONSTER, BLACK);
+        redraw_armour_class = true;
+        redraw_evasion = true;
+    }
+
+    if (break_daze && you.duration[DUR_DAZED]
+        && you.elapsed_time > you.props[DAZED_ON_KEY].get_int())
+    {
+        duration[DUR_DAZED] = 0;
+        give_stun_immunity(1);
+        mprf(MSGCH_RECOVERY, "You snap out of your daze.");
     }
 }
 
 bool player::may_pruneify() const {
-    return player_equip_unrand(UNRAND_PRUNE)
+    return you.unrand_equipped(UNRAND_PRUNE)
         && you.undead_state() == US_ALIVE;
 }
 
@@ -7951,10 +8572,6 @@ bool player::do_shaft()
         return false;
     }
 
-    // Ensure altars, items, and shops discovered at the moment
-    // the player gets shafted are correctly registered.
-    maybe_update_stashes();
-
     down_stairs(DNGN_TRAP_SHAFT);
 
     return true;
@@ -7962,6 +8579,13 @@ bool player::do_shaft()
 
 bool player::can_do_shaft_ability(bool quiet) const
 {
+    if (form_changes_anatomy())
+    {
+        if (!quiet)
+            mpr("You can't shaft yourself in your current form.");
+        return false;
+    }
+
     if (attribute[ATTR_HELD])
     {
         if (!quiet)
@@ -7969,10 +8593,10 @@ bool player::can_do_shaft_ability(bool quiet) const
         return false;
     }
 
-    if (you.duration[DUR_NO_MOMENTUM])
+    if (you.cannot_move())
     {
         if (!quiet)
-            mpr("You can't shaft yourself while stuck.");
+            mpr("You can't shaft yourself while unable to move.");
         return false;
     }
 
@@ -8037,9 +8661,6 @@ void player::del_gold(int delta)
 
 void player::set_gold(int amount)
 {
-    if (crawl_state.game_is_descent())
-        amount = _apply_descent_debt(amount);
-
     ASSERT(amount >= 0);
 
     if (amount != gold)
@@ -8111,11 +8732,11 @@ bool player::attempt_escape()
     ASSERT(themonst);
     escape_attempts += 1;
 
-    const auto constr_typ = get_constrict_type();
     const string object
-        = constr_typ == CONSTRICT_ROOTS ? "the roots'"
-          : constr_typ == CONSTRICT_BVC ? "the zombie hands'"
-                                        : themonst->name(DESC_ITS, true);
+        = constricted_type == CONSTRICT_ROOTS      ? "the roots'"
+          : constricted_type == CONSTRICT_BVC      ? "the zombie hands'"
+          : constricted_type == CONSTRICT_ENTANGLE ? "the vines'"
+          : you.aware_of(*themonst) ? themonst->name(DESC_ITS, true) : "something's";
 
     if (x_chance_in_y(_constriction_escape_chance(escape_attempts), 100))
     {
@@ -8124,7 +8745,7 @@ bool player::attempt_escape()
         // Stun the monster we struggled again and prevent the player from being
         // constricted for several turns (so that they are guaranteed to be able
         // to make it up the stairs after pulling away this way)
-        if (constr_typ == CONSTRICT_MELEE)
+        if (constricted_type == CONSTRICT_MELEE)
         {
             themonst->speed_increment -= 10;
             you.duration[DUR_CONSTRICTION_IMMUNITY] = 20;
@@ -8145,6 +8766,7 @@ bool player::attempt_escape()
 
 void player::sentinel_mark(bool trap)
 {
+    flash_tile(you.pos(), YELLOW, 120, TILE_BOLT_SENTINEL_MARK);
     if (duration[DUR_SENTINEL_MARK])
     {
         mpr("The mark upon you grows brighter.");
@@ -8168,7 +8790,7 @@ bool player::is_nervous()
 {
     if (form != transformation::fungus)
         return false;
-    for (monster_near_iterator mi(&you); mi; ++mi)
+    for (monster_near_iterator mi(&you, LOS_NO_TRANS, true); mi; ++mi)
     {
         if (made_nervous_by(*mi))
             return true;
@@ -8191,7 +8813,7 @@ bool player::made_nervous_by(const monster *mons)
     if (!mons_is_wandering(*mons)
         && !mons->asleep()
         && !mons->confused()
-        && !mons->cannot_act()
+        && !mons->helpless()
         && mons_is_threatening(*mons)
         && !mons->wont_attack()
         && !mons->neutral())
@@ -8201,7 +8823,7 @@ bool player::made_nervous_by(const monster *mons)
     return false;
 }
 
-void player::weaken(actor */*attacker*/, int pow)
+void player::weaken(const actor */*attacker*/, int pow)
 {
     if (!duration[DUR_WEAK])
         mprf(MSGCH_WARN, "You feel your attacks grow feeble.");
@@ -8209,6 +8831,16 @@ void player::weaken(actor */*attacker*/, int pow)
         mprf(MSGCH_WARN, "You feel as though you will be weak longer.");
 
     increase_duration(DUR_WEAK, pow + random2(pow + 3), 50);
+}
+
+void player::diminish(const actor */*attacker*/, int pow)
+{
+    if (!duration[DUR_DIMINISHED_SPELLS])
+        mprf(MSGCH_WARN, "You feel your spells grow feeble.");
+    else
+        mprf(MSGCH_WARN, "You feel as though your spells will be weakened for longer.");
+
+    increase_duration(DUR_DIMINISHED_SPELLS, pow + random2(pow + 3), 50);
 }
 
 bool player::strip_willpower(actor */*attacker*/, int dur, bool quiet)
@@ -8219,6 +8851,63 @@ bool player::strip_willpower(actor */*attacker*/, int dur, bool quiet)
         mpr("Your willpower is stripped away!");
 
     you.increase_duration(DUR_LOWERED_WL, dur, 40);
+
+    return true;
+}
+
+bool player::drain_magic(actor */*attacker*/, int pow)
+{
+    int amount = min(you.magic_points, random2avg(pow / 8, 3));
+    if (!amount)
+        return false;
+
+    mprf(MSGCH_WARN, "You feel your power leaking away.");
+    drain_mp(amount);
+    return true;
+}
+
+void player::daze(int dur)
+{
+    if (you.duration[DUR_DAZED] || you.duration[DUR_STUN_IMMUNITY])
+        return;
+
+    stop_delay(true, true);
+    stop_directly_constricting_all();
+    stop_channelling_spells();
+
+    you.duration[DUR_DAZED] += dur * BASELINE_DELAY;
+
+    // Note the turn we were dazed so that damage won't break it until the following turn.
+    you.props[DAZED_ON_KEY].get_int() = you.elapsed_time;
+}
+
+void player::vitrify(const actor* /*attacker*/, int dur, bool quiet)
+{
+    if (!quiet)
+    {
+        if (!you.duration[DUR_VITRIFIED])
+            mprf(MSGCH_WARN, "Your body becomes as fragile as glass!");
+        else
+            mpr("You feel your fragility will last longer.");
+    }
+
+    you.increase_duration(DUR_VITRIFIED, dur, 50);
+}
+
+bool player::floodify(const actor* attacker, int dur, const char* substance)
+{
+    if (res_water_drowning() || dur <= 0
+        || duration[DUR_FLOODED] || duration[DUR_FLOODED_IMMUNITY])
+    {
+        return false;
+    }
+
+    duration[DUR_FLOODED] = dur;
+    props[WATER_HOLD_SUBSTANCE_KEY] = substance;
+    props[WATER_HOLDER_KEY].get_int() = attacker->mid;
+    props[WATER_HOLDER_NAME_KEY] = attacker->name(DESC_A, true);
+
+    mprf(MSGCH_WARN, "%s floods into your lungs!", substance);
 
     return true;
 }
@@ -8243,7 +8932,8 @@ bool need_expiration_warning(duration_type dur, dungeon_feature_type feat)
     if (dur == DUR_FLIGHT)
         return true;
     else if (dur == DUR_TRANSFORMATION
-             && (form_can_swim()) || form_can_fly())
+             && (form_can_fly() || form_can_swim())
+             && feat_dangerous_for_form(you.default_form, feat, you.active_talisman()))
     {
         return true;
     }
@@ -8279,8 +8969,7 @@ static string _constriction_description()
                               num_free_tentacles > 1 ? "s" : "");
     }
 
-    const auto constr_typ = you.get_constrict_type();
-    if (constr_typ == CONSTRICT_MELEE)
+    if (you.constricted_type == CONSTRICT_MELEE)
     {
         const monster * const constrictor = monster_by_mid(you.constricted_by);
         ASSERT(constrictor);
@@ -8299,7 +8988,7 @@ static string _constriction_description()
             monster *whom = monster_by_mid(entry);
             ASSERT(whom);
 
-            if (whom->get_constrict_type() != CONSTRICT_MELEE)
+            if (whom->constricted_type != CONSTRICT_MELEE)
                 continue;
 
             c_name.push_back(whom->name(DESC_A));
@@ -8327,10 +9016,10 @@ int player_monster_detect_radius()
 {
     int radius = you.get_mutation_level(MUT_ANTENNAE) * 2;
 
-    if (player_equip_unrand(UNRAND_HOOD_ASSASSIN))
+    if (you.unrand_equipped(UNRAND_HOOD_ASSASSIN))
         radius = max(radius, 4);
     if (have_passive(passive_t::detect_montier))
-        radius = max(radius, you.piety / 20);
+        radius = max(radius, you.piety() / 20);
     return min(radius, LOS_MAX_RANGE);
 }
 
@@ -8363,24 +9052,27 @@ bool player::form_uses_xl() const
     return !get_form()->get_unarmed_uses_skill();
 }
 
-bool player::wear_barding() const
+bool player::can_wear_barding(bool include_temp) const
 {
+    if (include_temp && get_form()->slot_is_blocked(SLOT_BARDING))
+        return false;
+
     return species::wears_barding(species);
 }
 
-static int _get_potion_heal_factor(bool temp=true)
+static int _get_potion_heal_factor(bool include_temp=true)
 {
     // healing factor is expressed in halves, so default is 2/2 -- 100%.
     int factor = 2;
 
     // start with penalties
-    if (temp)
-        factor -= player_equip_unrand(UNRAND_VINES) ? 2 : 0;
+    if (include_temp)
+        factor -= you.unrand_equipped(UNRAND_VINES) ? 2 : 0;
     factor -= you.mutation[MUT_NO_POTION_HEAL];
 
     // then apply bonuses - Kryia's doubles potion healing
-    if (temp)
-        factor *= player_equip_unrand(UNRAND_KRYIAS) ? 2 : 1;
+    if (include_temp)
+        factor *= you.unrand_equipped(UNRAND_KRYIAS) ? 2 : 1;
 
     if (you.mutation[MUT_DOUBLE_POTION_HEAL])
         factor *= 2;
@@ -8395,11 +9087,10 @@ void print_potion_heal_message()
     // and reduced healing.
     if (_get_potion_heal_factor() > 2)
     {
-        if (player_equip_unrand(UNRAND_KRYIAS))
+        if (you.unrand_equipped(UNRAND_KRYIAS))
         {
-            item_def* item = you.slot_item(EQ_BODY_ARMOUR);
             mprf("%s enhances the healing.",
-            item->name(DESC_THE, false, false, false).c_str());
+                 you.body_armour()->name(DESC_THE, false, false, false).c_str());
         }
         else if (you.has_mutation(MUT_DOUBLE_POTION_HEAL))
             mpr("You savour every drop.");
@@ -8413,9 +9104,9 @@ void print_potion_heal_message()
         mpr("Your system partially rejects the healing.");
 }
 
-bool player::can_potion_heal(bool temp)
+bool player::can_potion_heal(bool include_temp)
 {
-    return _get_potion_heal_factor(temp) > 0;
+    return _get_potion_heal_factor(include_temp) > 0;
 }
 
 int player::scale_potion_healing(int healing_amount)
@@ -8428,7 +9119,7 @@ int player::scale_potion_mp_healing(int healing_amount)
     // Slightly ugly to partially duplicate the logic of _get_potion_heal_factor()
     // but vine stalkers shouldn't be unable to get value out of !magic, and so
     // this must ignore MUT_NO_POTION_HEAL
-    if (player_equip_unrand(UNRAND_KRYIAS))
+    if (you.unrand_equipped(UNRAND_KRYIAS))
         healing_amount *= 2;
 
     if (you.mutation[MUT_DOUBLE_POTION_HEAL])
@@ -8465,7 +9156,7 @@ void player::rev_down(int dur)
     const int perc_lost = div_rand_round(dur * 5, 6);
     you.props[REV_PERCENT_KEY] = max(0, you.rev_percent() - perc_lost);
 
-    if (you.wearing_ego(EQ_GIZMO, SPGIZMO_PARRYREV))
+    if (you.wearing_ego(OBJ_GIZMOS, SPGIZMO_REVGUARD))
         you.redraw_armour_class = true;
 }
 
@@ -8478,8 +9169,10 @@ void player::rev_up(int dur)
     const int perc_gained = random_range(dur * 2, dur * 3);
     you.props[REV_PERCENT_KEY] = min(100, you.rev_percent() + perc_gained);
 
-    if (you.wearing_ego(EQ_GIZMO, SPGIZMO_PARRYREV))
+    if (you.wearing_ego(OBJ_GIZMOS, SPGIZMO_REVGUARD))
         you.redraw_armour_class = true;
+
+    you.did_trigger(DID_REV_UP);
 }
 
 void player_open_door(coord_def doorpos)
@@ -8621,22 +9314,22 @@ void player_open_door(coord_def doorpos)
         if (cell_is_runed(dc))
             explored_tracked_feature(env.grid(dc));
         dgn_open_door(dc);
-        set_terrain_changed(dc);
         dungeon_events.fire_position_event(DET_DOOR_OPENED, dc);
 
+        if (is_excluded(dc))
+            excludes.push_back(dc);
+    }
+
+    for (coord_def dc : all_door)
+    {
         // Even if some of the door is out of LOS, we want the entire
         // door to be updated. Hitting this case requires a really big
         // door!
         if (env.map_knowledge(dc).seen())
         {
-            env.map_knowledge(dc).set_feature(env.grid(dc));
-#ifdef USE_TILE
-            tile_env.bk_bg(dc) = tileidx_feature_base(env.grid(dc));
-#endif
+            update_terrain_knowledge(dc);
+            redraw_view_at(dc);
         }
-
-        if (is_excluded(dc))
-            excludes.push_back(dc);
     }
 
     update_exclusion_los(excludes);
@@ -8792,22 +9485,22 @@ void player_close_door(coord_def doorpos)
     {
         // Once opened, formerly runed doors become normal doors.
         dgn_close_door(dc);
-        set_terrain_changed(dc);
         dungeon_events.fire_position_event(DET_DOOR_CLOSED, dc);
 
+        if (is_excluded(dc))
+            excludes.push_back(dc);
+    }
+
+    for (coord_def dc : all_door)
+    {
         // Even if some of the door is out of LOS once it's closed
         // (or even if some of it is out of LOS when it's open), we
         // want the entire door to be updated.
         if (env.map_knowledge(dc).seen())
         {
-            env.map_knowledge(dc).set_feature(env.grid(dc));
-#ifdef USE_TILE
-            tile_env.bk_bg(dc) = tileidx_feature_base(env.grid(dc));
-#endif
+            update_terrain_knowledge(dc);
+            redraw_view_at(dc);
         }
-
-        if (is_excluded(dc))
-            excludes.push_back(dc);
     }
 
     update_exclusion_los(excludes);
@@ -8891,7 +9584,7 @@ void player_end_berserk()
     const bool hints_slow = Hints.hints_events[HINT_YOU_ENCHANTED];
     Hints.hints_events[HINT_YOU_ENCHANTED] = false;
 
-    if (player_equip_unrand(UNRAND_BEAR_SPIRIT))
+    if (you.unrand_equipped(UNRAND_BEAR_SPIRIT))
         dur = div_rand_round(dur * 2, 3);
     slow_player(dur);
 
@@ -8911,9 +9604,7 @@ void player_end_berserk()
  */
 bool sanguine_armour_valid()
 {
-    // why does this need to specify the activity type explicitly?
-    return you.hp <= you.hp_max * 2 / 3
-           && you.get_mutation_level(MUT_SANGUINE_ARMOUR, mutation_activity_type::FULL);
+    return you.hp <= you.hp_max * 2 / 3 && you.has_mutation(MUT_SANGUINE_ARMOUR);
 }
 
 /// Trigger sanguine armour, updating the duration & messaging as appropriate.
@@ -8945,7 +9636,7 @@ void refresh_meek_bonus()
 {
     const string MEEK_KEY = "meek_ac_key";
     const bool meek_possible = you.duration[DUR_SPWPN_PROTECTION]
-                            && player_equip_unrand(UNRAND_MEEK);
+                            && you.unrand_equipped(UNRAND_MEEK);
     const int bonus_ac = _meek_bonus();
     if (!meek_possible || !bonus_ac)
     {
@@ -8965,31 +9656,185 @@ void refresh_meek_bonus()
     you.redraw_armour_class = true;
 }
 
+bool ench_triggers_trickster(enchant_type ench)
+{
+    switch (ench)
+    {
+        case ENCH_SLOW:
+        case ENCH_FEAR:
+        case ENCH_CONFUSION:
+        case ENCH_CORONA:
+        case ENCH_STICKY_FLAME:
+        case ENCH_CHARM:
+        case ENCH_PARALYSIS:
+        case ENCH_SICK:
+        case ENCH_PETRIFYING:
+        case ENCH_PETRIFIED:
+        case ENCH_LOWERED_WL:
+        case ENCH_TP:
+        case ENCH_INNER_FLAME:
+        case ENCH_FLAYED:
+        case ENCH_WEAK:
+        case ENCH_DIMENSION_ANCHOR:
+        case ENCH_FIRE_VULN:
+        case ENCH_POISON_VULN:
+        case ENCH_FROZEN:
+        case ENCH_SIGN_OF_RUIN:
+        case ENCH_SAP_MAGIC:
+        case ENCH_CORROSION:
+        case ENCH_HEXED:
+        case ENCH_BOUND_SOUL:
+        case ENCH_INFESTATION:
+        case ENCH_BLIND:
+        case ENCH_FRENZIED:
+        case ENCH_DAZED:
+        case ENCH_ANTIMAGIC:
+        case ENCH_ANGUISH:
+        case ENCH_CONTAM:
+        case ENCH_BOUND:
+        case ENCH_BULLSEYE_TARGET:
+        case ENCH_KINETIC_GRAPNEL:
+        case ENCH_VITRIFIED:
+        case ENCH_CURSE_OF_AGONY:
+        case ENCH_RIMEBLIGHT:
+        case ENCH_MAGNETISED:
+        case ENCH_BLINKITIS:
+        case ENCH_PAIN_BOND:
+        case ENCH_CONSTRICTED:
+        case ENCH_DRAINED:
+        case ENCH_WRETCHED:
+        case ENCH_DEEP_SLEEP:
+        case ENCH_VEXED:
+        case ENCH_DIMINISHED_SPELLS:
+        case ENCH_EXPOSED:
+            return true;
+
+        default:
+            return false;
+    }
+}
+
+// The max AC Trickster can give (multiplied by 100)
+static int _trickster_max_boost()
+{
+    return (6 + you.experience_level * 4 / 5) * 100;
+}
+
+// Increment AC boost when applying a negative status effect to a monster.
+void trickster_trigger(const monster& victim, enchant_type ench)
+{
+    if (!ench_triggers_trickster(ench))
+        return;
+
+    if (!you.can_see(victim) || !you.see_cell_no_trans(victim.pos())
+        || victim.friendly() || victim.is_firewood())
+    {
+        return;
+    }
+
+    const int min_bonus = (3 + you.experience_level / 6) * 100;
+
+    if (!you.props.exists(TRICKSTER_POW_KEY))
+    {
+        you.props[TRICKSTER_POW_KEY].get_int() = 0;
+        mprf(MSGCH_DURATION, "You feel bolstered by spreading misfortune.");
+    }
+
+    // Start the bonus off at meaningful level, but give less for each effect
+    // beyond that (and make it extra-hard to stack up the maximum bonus)
+    int& bonus = you.props[TRICKSTER_POW_KEY].get_int();
+    if (bonus < min_bonus)
+        bonus = min_bonus;
+    // Make it harder to increase the AC bonus, the more bonus you already have
+    // (down to 0.33 AC per debuff when approaching the max bonus)
+    else
+    {
+        const int delta = _trickster_max_boost() - min_bonus;
+        bonus += 100 - min(67, max(0, (bonus - min_bonus) * 100 / delta));
+    }
+
+    // The bonus AC can exceed the max bonus internally to make it decay slower
+    // when highly stacked (but the AC is still capped at _trickster_max_boost())
+    const int max = _trickster_max_boost() + 1000;
+    if (bonus > max)
+        bonus = max;
+
+    // Give a few turns before the effect starts to decay.
+    if (you.duration[DUR_TRICKSTER_GRACE] < 50)
+        you.duration[DUR_TRICKSTER_GRACE] = random_range(50, 80);
+
+    you.redraw_armour_class = true;
+}
+
+// Returns the current AC bonus from Trickster (multiplied by 100)
+int trickster_bonus()
+{
+    if (!you.props.exists(TRICKSTER_POW_KEY))
+        return 0;
+
+    return min(_trickster_max_boost(), you.props[TRICKSTER_POW_KEY].get_int());
+}
+
+int enkindle_max_charges()
+{
+    return 3 + you.experience_level * 3 / 20;
+}
+
+void maybe_harvest_memory(const monster& victim)
+{
+    // No progress while status is active (or charges are full)
+    if (you.duration[DUR_ENKINDLED]
+        || you.props[ENKINDLE_CHARGES_KEY].get_int() == enkindle_max_charges())
+    {
+        return;
+    }
+
+    int& progress = you.props[ENKINDLE_PROGRESS_KEY].get_int();
+    int xp = exp_value(victim);
+    if (crawl_state.game_is_sprint())
+        xp = sprint_modify_exp(xp);
+
+    progress += div_rand_round(xp, calc_skill_cost(you.skill_cost_level));
+
+    if (progress < ENKINDLE_CHARGE_COST)
+        return;
+
+    mprf("You devour the vestiges of %s's existence in your flames.",
+            victim.name(DESC_THE).c_str());
+
+    you.props[ENKINDLE_CHARGES_KEY].get_int() += 1;
+    progress = 0;
+}
+
 // Is the player immune to a particular hex because of their
 // intrinsic properties?
 bool player::immune_to_hex(const spell_type hex) const
 {
     switch (hex)
     {
-    case SPELL_PARALYSIS_GAZE:
-    case SPELL_PARALYSE:
-    case SPELL_SLOW:
-        return stasis();
+    case SPELL_VEX:
+        return clarity();
     case SPELL_CHARMING:
     case SPELL_CONFUSE:
     case SPELL_CONFUSION_GAZE:
     case SPELL_MASS_CONFUSION:
         return clarity() || you.duration[DUR_DIVINE_STAMINA] > 0;
-    case SPELL_TELEPORT_OTHER:
-    case SPELL_BLINK_OTHER:
-    case SPELL_BLINK_OTHER_CLOSE:
-        return no_tele();
+    case SPELL_DOMINATE_UNDEAD:
+        return clarity() || !you.undead_state(true);
     case SPELL_MESMERISE:
     case SPELL_AVATAR_SONG:
     case SPELL_SIREN_SONG:
         return clarity() || berserk();
     case SPELL_CAUSE_FEAR:
         return clarity() || !(holiness() & MH_NATURAL) || berserk();
+    case SPELL_PARALYSIS_GAZE:
+    case SPELL_PARALYSE:
+    case SPELL_SLOW:
+        return stasis();
+    case SPELL_TELEPORT_OTHER:
+    case SPELL_BLINK_OTHER:
+    case SPELL_BLINK_OTHER_CLOSE:
+        return no_tele();
     case SPELL_PETRIFY:
         return res_petrify();
     case SPELL_POLYMORPH:
@@ -9003,6 +9848,8 @@ bool player::immune_to_hex(const spell_type hex) const
         return !actor::can_sleep();
     case SPELL_HIBERNATION:
         return !can_hibernate();
+    case SPELL_AGONY:
+        return res_torment();
     default:
         return false;
     }
@@ -9024,4 +9871,58 @@ bool player::allies_forbidden()
 {
     return get_mutation_level(MUT_NO_LOVE)
            || have_passive(passive_t::no_allies);
+}
+
+item_def* player::active_talisman() const
+{
+    if (cur_talisman >= 0)
+        return &you.inv[cur_talisman];
+    else
+        return nullptr;
+}
+
+void player::track_reprisal(reprisal_type rtype, mid_t target_mid)
+{
+    reprisals.push_back({target_mid, rtype});
+}
+
+bool player::did_reprisal(reprisal_type rtype, mid_t target_mid)
+{
+    for (const auto& entry : reprisals)
+        if (entry.first == target_mid && entry.second == rtype)
+            return true;
+
+    return false;
+}
+
+void player::did_trigger(player_trigger_type trigger)
+{
+    triggers_done[trigger]++;
+}
+
+int five_virtues_sh_score()
+{
+    int count = 0;
+
+    // staves either highest skill or maxed
+    if (best_skill(SK_FIRST_SKILL, SK_LAST_SKILL) == SK_STAVES
+        || you.skill(SK_STAVES) >= MAX_SKILL_LEVEL)
+    {
+        count++;
+    }
+
+    // five pips
+    if (you.stealth() > 200)
+        count++;
+
+    if (you.skill(SK_INVOCATIONS, 1, true, false) >= 15)
+        count++;
+
+    if (you.intel() >= 20)
+        count++;
+
+    if (_player_evasion(1, false) >= 25)
+        count++;
+
+    return count;
 }

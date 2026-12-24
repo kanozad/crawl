@@ -7,6 +7,7 @@
 #include <cerrno>
 #include <cstdarg>
 
+#include <signal.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <sys/types.h>
@@ -38,8 +39,10 @@
 #include "outer-menu.h"
 #include "message.h"
 #include "mon-util.h"
+#include "mon-info-flag-name.h"
 #include "notes.h"
 #include "options.h"
+#include "output.h"
 #include "player.h"
 #include "player-equip.h"
 #include "religion.h"
@@ -47,6 +50,7 @@
 #include "showsymb.h"
 #include "skills.h"
 #include "state.h"
+#include "status.h"
 #include "stringutil.h"
 #include "throw.h"
 #include "tile-flags.h"
@@ -92,8 +96,6 @@ TilesFramework::TilesFramework() :
       m_next_view(coord_def(GXM, GYM)),
       m_next_view_tl(0, 0),
       m_next_view_br(-1, -1),
-      m_current_flash_colour(BLACK),
-      m_next_flash_colour(BLACK),
       m_need_full_map(true),
       m_text_menu("menu_txt"),
       m_print_fg(15)
@@ -205,13 +207,17 @@ void TilesFramework::finish_message()
     m_msg_buf.append("\n");
     const char* fragment_start = m_msg_buf.data();
     const char* data_end = m_msg_buf.data() + m_msg_buf.size();
+#ifdef DEBUG_WEBSOCKETS
     int fragments = 0;
+#endif
     while (fragment_start < data_end)
     {
         int fragment_size = data_end - fragment_start;
         if (fragment_size > m_max_msg_size)
             fragment_size = m_max_msg_size;
+#ifdef DEBUG_WEBSOCKETS
         fragments++;
+#endif
 
         for (unsigned int i = 0; i < m_dest_addrs.size(); ++i)
         {
@@ -341,6 +347,7 @@ wint_t TilesFramework::_receive_control_message()
 
     srcaddr_len = sizeof(srcaddr);
 
+    // XX currently this is not interrupted by HUP
     int len = recvfrom(m_sock, buf, sizeof(buf),
                        0,
                        (sockaddr *) &srcaddr, &srcaddr_len);
@@ -390,11 +397,11 @@ static int _handle_cell_click(const coord_def &gc, int button, bool force)
     // click travel
     if (mouse_control::current_mode() == MOUSE_MODE_COMMAND && button == 1)
     {
-        int c = click_travel(gc, force);
-        if (c != CK_MOUSE_CMD)
+        command_type c = click_travel(gc, force, false);
+        if (c != CMD_NO_CMD)
         {
             clear_messages();
-            process_command((command_type) c);
+            process_command(c);
         }
         return CK_MOUSE_CMD;
     }
@@ -417,6 +424,19 @@ static int _handle_cell_click(const coord_def &gc, int button, bool force)
     return CK_MOUSE_CLICK;
 }
 
+static char32_t _remove_first_character_utf8(string& text)
+{
+    if (text.empty())
+        return 0;
+    char32_t result = 0;
+    int length = utf8towc(&result, text.c_str());
+    if (!length)
+        text.clear();
+    else
+        text.erase(0, length);
+    return result;
+}
+
 wint_t TilesFramework::_handle_control_message(sockaddr_un addr, string data)
 {
     JsonWrapper obj = json_decode(data.c_str());
@@ -429,7 +449,7 @@ wint_t TilesFramework::_handle_control_message(sockaddr_un addr, string data)
     fprintf(stderr, "websocket: Received control message '%s' in %d byte.\n", msgtype.c_str(), (int) data.size());
 #endif
 
-    int c = 0;
+    wint_t c = 0;
 
     if (msgtype == "attach")
     {
@@ -603,65 +623,121 @@ wint_t TilesFramework::_handle_control_message(sockaddr_un addr, string data)
         // (possibly just as a string, like the lua API for this)
         process_command(CMD_GAME_MENU);
     }
+    else if (msgtype == "text_input")
+    {
+        JsonWrapper text = json_find_member(obj.node, "text");
+        text.check(JSON_STRING);
+        ASSERT(m_pending_text_input.empty());
+        m_pending_text_input = text->string_;
+        c = _remove_first_character_utf8(m_pending_text_input);
+    }
 
     return c;
 }
 
-bool TilesFramework::await_input(wint_t& c, bool block)
+wint_t TilesFramework::try_await_input()
 {
+    if (m_sock_name.empty())
+        return 0;
+
+    wint_t c = _remove_first_character_utf8(m_pending_text_input);
+    if (c != 0)
+        return c;
+
+    fd_set fds;
+    int result;
+    while (true)
+    {
+        FD_ZERO(&fds);
+        FD_SET(m_sock, &fds);
+
+        timeval timeout;
+        timeout.tv_sec = 0;
+        timeout.tv_usec = 0;
+
+        result = select(m_sock + 1, &fds, nullptr, nullptr, &timeout);
+        if (result == -1 && errno == EINTR)
+            continue;
+
+        if (result <= 0)
+            return 0;
+
+        c = _receive_control_message();
+        if (c != 0)
+            return c;
+    }
+}
+
+struct save_signal_mask
+{
+    save_signal_mask()
+    {
+        pthread_sigmask(SIG_SETMASK, nullptr, &old);
+    }
+
+    ~save_signal_mask()
+    {
+        pthread_sigmask(SIG_SETMASK, &old, nullptr);
+    }
+
+    sigset_t old;
+};
+
+wint_t TilesFramework::await_input(bool(*has_console_input)())
+{
+    if (m_sock_name.empty())
+        return 0;
+
+    wint_t c = _remove_first_character_utf8(m_pending_text_input);
+    if (c != 0)
+        return c;
+
     int result;
     fd_set fds;
-    int maxfd = m_sock_name.empty() ? STDIN_FILENO : m_sock;
+    int maxfd = m_sock;
+
+    sigset_t signals_to_wait_for;
+    sigemptyset(&signals_to_wait_for);
+    sigaddset(&signals_to_wait_for, SIGWINCH);
+    sigaddset(&signals_to_wait_for, SIGHUP);
+    sigaddset(&signals_to_wait_for, SIGQUIT);
+    sigaddset(&signals_to_wait_for, SIGINT);
 
     while (true)
     {
-        do
+        FD_ZERO(&fds);
+        FD_SET(STDIN_FILENO, &fds);
+        FD_SET(m_sock, &fds);
+
+        tiles.flush_messages();
+
         {
-            FD_ZERO(&fds);
-            FD_SET(STDIN_FILENO, &fds);
-            if (!m_sock_name.empty())
-                FD_SET(m_sock, &fds);
-
-            if (block)
-            {
-                tiles.flush_messages();
-                result = select(maxfd + 1, &fds, nullptr, nullptr, nullptr);
-            }
-            else
-            {
-                timeval timeout;
-                timeout.tv_sec = 0;
-                timeout.tv_usec = 0;
-
-                result = select(maxfd + 1, &fds, nullptr, nullptr, &timeout);
-            }
+            save_signal_mask saved_sig_mask;
+            pthread_sigmask(SIG_BLOCK, &signals_to_wait_for, nullptr);
+            if (has_console_input())
+                return 0;
+            result = pselect(maxfd + 1, &fds, nullptr, nullptr, nullptr,
+                             &saved_sig_mask.old);
         }
-        while (result == -1 && errno == EINTR);
 
-        if (result == 0)
-            return false;
-        else if (result > 0)
+        if (has_console_input())
+            return 0;
+        if (result == -1 && errno == EINTR || result == 0)
+            continue;
+        if (result > 0)
         {
-            if (!m_sock_name.empty() && FD_ISSET(m_sock, &fds))
+            if (FD_ISSET(m_sock, &fds))
             {
                 c = _receive_control_message();
-
                 if (c != 0)
-                    return true;
-            }
-
-            if (FD_ISSET(STDIN_FILENO, &fds))
-            {
-                c = 0;
-                return true;
+                    return c;
             }
         }
         else if (errno == EBADF)
         {
             // This probably means that stdin got closed because of a
             // SIGHUP. We'll just return.
-            c = 0;
-            return false;
+            return 0;
         }
         else
             die("select error: %s", strerror(errno));
@@ -731,6 +807,11 @@ void TilesFramework::send_options()
     Options.write_webtiles_options("options");
     json_close_object();
     finish_message();
+}
+
+void TilesFramework::invalidate_item(int index)
+{
+    m_current_player_info.inv[index].clear();
 }
 
 #define ZOOM_INC 0.1
@@ -987,30 +1068,9 @@ static bool _update_statuses(player_info& c)
     bool changed = false;
     unsigned int counter = 0;
     status_info inf;
-    for (unsigned int status = 0; status <= STATUS_LAST_STATUS; ++status)
+    for (status_iterator si; si; ++si)
     {
-        if (status == DUR_DIVINE_SHIELD)
-        {
-            inf = status_info();
-            if (!you.duration[status])
-                continue;
-            inf.short_text = "divinely shielded";
-        }
-        else if (status == DUR_ICEMAIL_DEPLETED)
-        {
-            inf = status_info();
-            if (you.duration[status] <= ICEMAIL_TIME / ICEMAIL_MAX)
-                continue;
-            inf.short_text = "icemail depleted";
-        }
-        else if (status == DUR_ACROBAT)
-        {
-            inf = status_info();
-            if (!acrobat_boost_active())
-                continue;
-            inf.short_text = "acrobatic";
-        }
-        else if (!fill_status_info(status, inf)) // this will reset inf itself
+        if (!fill_status_info(*si, inf)) // this will reset inf itself
             continue;
 
         if (!inf.light_text.empty() || !inf.short_text.empty())
@@ -1053,9 +1113,15 @@ static bool _update_statuses(player_info& c)
 player_info::player_info()
 {
     _state_ever_synced = false;
-    for (auto &eq : equip)
-        eq = -1;
     position = coord_def(-1, -1);
+}
+
+// The colour for the stats-panel weapon slot.
+static uint8_t _stats_weapon_colour(const item_def* weapon)
+{
+    if (!weapon)
+        return (uint8_t) get_form()->uc_colour;
+    return (uint8_t) wielded_weapon_colour(*weapon);
 }
 
 /**
@@ -1093,8 +1159,10 @@ void TilesFramework::_send_player(bool force_full)
                    "title");
     _update_int(force_full, c.wizard, you.wizard, "wizard");
     _update_int(force_full, c.explore, you.explore, "explore");
-    _update_string(force_full, c.species, player_species_name(),
+    _update_string(force_full, c.species, species::name(you.species),
                    "species");
+    _update_string(force_full, c.species_display_name, player_species_name(),
+                   "species_display_name");
     string god = "";
     if (you_worship(GOD_JIYVA))
         god = god_name_jiyva(true);
@@ -1104,7 +1172,7 @@ void TilesFramework::_send_player(bool force_full)
     _update_int(force_full, c.under_penance, (bool) player_under_penance(), "penance");
     int prank = 0;
     if (you_worship(GOD_XOM))
-        prank = xom_favour_rank() - 1;
+        prank = xom_tension_pips();
     else if (!you_worship(GOD_NO_GOD))
         prank = max(0, piety_rank());
     else if (you.char_class == JOB_MONK && !you.has_mutation(MUT_FORLORN)
@@ -1113,6 +1181,7 @@ void TilesFramework::_send_player(bool force_full)
         prank = 2;
     }
     _update_int(force_full, c.piety_rank, prank, "piety_rank");
+    _update_int(force_full, c.ostracism_pips, ostracism_pips(), "ostracism_pips");
 
     _update_int(force_full, c.form, (uint8_t) you.form, "form");
 
@@ -1140,12 +1209,18 @@ void TilesFramework::_send_player(bool force_full)
     _update_int(force_full, c.shield_class, player_displayed_shield_class(),
                 "sh");
 
+    _update_int(force_full, c.ac_boost, you.temp_ac_mod(), "ac_mod");
+    _update_int(force_full, c.ev_boost, you.temp_ev_mod(), "ev_mod");
+    _update_int(force_full, c.sh_boost, you.temp_sh_mod(), "sh_mod");
+
     _update_int(force_full, c.strength, (int8_t) you.strength(false), "str");
-    _update_int(force_full, c.strength_max, (int8_t) you.max_strength(), "str_max");
     _update_int(force_full, c.intel, (int8_t) you.intel(false), "int");
-    _update_int(force_full, c.intel_max, (int8_t) you.max_intel(), "int_max");
     _update_int(force_full, c.dex, (int8_t) you.dex(false), "dex");
-    _update_int(force_full, c.dex_max, (int8_t) you.max_dex(), "dex_max");
+
+    _update_int(force_full, c.doom, you.attribute[ATTR_DOOM], "doom");
+    _update_string(force_full, c.doom_desc, getLongDescription("doom status"), "doom_desc");
+
+    _update_int(force_full, c.contam, you.magic_contamination / 10, "contam");
 
     if (you.has_mutation(MUT_MULTILIVED))
     {
@@ -1203,7 +1278,7 @@ void TilesFramework::_send_player(bool force_full)
         c.position = pos;
     }
 
-    if (force_full || _update_statuses(c))
+    if (_update_statuses(c) || force_full)
     {
         json_open_array("status");
         for (const status_info &status : c.status)
@@ -1211,15 +1286,14 @@ void TilesFramework::_send_player(bool force_full)
             json_open_object();
             if (!status.light_text.empty())
             {
-                json_write_string("light", status.light_text);
-                // split off any extra info, e.g. counts for things like Zot
-                // and Flay. (Status db descriptions never have spaces.)
-                string dbname = split_string(" ", status.light_text, true, true, 1)[0];
-                // Don't claim Zot is impending when it's not near.
-                if (dbname == "Zot" && status.light_colour == WHITE)
-                    dbname = "Zot count";
-                const string dbdesc = getLongDescription(dbname + " status");
-                json_write_string("desc", dbdesc.size() ? dbdesc : "No description found");
+                if (!status.light_text_formatted.empty())
+                {
+                    json_write_string("light", status.light_text_formatted);
+                    json_write_bool("use_html", true);
+                }
+                else
+                    json_write_string("light", status.light_text);
+                json_write_string("desc", status_light_description(status));
             }
             if (!status.short_text.empty())
                 json_write_string("text", status.short_text);
@@ -1234,24 +1308,10 @@ void TilesFramework::_send_player(bool force_full)
     for (unsigned int i = 0; i < ENDOFPACK; ++i)
     {
         json_open_object(to_string(i));
-        item_def item = get_item_known_info(you.inv[i]);
-        if ((char)i == you.equip[EQ_WEAPON] && is_weapon(item) && you.corrosion_amount())
-            item.plus -= 1 * you.corrosion_amount();
-        _send_item(c.inv[i], item, c.inv_uselessness[i], force_full);
+        _send_item(c.inv[i], you.inv[i], c.inv_uselessness[i], force_full);
         json_close_object(true);
     }
     json_close_object(true);
-
-    json_open_object("equip");
-    for (unsigned int i = EQ_FIRST_EQUIP; i < NUM_EQUIP; ++i)
-    {
-        const int8_t equip = !you.melded[i] ? you.equip[i] : -1;
-        _update_int(force_full, c.equip[i], equip, to_string(i));
-    }
-    json_close_object(true);
-
-    _update_int(force_full, c.offhand_weapon, (bool) you.offhand_weapon(),
-                "offhand_weapon");
 
     _update_int(force_full, c.quiver_item,
                 (int8_t) you.quiver_action.get()->get_item(), "quiver_item");
@@ -1260,10 +1320,18 @@ void TilesFramework::_send_player(bool force_full)
                 you.quiver_action.get()->quiver_description().to_colour_string(LIGHTGRAY),
                 "quiver_desc");
 
+    item_def* weapon = you.weapon();
+    item_def* offhand = you.offhand_weapon();
+    _update_int(force_full, c.weapon_index, (int8_t) (weapon ? weapon->link : -1), "weapon_index");
+    _update_int(force_full, c.offhand_index, (int8_t) (offhand ? offhand->link : -1), "offhand_index");
+    _update_int(force_full, c.offhand_weapon, (bool) offhand, "offhand_weapon");
+
     _update_string(force_full, c.unarmed_attack,
                    you.unarmed_attack_name(), "unarmed_attack");
-    _update_int(force_full, c.unarmed_attack_colour,
-                (uint8_t) get_form()->uc_colour, "unarmed_attack_colour");
+    _update_int(force_full, c.weapon_colour, _stats_weapon_colour(weapon),
+                "weapon_colour");
+    _update_int(force_full, c.offhand_weapon_colour,
+                _stats_weapon_colour(offhand), "offhand_weapon_colour");
     _update_int(force_full, c.quiver_available,
                     you.quiver_action.get()->is_valid()
                                 && you.quiver_action.get()->is_enabled(),
@@ -1283,7 +1351,7 @@ static int _useful_consumable_order(const item_def &item, const string &name)
 
     if (item.quantity < 1
         || order == base_types.end() // covers the empty case
-        || (!Options.action_panel_show_unidentified && !fully_identified(item)))
+        || (!Options.action_panel_show_unidentified && !item.is_identified()))
     {
         return -1;
     }
@@ -1292,7 +1360,18 @@ static int _useful_consumable_order(const item_def &item, const string &name)
         if (p.matches(name))
             return -1;
 
-    return order - base_types.begin();
+    // Within each category, sort by usefulness.
+    int subsort = 2;
+    if (is_useless_item(item, true))
+        subsort = 4;
+    if (is_emergency_item(item))
+        subsort = 0;
+    else if (is_good_item(item))
+        subsort = 1;
+    else if (is_dangerous_item(item))
+        subsort = 3;
+
+    return (order - base_types.begin()) * 5 + subsort;
 }
 
 // Returns the name of an item_def field to display on the action panel
@@ -1359,6 +1438,7 @@ void TilesFramework::_send_item(item_def& current, const item_def& next,
                            "flags", false);
     changed |= _update_string(force_full, current.inscription,
                               next.inscription, "inscription", false);
+    changed |= _update_int(force_full, current.slot, next.slot, "letter", false);
 
     // TODO: props?
 
@@ -1398,8 +1478,16 @@ void TilesFramework::_send_item(item_def& current, const item_def& next,
                 json_write_int("col", macro_colour(prefcol));
         }
 
+        // We have to check identification flags directly for exactly the case
+        // of gaining item type knowledge of items the player already had.
+        // Because item_def::is_identified() includes item knowledge, the old
+        // copy of the item will appear to already be identified, but its tile
+        // should be updated regardless.
+        const bool id_state_changed = (current.flags & ISFLAG_IDENTIFIED)
+                                        != (next.flags & ISFLAG_IDENTIFIED);
         tileidx_t tile = tileidx_item(next);
-        if (force_full || tileidx_item(current) != tile || xp_evoker_changed)
+        if (force_full || tileidx_item(current) != tile || xp_evoker_changed
+            || id_state_changed)
         {
             json_open_array("tile");
             tileidx_t base_tile = tileidx_known_base_item(tile);
@@ -1414,7 +1502,7 @@ void TilesFramework::_send_item(item_def& current, const item_def& next,
             current.plus = evoker_charges(current.sub_type);
         if (in_inventory(current))
         {
-            auto action = quiver::slot_to_action(current.link, false);
+            auto action = quiver::slot_to_action(current.link);
             // TODO: does this stay in sync? Do anything with enabledness?
             if (action && action->is_valid())
                 json_write_string("action_verb", action->quiver_verb());
@@ -1448,9 +1536,9 @@ void TilesFramework::send_doll(const dolls_data &doll, bool submerged, bool ghos
     tiles.json_close_array();
 }
 
-void TilesFramework::send_mcache(mcache_entry *entry, bool submerged, bool send)
+void TilesFramework::send_mcache(mcache_entry *entry, bool submerged, bool invis, bool send)
 {
-    bool trans = entry->transparent();
+    bool trans = entry->transparent() || invis;
     if (trans && send)
         tiles.json_write_int("trans", 1);
 
@@ -1480,14 +1568,9 @@ void TilesFramework::send_mcache(mcache_entry *entry, bool submerged, bool send)
     tiles.json_close_array();
 }
 
-static bool _in_water(const packed_cell &cell)
-{
-    return (cell.bg & TILE_FLAG_WATER) && !(cell.fg & TILE_FLAG_FLYING);
-}
-
 static bool _needs_flavour(const packed_cell &cell)
 {
-    tileidx_t bg_idx = cell.bg & TILE_FLAG_MASK;
+    tileidx_t bg_idx = cell.bg.tile();
     if (bg_idx >= TILE_DNGN_FIRST_TRANSPARENT)
         return true; // Needs flv.floor
     if (cell.is_liquefied || cell.is_bloody)
@@ -1512,11 +1595,11 @@ static inline unsigned _get_highlight(int col)
                                             : unsigned{CHATTR_NORMAL};
 }
 
-void TilesFramework::write_tileidx(tileidx_t t)
+void TilesFramework::write_tile_with_flags(tile_with_flags_t t)
 {
     // JS can only handle signed ints
-    const int lo = t & 0xFFFFFFFF;
-    const int hi = t >> 32;
+    const int lo = t.value & 0xFFFFFFFF;
+    const int hi = t.value >> 32;
     if (hi == 0)
         tiles.write_message("%d", lo);
     else
@@ -1556,6 +1639,10 @@ void TilesFramework::_send_cell(const coord_def &gc,
         col = (_get_highlight(col) << 4) | macro_colour(col & 0xF);
         json_write_int("col", col);
     }
+    if (current_sc.flash_colour != next_sc.flash_colour)
+        json_write_int("flc", next_sc.flash_colour);
+    if (current_sc.flash_alpha != next_sc.flash_alpha)
+        json_write_int("fla", next_sc.flash_alpha);
 
     json_open_object("t");
     {
@@ -1563,9 +1650,11 @@ void TilesFramework::_send_cell(const coord_def &gc,
         const packed_cell &next_pc = next_sc.tile;
         const packed_cell &current_pc = current_sc.tile;
 
-        const tileidx_t fg_idx = next_pc.fg & TILE_FLAG_MASK;
+        const tileidx_t fg_idx = next_pc.fg.tile();
 
-        const bool in_water = _in_water(next_pc);
+        const bool in_water = is_in_water(next_pc);
+        const bool invis = (next_pc.fg.flags() & TILE_FLAG_INVIS)
+                            || (next_pc.bg.flags() & TILE_FLAG_REMEMBERED_INVIS);
         bool fg_changed = false;
 
         if (next_pc.fg != current_pc.fg)
@@ -1573,21 +1662,38 @@ void TilesFramework::_send_cell(const coord_def &gc,
             fg_changed = true;
 
             json_write_name("fg");
-            write_tileidx(next_pc.fg);
+            write_tile_with_flags(next_pc.fg);
             if (get_tile_texture(fg_idx) == TEX_DEFAULT)
                 json_write_int("base", (int) tileidx_known_base_item(fg_idx));
+
+            // XXX: Encode spell school overlays for parchments.
+            if (fg_idx >= TILE_PARCHMENT_LOW && fg_idx <= TILE_PARCHMENT_HIGH)
+            {
+                const item_def* item = next_pc.map_knowledge.item();
+                if (item)
+                {
+                    spell_type spell = static_cast<spell_type>(item->plus);
+                    const tileidx_t school1 = tileidx_parchment_overlay(spell, 0);
+                    const tileidx_t school2 = tileidx_parchment_overlay(spell, 1);
+
+                    if (school1 > 0)
+                        json_write_int("overlay1", school1);
+                    if (school2 > 0)
+                        json_write_int("overlay2", school2);
+                }
+            }
         }
 
         if (next_pc.bg != current_pc.bg)
         {
             json_write_name("bg");
-            write_tileidx(next_pc.bg);
+            write_tile_with_flags(next_pc.bg);
         }
 
         if (next_pc.cloud != current_pc.cloud)
         {
             json_write_name("cloud");
-            write_tileidx(next_pc.cloud);
+            json_write_int(next_pc.cloud);
         }
 
         if (next_pc.icons != current_pc.icons)
@@ -1665,7 +1771,7 @@ void TilesFramework::_send_cell(const coord_def &gc,
             {
                 mcache_entry *entry = mcache.get(fg_idx);
                 if (entry)
-                    send_mcache(entry, in_water);
+                    send_mcache(entry, in_water, invis);
                 else
                 {
                     json_write_comma();
@@ -1687,28 +1793,26 @@ void TilesFramework::_send_cell(const coord_def &gc,
             if (fg_changed || player_doll_changed)
             {
                 send_doll(last_player_doll, in_water, false);
-                if (Options.tile_use_monster != MONS_0)
+                if (player_uses_monster_tile())
                 {
                     monster_info minfo(MONS_PLAYER, MONS_PLAYER);
                     minfo.props[MONSTER_TILE_KEY] =
                         int(last_player_doll.parts[TILEP_PART_BASE]);
                     item_def *item;
-                    if (you.slot_item(EQ_WEAPON))
+                    if (item = you.equipment.get_first_slot_item(SLOT_WEAPON))
                     {
-                        item = new item_def(
-                            get_item_known_info(*you.slot_item(EQ_WEAPON)));
+                        item = new item_def(*item);
                         minfo.inv[MSLOT_WEAPON].reset(item);
                     }
-                    if (you.slot_item(EQ_OFFHAND))
+                    if (item = you.equipment.get_first_slot_item(SLOT_OFFHAND))
                     {
-                        item = new item_def(
-                            get_item_known_info(*you.slot_item(EQ_OFFHAND)));
+                        item = new item_def(*item);
                         minfo.inv[MSLOT_SHIELD].reset(item);
                     }
                     tileidx_t mcache_idx = mcache.register_monster(minfo);
                     mcache_entry *entry = mcache.get(mcache_idx);
                     if (entry)
-                        send_mcache(entry, in_water, false);
+                        send_mcache(entry, in_water, invis, false);
                     else
                         json_write_null("mcache");
                 }
@@ -1720,6 +1824,9 @@ void TilesFramework::_send_cell(const coord_def &gc,
         {
             if (fg_changed)
             {
+                if (invis)
+                    tiles.json_write_int("trans", 1);
+
                 json_write_comma();
                 write_message("\"doll\":[[%u,%d]]", (unsigned int) fg_idx, TILE_Y);
                 json_write_null("mcache");
@@ -1783,7 +1890,7 @@ void TilesFramework::_mcache_ref(bool inc)
         {
             coord_def gc(x, y);
 
-            int fg_idx = m_current_view(gc).tile.fg & TILE_FLAG_MASK;
+            int fg_idx = m_current_view(gc).tile.fg.tile();
             if (fg_idx >= TILEP_MCACHE_START)
             {
                 mcache_entry *entry = mcache.get(fg_idx);
@@ -1798,7 +1905,7 @@ void TilesFramework::_mcache_ref(bool inc)
         }
 }
 
-void TilesFramework::_send_map(bool force_full)
+void TilesFramework::_send_map(bool spectator_only)
 {
     // TODO: prevent in some other / better way?
     if (_send_lock)
@@ -1808,13 +1915,17 @@ void TilesFramework::_send_map(bool force_full)
 
     map<uint32_t, coord_def> new_monster_locs;
 
-    force_full = force_full || m_need_full_map;
+    bool force_full = spectator_only || m_need_full_map;
     m_need_full_map = false;
 
     json_open_object();
     json_write_string("msg", "map");
     json_treat_as_empty();
 
+    // cautionary note: this is used in heuristic ways in process_handler.py,
+    // see `_is_spectator_only`
+    if (spectator_only)
+        json_write_bool("spect_only", true);
     // cautionary note: this is used in heuristic ways in process_handler.py,
     // see `_is_full_map_msg`
     if (force_full)
@@ -1825,6 +1936,9 @@ void TilesFramework::_send_map(bool force_full)
         json_write_bool("player_on_level", you.on_current_level);
         m_player_on_level = you.on_current_level;
     }
+
+    _update_string(force_full, invis_mon_desc,
+                   env.invis_knowledge.get_unknown_monster_description(), "invis_mon_desc");
 
     if (force_full || m_current_gc != m_next_gc)
     {
@@ -1846,6 +1960,10 @@ void TilesFramework::_send_map(bool force_full)
     coord_def last_gc(0, 0);
     bool send_gc = true;
 
+    int flash_colour = you.flash_colour;
+    if (flash_colour == BLACK)
+        flash_colour = viewmap_flash_colour();
+
     json_open_array("cells");
     for (int y = 0; y < GYM; y++)
         for (int x = 0; x < GXM; x++)
@@ -1859,7 +1977,11 @@ void TilesFramework::_send_map(bool force_full)
             {
                 screen_cell_t *cell = &m_next_view(gc);
 
-                draw_cell(cell, gc, false, m_current_flash_colour);
+                if (you.flash_where && you.flash_where->is_affected(gc) <= 0)
+                    draw_cell(cell, gc, false, 0, 0);
+                else
+                    draw_cell(cell, gc, false, flash_colour, you.flash_alpha);
+
                 pack_cell_overlays(gc, m_next_view);
             }
 
@@ -1903,6 +2025,10 @@ void TilesFramework::_send_map(bool force_full)
 
     if (force_full)
         _send_cursor(CURSOR_MAP);
+
+    // Everything should already be up to date when called with spectator_only
+    if (spectator_only)
+        return;
 
     if (m_mcache_ref_done)
         _mcache_ref(false);
@@ -1992,10 +2118,6 @@ void TilesFramework::load_dungeon(const crawl_view_buffer &vbuf,
 
     if (m_ui_state == UI_CRT)
         set_ui_state(UI_NORMAL);
-
-    m_next_flash_colour = you.flash_colour;
-    if (m_next_flash_colour == BLACK)
-        m_next_flash_colour = viewmap_flash_colour();
 
     // First re-render the area that was covered by vbuf the last time
     for (int y = m_next_view_tl.y; y <= m_next_view_br.y; y++)
@@ -2089,8 +2211,6 @@ void TilesFramework::_send_everything()
     _send_ui_state(m_ui_state);
     m_last_ui_state = m_ui_state;
 
-    send_message("{\"msg\":\"flash\",\"col\":%d}", m_current_flash_colour);
-
     _send_cursor(CURSOR_MOUSE);
     _send_cursor(CURSOR_TUTORIAL);
 
@@ -2099,7 +2219,16 @@ void TilesFramework::_send_everything()
 
     // Map is sent after player, otherwise HP/MP bar can be left behind in the
     // old location if the player has moved
-    _send_map(true);
+
+    // The player might not have received the latest map data yet and
+    // _send_map(true) only sends the full map to the newly connected
+    // spectator but resets the dirty flags. So make sure the player's
+    // map data is up to date first.
+    const bool sent_full_map = m_need_full_map;
+    _send_map(false);
+    // If we didn't send the full map, send it to the new spectator
+    if (!sent_full_map)
+        _send_map(true);
 
     // Menus
     json_open_object();
@@ -2204,15 +2333,7 @@ void TilesFramework::redraw()
     _send_messages();
 
     if (m_need_redraw && m_view_loaded)
-    {
-        if (m_current_flash_colour != m_next_flash_colour)
-        {
-            send_message("{\"msg\":\"flash\",\"col\":%d}",
-                         m_next_flash_colour);
-            m_current_flash_colour = m_next_flash_colour;
-        }
         _send_map(false);
-    }
 
     m_need_redraw = false;
     m_last_tick_redraw = get_milliseconds();
@@ -2301,17 +2422,17 @@ const coord_def &TilesFramework::get_cursor() const
     return m_cursor[CURSOR_MOUSE];
 }
 
-void TilesFramework::set_need_redraw(unsigned int min_tick_delay)
+void TilesFramework::set_need_redraw()
 {
-    unsigned int ticks = (get_milliseconds() - m_last_tick_redraw);
-    if (min_tick_delay && ticks <= min_tick_delay)
-        return;
-
     m_need_redraw = true;
 }
 
-bool TilesFramework::need_redraw() const
+bool TilesFramework::need_redraw(unsigned int min_tick_delay) const
 {
+    unsigned int ticks_passed = (get_milliseconds() - m_last_tick_redraw);
+    if (ticks_passed < min_tick_delay)
+        return false;
+
     return m_need_redraw;
 }
 
@@ -2504,10 +2625,7 @@ void TilesFramework::json_write_icons(const set<tileidx_t> &icons)
 {
     json_open_array("icons");
     for (const tileidx_t icon : icons)
-    {
-        json_write_comma(); // skipped for the first one
-        write_tileidx(icon);
-    }
+        json_write_int(icon);
     json_close_array();
 }
 
